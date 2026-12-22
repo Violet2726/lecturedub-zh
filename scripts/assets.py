@@ -166,8 +166,8 @@ def main():
     parser.add_argument(
         "--groups",
         nargs="+",
-        default=["tools", "cuda", "models", "mt-gpu"],
-        choices=["tools", "cuda", "models", "evaluation", "mt-gpu"],
+        default=["tools", "cuda", "models", "mt-gpu", "asr-gpu"],
+        choices=["tools", "cuda", "models", "evaluation", "mt-gpu", "asr-gpu"],
     )
     args = parser.parse_args()
     if args.install and (args.verify or not {"tools", "cuda"}.issubset(args.groups)):
@@ -178,6 +178,10 @@ def main():
     if args.install:
         unpack_ffmpeg()
         install(args.cn, "mt-gpu" in args.groups)
+        if "asr-gpu" in args.groups:
+            subprocess.run(
+                [sys.executable, "-u", str(ROOT / "scripts/prepare_speech.py")], check=True
+            )
 
 
 if __name__ == "__main__":

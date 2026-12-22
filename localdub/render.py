@@ -6,6 +6,7 @@ import re
 import wave
 
 from .common import (
+    THREADS,
     SR,
     DubError,
     Job,
@@ -237,7 +238,7 @@ def _wrap(text):
     return text[:split].rstrip() + "\n" + text[split:].lstrip()
 
 
-def _encode(job, tmp, embedded, copy):
+def _encode(job, tmp, embedded, backend):
     args = [
         "-protocol_whitelist",
         "file,pipe",
@@ -250,6 +251,8 @@ def _encode(job, tmp, embedded, copy):
         "-i",
         embedded,
     ]
+    if backend == "nvdec+nvenc":
+        args[:0] = ["-hwaccel", "cuda"]
     graph = "[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[voice];"
     current = "[voice]"
     original_index = 3
@@ -307,21 +310,23 @@ def _encode(job, tmp, embedded, copy):
     ]
     if job.info.get("copyright"):
         args += ["-metadata", "copyright=" + job.info["copyright"]]
-    if copy:
+    if backend == "copy":
         args += ["-c:v", "copy"]
     else:
-        args += [
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "19",
-            "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-pix_fmt",
-            "yuv420p",
-        ]
+        if backend in ("nvdec+nvenc", "nvenc"):
+            args += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19", "-b:v", "0"]
+        else:
+            args += [
+                "-c:v",
+                "libx264",
+                "-threads:v",
+                str(THREADS),
+                "-preset",
+                "veryfast",
+                "-crf",
+                "19",
+            ]
+        args += ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"]
     ff(*args, "-movflags", "+faststart", tmp)
 
 
@@ -368,20 +373,27 @@ def mux(job: Job):
         return dict(summary="视频已是最新", cached=True, media=old["media"])
     embedded = job.cache / "display.srt"
     write_text(embedded, display)
-    copy = job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}
+    backends = ["nvdec+nvenc", "nvenc", "libx264"]
+    if job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
+        backends.insert(0, "copy")
+    fallbacks = []
     with atomic(job.mp4) as tmp:
-        try:
-            _encode(job, tmp, embedded, copy)
-        except DubError:
-            if not copy:
-                raise
-            copy = False
-            _encode(job, tmp, embedded, copy)
-        media = _validate(tmp, job.duration, job.cfg["keep_original"])
+        for backend in backends:
+            try:
+                _encode(job, tmp, embedded, backend)
+                media = _validate(tmp, job.duration, job.cfg["keep_original"])
+                break
+            except DubError as exc:
+                if backend == backends[-1]:
+                    raise
+                fallbacks.append({"backend": backend, "error": str(exc)})
+    copy = backend == "copy"
     write(tag, dict(key=key, file=record(job.mp4), media=media))
     return dict(
         summary="中文 AAC + 可切换中文字幕，" + ("保留原画" if copy else "转码 H.264"),
         copied_video=copy,
+        backend=backend,
+        fallbacks=fallbacks,
         media=media,
         cached=False,
     )

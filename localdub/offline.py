@@ -7,10 +7,12 @@ import errno
 import os
 import socket
 
-from .common import ROOT, DubError
+from .common import ROOT, AUDIO_THREADS, DubError
 
 
 def local_environment():
+    # Only lower this process and its descendants. Leave the user's other jobs alone.
+    os.nice(max(0, 5 - os.nice(0)))
     cache = ROOT / "work" / "cache"
     tmp = ROOT / "work" / "tmp"
     tmp.mkdir(exist_ok=True, parents=True)
@@ -41,9 +43,13 @@ def local_environment():
             "GRADIO_ANALYTICS_ENABLED": "False",
             "DO_NOT_TRACK": "1",
             "TOKENIZERS_PARALLELISM": "false",
-            "OMP_NUM_THREADS": "4",
-            "MKL_NUM_THREADS": "4",
-            "OPENBLAS_NUM_THREADS": "1",
+            "OMP_NUM_THREADS": str(AUDIO_THREADS),
+            "OMP_WAIT_POLICY": "PASSIVE",
+            "KMP_BLOCKTIME": "0",
+            "NUMEXPR_NUM_THREADS": str(AUDIO_THREADS),
+            "NUMBA_NUM_THREADS": str(AUDIO_THREADS),
+            "MKL_NUM_THREADS": str(AUDIO_THREADS),
+            "OPENBLAS_NUM_THREADS": str(AUDIO_THREADS),
             "PYTHONUNBUFFERED": "1",
             "PYTHONNOUSERSITE": "1",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",

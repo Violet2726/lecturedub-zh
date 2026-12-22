@@ -1,5 +1,6 @@
 """Offline post-installation checks. A separate invocation, never part of the controller."""
 
+from . import speech_backend, mt_backend
 from .common import TOOLS, command
 from .gpu import Gpu
 from .offline import deny_ip, local_environment
@@ -16,6 +17,13 @@ def main():
     filters = command([TOOLS / "ffmpeg", "-hide_banner", "-filters"])
     if b"rubberband" not in filters:
         raise SystemExit("FFmpeg 缺少 rubberband 滤镜。")
+    if speech_backend.GRAPHS.exists():
+        if not speech_backend.present(full=True):
+            raise SystemExit("语音 GPU 组件校验未通过，请重新执行 ./install.sh。")
+        print("Parakeet、SenseVoice 混合精度图与 GPU 运行库校验通过。")
+    else:
+        print("未安装 GPU 语音组件，使用 CPU INT8。")
+    print("翻译加速库", "已安装" if mt_backend.present() else "未安装，使用 CPU")
     import torch
 
     if not torch.cuda.is_available():

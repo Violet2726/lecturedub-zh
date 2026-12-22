@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 TOOLS = ROOT / ".tools" / "bin"
 SR = 24000
+# Conservative when many logical CPUs are shared with other WSL/Windows work.
+THREADS = min(6, max(1, len(os.sched_getaffinity(0)) // 2))
+AUDIO_THREADS = min(THREADS, 4)
 
 
 class DubError(Exception):
@@ -101,6 +104,12 @@ def ff(*args, data=None) -> bytes:
             "-loglevel",
             "error",
             "-xerror",
+            "-filter_threads",
+            AUDIO_THREADS,
+            "-filter_complex_threads",
+            AUDIO_THREADS,
+            "-threads",
+            AUDIO_THREADS,
             "-y",
             *args,
         ],
@@ -115,6 +124,8 @@ def probe(path: Path) -> dict:
                 TOOLS / "ffprobe",
                 "-v",
                 "error",
+                "-threads",
+                AUDIO_THREADS,
                 "-protocol_whitelist",
                 "file,pipe",
                 "-show_format",

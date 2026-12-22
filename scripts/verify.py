@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub.common import MODELS, SR, Job, DubError, ff, probe, read, sha, write
+from localdub.common import AUDIO_THREADS, MODELS, SR, Job, DubError, ff, probe, read, sha, write
 from localdub.offline import local_environment, deny_ip
 from localdub.subtitles import compact, parse_srt, parse_time, read_srt
 
@@ -174,7 +174,12 @@ def verify(job, example=None):
         raise DubError("默认字幕不是中文。")
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
-    ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
+    try:
+        ff("-hwaccel", "cuda", "-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
+        result["decoder"] = "NVDEC"
+    except DubError:
+        ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
+        result["decoder"] = "software"
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
     embedded = ff("-i", job.mp4, "-map", "0:s:0", "-f", "srt", "pipe:1").decode()
     displayed = parse_srt(embedded, job.duration + 2)
@@ -261,7 +266,7 @@ def speaker_similarity(job):
     if not path.is_file():
         raise DubError("请先运行 .venv/bin/python scripts/assets.py --groups evaluation")
     c = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-        model=str(path), num_threads=3, debug=False, provider="cpu"
+        model=str(path), num_threads=AUDIO_THREADS, debug=False, provider="cpu"
     )
     model = sherpa_onnx.SpeakerEmbeddingExtractor(c)
 

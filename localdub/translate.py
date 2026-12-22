@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 
-from .common import MODELS, DubError, Job, digest, progress, read, write
+from .common import THREADS, MODELS, DubError, Job, digest, progress, read, write
 from .subtitles import Cue, compact, read_srt, srt
 
 VERSION = "hy-mt3-02969629-q4-v3"
@@ -110,8 +110,8 @@ def _engine():
         model_path=str(MODELS / "mt" / "Hy-MT3-1.8B-Q4_K_M.gguf"),
         n_ctx=2048,
         n_batch=192,
-        n_threads=6,
-        n_threads_batch=8,
+        n_threads=2 if cuda else THREADS,
+        n_threads_batch=THREADS,
         n_gpu_layers=-1 if cuda else 0,
         seed=42,
         use_mmap=True,

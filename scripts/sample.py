@@ -150,6 +150,8 @@ def clips(only=None):
         dest = ROOT / "examples" / (name + ".mp4")
         with atomic(dest) as tmp:
             ff(
+                "-hwaccel",
+                "cuda",
                 "-ss",
                 f"{start:.6f}",
                 "-i",
@@ -169,13 +171,13 @@ def clips(only=None):
                 "-af",
                 "asetpts=PTS-STARTPTS",
                 "-c:v",
-                "libx264",
-                "-threads",
-                6,
+                "h264_nvenc",
                 "-preset",
-                "veryfast",
-                "-crf",
+                "p4",
+                "-cq",
                 20,
+                "-b:v",
+                0,
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",

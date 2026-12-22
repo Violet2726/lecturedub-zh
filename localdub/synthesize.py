@@ -7,6 +7,7 @@ import re
 import time
 
 from .common import (
+    AUDIO_THREADS,
     MODELS,
     SR,
     DubError,
@@ -96,7 +97,8 @@ def _load_model():
 
     if not torch.cuda.is_available():
         raise DubError("Qwen3-TTS 需要可用的 CUDA 设备。")
-    torch.set_num_threads(4)
+    torch.set_num_threads(AUDIO_THREADS)
+    torch.set_num_interop_threads(2)
     torch.backends.cuda.matmul.allow_tf32 = True
     from functools import partial
 

@@ -12,8 +12,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__
-from .common import ROOT, TOOLS, DubError, Job, read, sha, source_info, write
+from . import __version__, speech_backend as speech
+from .common import THREADS, ROOT, TOOLS, DubError, Job, read, sha, source_info, write
 from .gpu import Gpu
 from .mt_backend import CUDA_LIBS, present
 from .offline import deny_ip, local_environment
@@ -48,6 +48,12 @@ def parser():
     )
     p.add_argument("--reference", type=Path, help="另选一段经授权的干净参考音频，建议 4–8 秒")
     p.add_argument("--reference-text", help="自备参考的逐字稿，icl 模式需要")
+    p.add_argument(
+        "--speech-device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="英文识别和中文回听。默认 GPU 识别与批量回听，小批回听使用 CPU",
+    )
     p.add_argument(
         "--mt-device",
         choices=("auto", "cuda", "cpu"),
@@ -129,11 +135,31 @@ def finalize_config(args):
     return Job(config)
 
 
-def child(stage, job, gpu, mt_device=None):
+def choose_device(stage, job):
+    if stage == "translate":
+        requested = job.cfg["mt_device"]
+        available = present()
+    elif stage in ("asr", "check", "recheck"):
+        requested = job.cfg["speech_device"]
+        available = speech.present()
+        # Launching ORT and the CUDA convolution kernels costs more
+        # than CPU recognition on a handful of short utterances.
+        if stage != "asr" and requested == "auto":
+            plan = "plan.json" if stage == "check" else "retry-lines.json"
+            available = available and len(read(job.run / plan)) >= 60
+    else:
+        return None, False
+    if requested == "auto":
+        return ("cuda" if available else "cpu"), available
+    return requested, False
+
+
+def child(stage, job, gpu, device=None):
     before = gpu.used()
     peak = before
     samples = 0
     t0 = time.monotonic()
+    cpu0 = os.times()
     runtime_home = ROOT / "work" / "runtime-home"
     runtime_home.mkdir(exist_ok=True)
     env = dict(
@@ -143,7 +169,9 @@ def child(stage, job, gpu, mt_device=None):
         XDG_DATA_HOME=str(runtime_home / ".local" / "share"),
     )
     env["LOCALDUB_MT_DEVICE"] = "cpu"
-    if stage == "translate" and mt_device == "cuda":
+    if stage in ("asr", "check", "recheck"):
+        speech.set_env(env, device)
+    if stage == "translate" and device == "cuda":
         env["LOCALDUB_MT_DEVICE"] = "cuda"
         env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
     proc = subprocess.Popen(
@@ -172,6 +200,8 @@ def child(stage, job, gpu, mt_device=None):
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
         raise
+    cpu1 = os.times()
+    cpu_s = cpu1.children_user + cpu1.children_system - cpu0.children_user - cpu0.children_system
     result = read(job.run / (stage + ".json"), {})
     result.update(
         stage=stage,
@@ -181,10 +211,12 @@ def child(stage, job, gpu, mt_device=None):
         peak_mib=peak,
         after_mib=gpu.used(),
         samples=samples,
+        cpu_seconds=round(cpu_s, 3),
+        mean_cpu_cores=round(cpu_s / max(0.001, time.monotonic() - t0), 3),
         returncode=proc.returncode,
     )
-    if stage == "translate":
-        result["device"] = mt_device
+    if device:
+        result["device"] = device
     if proc.returncode and not result.get("error"):
         result["error"] = f"{stage} 子进程异常退出，状态码 {proc.returncode}"
     return result
@@ -198,6 +230,8 @@ def orchestrate(job, t0):
         "input_ms": job.duration,
         "started": dt.datetime.now().astimezone().isoformat(),
         "offline": "libseccomp IPv4/IPv6 denied",
+        "nice": os.nice(0),
+        "cpu_threads": THREADS,
         "stages": [],
         "status": "running",
     }
@@ -210,19 +244,13 @@ def orchestrate(job, t0):
                 continue
             if stage in ("retry", "recheck") and (not retry or job.cfg["no_retry"]):
                 continue
-            print(f"▶ {label}", flush=True)
-            requested = job.cfg["mt_device"]
-            device = ("cuda" if present() else "cpu") if requested == "auto" else requested
+            device, can_retry = choose_device(stage, job)
+            suffix = f" [{device.upper()}]" if device else ""
+            print(f"▶ {label}" + suffix, flush=True)
             rec = child(stage, job, gpu, device)
             info["stages"].append(rec)
-            if (
-                stage == "translate"
-                and rec.get("error")
-                and device == "cuda"
-                and requested == "auto"
-                and not rec.get("input_error")
-            ):
-                print("  CUDA 翻译进程已退出，改用 CPU 继续。", flush=True)
+            if can_retry and rec.get("error") and not rec.get("input_error"):
+                print(f"  CUDA {label}进程已退出，改用 CPU 继续。", flush=True)
                 rec = child(stage, job, gpu, "cpu")
                 info["stages"].append(rec)
             if rec.get("error"):

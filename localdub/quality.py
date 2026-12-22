@@ -1,27 +1,32 @@
-"""Independent CPU ASR for spot checks and conservative per-line re-generation."""
+"""Independent Mandarin ASR for spot checks and conservative per-line re-generation."""
 
 from __future__ import annotations
 
 import re
 
-from .common import MODELS, Job, digest, progress, read, write
+from .common import AUDIO_THREADS, MODELS, Job, digest, progress, read, write
+from . import speech_backend as speech
 from .synthesize import metadata, wav
 
 VERSION = "sv-int8-355f4d48-v2"
 
 
 def _recognizer():
-    import sherpa_onnx
+    sherpa_onnx = speech.load_sherpa()
+    cuda = speech.device() == "cuda"
 
-    return sherpa_onnx.OfflineRecognizer.from_sense_voice(
-        model=str(MODELS / "qc" / "model.int8.onnx"),
+    model = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=str(speech.GRAPHS / "qc.onnx" if cuda else MODELS / "qc" / "model.int8.onnx"),
         tokens=str(MODELS / "qc" / "tokens.txt"),
-        num_threads=4,
+        num_threads=2 if cuda else AUDIO_THREADS,
         use_itn=True,
         language="zh",
-        provider="cpu",
+        provider=speech.device(),
         debug=False,
     )
+
+    speech.check_provider()
+    return model
 
 
 def _tokens(text):
@@ -75,7 +80,7 @@ def _assess(job, rows):
     fresh = 0
     for i, item in enumerate(rows, 1):
         info = metadata(job, item)
-        key = digest(VERSION, info["audio"], item["spoken"])
+        key = digest(VERSION, info["audio"], item["spoken"], speech.device())
         path = folder / (key + ".json")
         result = read(path, {})
         if result.get("key") != key:

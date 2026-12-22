@@ -1,10 +1,11 @@
-"""INT8 Parakeet on the CPU. Save every window before decoding the next."""
+"""Parakeet with a mixed-precision CUDA encoder or an INT8 CPU graph. Save every window before decoding the next."""
 
 from __future__ import annotations
 
 import re
 
-from .common import MODELS, Job, DubError, digest, progress, read, write
+from .common import THREADS, MODELS, Job, DubError, digest, progress, read, write
+from . import speech_backend as speech
 from .subtitles import read_srt, sentences, srt
 
 RATE = 16000
@@ -53,22 +54,26 @@ def tokens_to_words(tokens, starts, ends, offset_ms, upper):
 
 
 def _model():
-    import sherpa_onnx
+    sherpa_onnx = speech.load_sherpa()
+    cuda = speech.device() == "cuda"
 
     path = MODELS / "parakeet"
-    return sherpa_onnx.OfflineRecognizer.from_transducer(
-        encoder=str(path / "encoder.int8.onnx"),
+    model = sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=str(speech.GRAPHS / "enc.onnx" if cuda else path / "encoder.int8.onnx"),
         decoder=str(path / "decoder.int8.onnx"),
         joiner=str(path / "joiner.int8.onnx"),
         tokens=str(path / "tokens.txt"),
         sample_rate=RATE,
         feature_dim=128,
         model_type="nemo_transducer",
-        num_threads=6,
+        num_threads=2 if cuda else THREADS,
         decoding_method="greedy_search",
-        provider="cpu",
+        provider=speech.device(),
         debug=False,
     )
+
+    speech.check_provider()
+    return model
 
 
 def _decode(model, pcm, a, b):
@@ -101,7 +106,7 @@ def _recognize(job, key):
     for idx, (a, b) in enumerate(intervals):
         tag = folder / f"{idx:04d}.json"
         info = read(tag, {})
-        cut = digest(key, int(a), int(b))
+        cut = digest(key, int(a), int(b), speech.device())
         if info.get("key") != cut or not isinstance(info.get("words"), list):
             part = audio[a:b]
             chunk = []
@@ -133,7 +138,15 @@ def asr(job: Job):
         words, count = _recognize(job, key)
     cues = sentences(words, job.duration)
     data = srt(cues)
-    write(tag, {"key": key, "words": words, "original": [c.json() for c in cues]})
+    write(
+        tag,
+        {
+            "key": key,
+            "words": words,
+            "backend": speech.device() if count else old.get("backend"),
+            "original": [c.json() for c in cues],
+        },
+    )
     if not job.en.exists():
         job.save_user_file(job.en, data)
     else:

@@ -26,6 +26,7 @@ else
     fi
     groups=(tools cuda models)
     if [[ "${LOCALDUB_CPU_MT:-0}" != 1 ]]; then groups+=(mt-gpu); fi
+    if [[ "${LOCALDUB_CPU_SPEECH:-0}" != 1 ]]; then groups+=(asr-gpu); fi
     .venv/bin/python scripts/assets.py --install "$@" --groups "${groups[@]}"
 fi
 .venv/bin/python -m localdub.doctor
