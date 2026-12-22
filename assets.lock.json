@@ -1,51 +1,35 @@
 [
   {
     "group": "models",
-    "path": "models/asr/README.md",
-    "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/README.md",
-    "size": 2582,
-    "sha256": "590aa6bb6b47008675f87aaf4a465228a88915cb77ba23c990f526404a2b7730",
-    "mirror": "https://hf-mirror.com/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/README.md"
+    "path": "models/parakeet/decoder.int8.onnx",
+    "url": "https://modelscope.cn/models/baoguoqiang/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/70c2702ce12455345d4e17d6d57620dfdd8e2d58/decoder.int8.onnx",
+    "size": 11845275,
+    "sha256": "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e",
+    "mirror": "https://modelscope.cn/models/MrLicardo/sherpa-onnx-parakeet-tdt-0.6b-v3-int8/resolve/master/decoder.int8.onnx"
   },
   {
     "group": "models",
-    "path": "models/asr/config.json",
-    "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/config.json",
-    "size": 221,
-    "sha256": "eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c",
-    "mirror": "https://hf-mirror.com/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/config.json"
+    "path": "models/parakeet/encoder.int8.onnx",
+    "url": "https://modelscope.cn/models/baoguoqiang/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/70c2702ce12455345d4e17d6d57620dfdd8e2d58/encoder.int8.onnx",
+    "size": 652184281,
+    "sha256": "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247",
+    "mirror": "https://modelscope.cn/models/MrLicardo/sherpa-onnx-parakeet-tdt-0.6b-v3-int8/resolve/master/encoder.int8.onnx"
   },
   {
     "group": "models",
-    "path": "models/asr/decoder_joint-model.int8.onnx",
-    "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/decoder_joint-model.int8.onnx",
-    "size": 23543873,
-    "sha256": "d72f8bc415771d70a03ce0bc5cb4d585ea1affb38d6c8177b44552915e5863b6",
-    "mirror": "https://hf-mirror.com/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/decoder_joint-model.int8.onnx"
+    "path": "models/parakeet/joiner.int8.onnx",
+    "url": "https://modelscope.cn/models/baoguoqiang/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/70c2702ce12455345d4e17d6d57620dfdd8e2d58/joiner.int8.onnx",
+    "size": 6355277,
+    "sha256": "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3",
+    "mirror": "https://modelscope.cn/models/MrLicardo/sherpa-onnx-parakeet-tdt-0.6b-v3-int8/resolve/master/joiner.int8.onnx"
   },
   {
     "group": "models",
-    "path": "models/asr/encoder-model.int8.onnx",
-    "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/encoder-model.int8.onnx",
-    "size": 636386400,
-    "sha256": "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642",
-    "mirror": "https://hf-mirror.com/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/encoder-model.int8.onnx"
-  },
-  {
-    "group": "models",
-    "path": "models/asr/nemo128.onnx",
-    "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/nemo128.onnx",
-    "size": 138778,
-    "sha256": "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07",
-    "mirror": "https://hf-mirror.com/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/nemo128.onnx"
-  },
-  {
-    "group": "models",
-    "path": "models/asr/vocab.txt",
-    "url": "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/vocab.txt",
+    "path": "models/parakeet/tokens.txt",
+    "url": "https://modelscope.cn/models/baoguoqiang/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/70c2702ce12455345d4e17d6d57620dfdd8e2d58/tokens.txt",
     "size": 93939,
     "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-    "mirror": "https://hf-mirror.com/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5/vocab.txt"
+    "mirror": "https://modelscope.cn/models/MrLicardo/sherpa-onnx-parakeet-tdt-0.6b-v3-int8/resolve/master/tokens.txt"
   },
   {
     "group": "models",
@@ -387,5 +371,28 @@
     "size": 40258,
     "sha256": "02d0d2d7e1bf73f838a92f8df7a9b07b698c837e82bd89aee6a581cf793cd966",
     "mirror": "https://mirrors.aliyun.com/ubuntu/pool/main/libt/libtool/libltdl7_2.4.7-7build1_amd64.deb"
+  },
+  {
+    "path": "vendor/llama-gpu/llama_cpp_python-0.3.37-py3-none-manylinux_2_35_x86_64.whl",
+    "url": "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.37-cu130/llama_cpp_python-0.3.37-py3-none-manylinux_2_35_x86_64.whl",
+    "size": 893584876,
+    "sha256": "04dd342691e03dec2d4f9f666e750f7e3168e2946998204756b7624fac3504a6",
+    "group": "mt-gpu"
+  },
+  {
+    "path": "vendor/llama-gpu/nvidia_cuda_runtime-13.0.96-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/2e/24/d1558f3b68b1d26e706813b1d10aa1d785e4698c425af8db8edc3dced472/nvidia_cuda_runtime-13.0.96-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+    "mirror": "https://mirrors.cloud.tencent.com/pypi/packages/2e/24/d1558f3b68b1d26e706813b1d10aa1d785e4698c425af8db8edc3dced472/nvidia_cuda_runtime-13.0.96-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+    "sha256": "7f82250d7782aa23b6cfe765ecc7db554bd3c2870c43f3d1821f1d18aebf0548",
+    "size": 2243632,
+    "group": "mt-gpu"
+  },
+  {
+    "path": "vendor/llama-gpu/nvidia_cublas-13.0.2.14-py3-none-manylinux_2_27_x86_64.whl",
+    "url": "https://files.pythonhosted.org/packages/28/d4/30e630055d8e0f7058cc0d39e562c965d692f4735537d3f02f45d579a280/nvidia_cublas-13.0.2.14-py3-none-manylinux_2_27_x86_64.whl",
+    "mirror": "https://mirrors.cloud.tencent.com/pypi/packages/28/d4/30e630055d8e0f7058cc0d39e562c965d692f4735537d3f02f45d579a280/nvidia_cublas-13.0.2.14-py3-none-manylinux_2_27_x86_64.whl",
+    "sha256": "0cf238ffdbe46c00cb9aa98e7bca745c223a5ca5a53e686ac8b3e5a08fe80d6c",
+    "size": 420882912,
+    "group": "mt-gpu"
   }
 ]

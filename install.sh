@@ -24,6 +24,8 @@ else
         if [[ "${1:-}" == "--cn" ]]; then idx=(--index-url https://pypi.tuna.tsinghua.edu.cn/simple); fi
         .venv/bin/python -m pip install --disable-pip-version-check "${idx[@]}" uv==0.14.0
     fi
-    .venv/bin/python scripts/assets.py --install "$@"
+    groups=(tools cuda models)
+    if [[ "${LOCALDUB_CPU_MT:-0}" != 1 ]]; then groups+=(mt-gpu); fi
+    .venv/bin/python scripts/assets.py --install "$@" --groups "${groups[@]}"
 fi
 .venv/bin/python -m localdub.doctor

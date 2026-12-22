@@ -1,4 +1,5 @@
 """UTF-8 SRT parsing, indexing and natural sentence grouping."""
+
 from __future__ import annotations
 
 import re
@@ -46,8 +47,12 @@ def compact(text: str):
 
 def parse_srt(data: str, duration: int) -> list[Cue]:
     cues = []
-    for n, block in enumerate(re.split(r"\n[ \t]*\n+", data.lstrip("\ufeff").replace(
-            "\r\n", "\n").replace("\r", "\n").strip()), 1):
+    for n, block in enumerate(
+        re.split(
+            r"\n[ \t]*\n+", data.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+        ),
+        1,
+    ):
         lines = block.strip().splitlines()
         if lines and lines[0].strip().isdigit():
             lines = lines[1:]
@@ -79,8 +84,8 @@ def read_srt(path: Path, duration: int):
 
 def srt(cues: list[Cue]):
     return "\n".join(
-        f"{n}\n{stamp(c.start)} --> {stamp(c.end)}\n{c.text}\n"
-        for n, c in enumerate(cues, 1))
+        f"{n}\n{stamp(c.start)} --> {stamp(c.end)}\n{c.text}\n" for n, c in enumerate(cues, 1)
+    )
 
 
 def clean_english(text: str) -> str:
@@ -97,11 +102,13 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
         raise DubError("没有识别到英文讲话。请检查音轨，或试用 --no-separate。")
     starts = [w["start"] for w in words]
     ends = [w["end"] for w in words]
-    ends = [min(e, starts[i+1] if i+1 < n else duration) for i, e in enumerate(ends)]
-    stops = [bool(re.search(r"""[.?!]["'’”)]*$""", w["text"])) and
-             not re.search(r"(?i)^(mr|ms|mrs|dr|st|e\.g|i\.e|prof|vs|etc)\.$", w["text"])
-             for w in words]
-    pauses = [starts[i+1]-ends[i] if i+1 < n else 0 for i in range(n)]
+    ends = [min(e, starts[i + 1] if i + 1 < n else duration) for i, e in enumerate(ends)]
+    stops = [
+        bool(re.search(r"""[.?!]["'’”)]*$""", w["text"]))
+        and not re.search(r"(?i)^(mr|ms|mrs|dr|st|e\.g|i\.e|prof|vs|etc)\.$", w["text"])
+        for w in words
+    ]
+    pauses = [starts[i + 1] - ends[i] if i + 1 < n else 0 for i in range(n)]
     cost = [0.0] + [float("inf")] * n
     prev = [-1] * (n + 1)
     for j in range(1, n + 1):
@@ -112,23 +119,87 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
             next_word = words[j]["text"].lower()
             if tail.endswith((",", ";", "-", ":")):
                 br = 2.2
-            elif next_word in {"but", "and", "so", "or", "which", "because", "when",
-                               "where", "that", "while", "if", "as", "then", "now"}:
+            elif next_word in {
+                "but",
+                "and",
+                "so",
+                "or",
+                "which",
+                "because",
+                "when",
+                "where",
+                "that",
+                "while",
+                "if",
+                "as",
+                "then",
+                "now",
+            }:
                 br = 3.7
             else:
                 br = 8
+            if tail.lower() in {
+                "and",
+                "or",
+                "but",
+                "a",
+                "an",
+                "the",
+                "its",
+                "of",
+                "to",
+                "in",
+                "on",
+                "with",
+                "by",
+                "for",
+                "is",
+                "are",
+                "this",
+                "these",
+                "that",
+                "which",
+                "from",
+                "i",
+                "you",
+                "we",
+                "our",
+                "your",
+                "it",
+                "not",
+                "so",
+                "as",
+                "will",
+                "would",
+                "can",
+                "could",
+                "should",
+                "their",
+                "my",
+                "into",
+                "it's",
+                "i'm",
+            }:
+                br += 8
             br *= max(0.1, 1 - pauses[last] / 480)
         extra = 0.0
-        for i in range(last, max(-1, j-33), -1):
-            seconds = (ends[last]-starts[i]) / 1000
+        for i in range(last, max(-1, j - 33), -1):
+            seconds = (ends[last] - starts[i]) / 1000
             if i < last and (seconds > 9.2 or pauses[i] >= 1050):
                 break
             if i < last:
-                extra += 2.7 * stops[i] + max(0, pauses[i]-300) / 150
+                extra += 2.7 * stops[i] + max(0, pauses[i] - 300) / 150
             if not any(w["text"].isalnum() or re.search(r"\w", w["text"]) for w in words[i:j]):
                 continue
-            score = (cost[i] + 0.95 + br + extra + max(0, 2.2-seconds)**2*2.2
-                     + max(0, seconds-5.3)**2*0.64 + max(0, j-i-19)**2*0.08)
+            score = (
+                cost[i]
+                + 0.95
+                + br
+                + extra
+                + max(0, 2.2 - seconds) ** 2 * 2.2
+                + max(0, seconds - 5.3) ** 2 * 0.64
+                + max(0, j - i - 19) ** 2 * 0.08
+            )
             if score < cost[j]:
                 cost[j], prev[j] = score, i
     result = []
@@ -139,8 +210,8 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
             raise DubError("识别时间戳无法分句。")
         text = clean_english(" ".join(w["text"] for w in words[i:j]))
         next_start = result[-1].start if result else duration
-        end = min(next_start, max(ends[j-1] + 95, starts[i]+200))
-        start = max(0, min(starts[i]-40, end-60))
+        end = min(next_start, max(ends[j - 1] + 95, starts[i] + 200))
+        start = max(0, min(starts[i] - 40, end - 60))
         if start >= end:
             raise DubError("识别时间戳异常。")
         result.append(Cue(start, end, text))

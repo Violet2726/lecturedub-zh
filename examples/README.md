@@ -1,0 +1,22 @@
+# 样例来源与许可
+
+两段样例来自 Harvard University 的 [CS50’s Introduction to Programming with Python，Lecture 0](https://cs50.harvard.edu/python/weeks/0/)，讲者 David J. Malan。使用课程提供的 [720p MP4 下载](https://cdn.cs50.net/python/2022/x/lectures/0/lecture0-720p.mp4)。[课程许可说明](https://cs50.harvard.edu/python/license/) 允许非商业改编，原片和本次剪辑、中文字幕及配音成片均按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。
+
+| 输入 | 原片区间 | 内容 |
+| --- | --- | --- |
+| `one-minute.mp4` | 609.500 至 669.500 秒 | 无观众发言的连续讲授。内容是编程用的文本编辑器。 |
+| `ten-minutes.mp4` | 2.250 至 602.250 秒 | 保留约 22 秒片头音乐，其后连续讲授，到首次观众提问前截止。 |
+
+所做改动包括裁切、重编码为 1280×720、24 fps、分离背景、自动识别英文、机器翻译、用原片声音作参考合成普通话、更换声音、加入中文字幕。中文声音由 AI 生成，讲者没有录制这些中文台词。本地非商业实验，无官方背书。请勿将样例用于商业、代言或冒充。若需公开发布含合成音色的视频，还应另行确认适用的声音、肖像等权利。
+
+[官方英文字幕](https://cdn.cs50.net/python/2022/x/lectures/0/lang/en/lecture0.srt) 仅用于选段、比对和评估。推理时的英文来自视频音轨。两段互不重叠，均未拼接或循环。
+
+## 重新准备素材
+
+已有 `examples/*.mp4` 时无需执行。以下辅助命令会联网，按字节区间获取原片中所需的部分，再用本地 FFmpeg 裁切。
+
+```bash
+.venv/bin/python scripts/sample.py --download
+```
+
+如原站版本或时间轴发生变化，脚本将因校验不一致而停止。`work/downloads/cs50-raw.mp4` 是只填充了部分字节区间的临时稀疏文件，不能当整部原片播放。

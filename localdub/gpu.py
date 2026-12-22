@@ -1,4 +1,5 @@
 """Device-wide WSL-compatible NVML samples without creating a CUDA context."""
+
 import ctypes as ct
 
 

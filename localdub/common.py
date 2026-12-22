@@ -1,4 +1,5 @@
 """Small, dependency-free IO helpers shared by the controller and workers."""
+
 from __future__ import annotations
 
 import hashlib
@@ -66,14 +67,25 @@ def record(path: Path) -> dict:
 
 
 def valid(path: Path, info, *, full=True) -> bool:
-    return bool(info and path.is_file() and path.stat().st_size == info.get("bytes")
-                and info["bytes"] > 0 and (not full or sha(path) == info.get("sha256")))
+    return bool(
+        info
+        and path.is_file()
+        and path.stat().st_size == info.get("bytes")
+        and info["bytes"] > 0
+        and (not full or sha(path) == info.get("sha256"))
+    )
 
 
 def command(args, data=None) -> bytes:
     argv = [str(arg) for arg in args]
-    proc = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          check=False, stdin=None if data is not None else subprocess.DEVNULL)
+    proc = subprocess.run(
+        argv,
+        input=data,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        stdin=None if data is not None else subprocess.DEVNULL,
+    )
     if proc.returncode:
         msg = proc.stderr.decode("utf-8", errors="replace")[-2000:]
         raise DubError(f"{Path(argv[0]).name} 退出码 {proc.returncode}\n{msg}")
@@ -81,19 +93,50 @@ def command(args, data=None) -> bytes:
 
 
 def ff(*args, data=None) -> bytes:
-    return command([TOOLS / "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-                    "-xerror", "-y", *args], data)
+    return command(
+        [
+            TOOLS / "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-xerror",
+            "-y",
+            *args,
+        ],
+        data,
+    )
 
 
 def probe(path: Path) -> dict:
-    return json.loads(command([TOOLS / "ffprobe", "-v", "error", "-protocol_whitelist",
-                               "file,pipe", "-show_format", "-show_streams", "-of", "json", path]))
+    return json.loads(
+        command(
+            [
+                TOOLS / "ffprobe",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+                path,
+            ]
+        )
+    )
 
 
 def source_info(path: Path) -> dict:
     meta = probe(path)
-    vid = next((s for s in meta["streams"] if s["codec_type"] == "video" and
-                not s.get("disposition", {}).get("attached_pic")), None)
+    vid = next(
+        (
+            s
+            for s in meta["streams"]
+            if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")
+        ),
+        None,
+    )
     aud = next((s for s in meta["streams"] if s["codec_type"] == "audio"), None)
     if not vid or not aud:
         raise DubError("输入必须有视频和音频流。")
@@ -103,10 +146,16 @@ def source_info(path: Path) -> dict:
     v0 = float(vid.get("start_time") or 0)
     a0 = float(aud.get("start_time") or 0)
     tags = meta["format"].get("tags", {})
-    return dict(duration=round(length * 1000), video=vid["index"], audio=aud["index"],
-                copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
-                codec=vid["codec_name"], offset=round((a0 - v0) * 1000),
-                width=vid["width"], height=vid["height"])
+    return dict(
+        duration=round(length * 1000),
+        video=vid["index"],
+        audio=aud["index"],
+        copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
+        codec=vid["codec_name"],
+        offset=round((a0 - v0) * 1000),
+        width=vid["width"],
+        height=vid["height"],
+    )
 
 
 def progress(label, i, total, detail=""):
@@ -149,6 +198,9 @@ class Job:
 
 def cuda_stats():
     import torch
+
     torch.cuda.synchronize()
-    return {"torch_allocated_mib": round(torch.cuda.max_memory_allocated() / 2**20, 1),
-            "torch_reserved_mib": round(torch.cuda.max_memory_reserved() / 2**20, 1)}
+    return {
+        "torch_allocated_mib": round(torch.cuda.max_memory_allocated() / 2**20, 1),
+        "torch_reserved_mib": round(torch.cuda.max_memory_reserved() / 2**20, 1),
+    }

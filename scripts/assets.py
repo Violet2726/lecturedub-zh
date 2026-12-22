@@ -1,4 +1,5 @@
 """Installer only. Network access is forbidden by the separate inference entrypoint."""
+
 from __future__ import annotations
 
 import argparse
@@ -15,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = json.loads((ROOT/"assets.lock.json").read_text())
+ASSETS = json.loads((ROOT / "assets.lock.json").read_text())
 
 
 def ok(path, entry):
@@ -35,7 +36,7 @@ def fetch(entry, cn=False, verify=False):
     if verify:
         raise RuntimeError(f"缺失或校验错误 {path}")
     path.parent.mkdir(exist_ok=True, parents=True)
-    partial = path.with_name(path.name+".part")
+    partial = path.with_name(path.name + ".part")
     urls = [entry["url"]]
     if "mirror" in entry:
         urls.append(entry["mirror"])
@@ -49,18 +50,36 @@ def fetch(entry, cn=False, verify=False):
                 return path
             partial.unlink()
             print("校验不符，重新下载", entry["path"], flush=True)
-        percent = (partial.stat().st_size if partial.exists() else 0)*100/entry["size"]
+        percent = (partial.stat().st_size if partial.exists() else 0) * 100 / entry["size"]
         print(f"下载 {entry['path']} ({percent:.1f}%)", flush=True)
-        url = urls[(i//2) % len(urls)]
-        status = subprocess.run([
-            "curl", "-q", "--http1.1", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-            "--connect-timeout", "20", "--speed-limit", "12000", "--speed-time", "60",
-            "-C", "-", "-o", str(partial), url,
-        ]).returncode
+        url = urls[(i // 2) % len(urls)]
+        status = subprocess.run(
+            [
+                "curl",
+                "-q",
+                "--http1.1",
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--connect-timeout",
+                "20",
+                "--speed-limit",
+                "12000",
+                "--speed-time",
+                "60",
+                "-C",
+                "-",
+                "-o",
+                str(partial),
+                url,
+            ]
+        ).returncode
         if status == 33:  # server does not implement Range
             partial.unlink(missing_ok=True)
         if status:
-            time.sleep(min(12, 1+i))
+            time.sleep(min(12, 1 + i))
     if ok(partial, entry):
         os.replace(partial, path)
         return path
@@ -68,41 +87,75 @@ def fetch(entry, cn=False, verify=False):
 
 
 def unpack_ffmpeg():
-    path = ROOT/"vendor"/"ffmpeg.tar.xz"
-    dest = ROOT/".tools"
-    (dest/"bin").mkdir(exist_ok=True, parents=True)
+    path = ROOT / "vendor" / "ffmpeg.tar.xz"
+    dest = ROOT / ".tools"
+    (dest / "bin").mkdir(exist_ok=True, parents=True)
     names = {"ffmpeg", "ffprobe", "LICENSE.txt"}
     with tarfile.open(path, "r:xz") as archive:
         for member in archive:
             name = Path(member.name).name
             if name not in names or not member.isfile():
                 continue
-            out = dest/name if name=="LICENSE.txt" else dest/"bin"/name
-            with archive.extractfile(member) as f, tempfile.NamedTemporaryFile(
-                    dir=out.parent, delete=False) as g:
+            out = dest / name if name == "LICENSE.txt" else dest / "bin" / name
+            with (
+                archive.extractfile(member) as f,
+                tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as g,
+            ):
                 shutil.copyfileobj(f, g)
-            os.chmod(g.name, 0o644 if name=="LICENSE.txt" else 0o755)
+            os.chmod(g.name, 0o644 if name == "LICENSE.txt" else 0o755)
             os.replace(g.name, out)
             names.remove(name)
     if names:
         raise RuntimeError("FFmpeg 压缩包内容不完整。")
 
 
-def install(cn):
-    target = ROOT/".tools"/"sox"
+def install(cn, use_gpu_mt):
+    target = ROOT / ".tools" / "sox"
     target.mkdir(exist_ok=True, parents=True)
     for entry in ASSETS:
         if entry["path"].endswith(".deb"):
-            subprocess.run(["dpkg-deb", "-x", str(ROOT/entry["path"]), str(target)], check=True)
-    uv = ROOT/".venv"/"bin"/"uv"
-    wheels = [str(ROOT/e["path"]) for e in ASSETS if e["group"] in ("tools", "cuda")
-              and e["path"].endswith(".whl")]
-    cmd = [str(uv), "pip", "install", "--python", sys.executable, "--no-deps",
-           "-r", str(ROOT/"requirements.lock"), *wheels]
+            subprocess.run(["dpkg-deb", "-x", str(ROOT / entry["path"]), str(target)], check=True)
+    uv = ROOT / ".venv" / "bin" / "uv"
+    wheels = [
+        str(ROOT / e["path"])
+        for e in ASSETS
+        if e["group"] in ("tools", "cuda") and e["path"].endswith(".whl")
+    ]
+    cmd = [
+        str(uv),
+        "pip",
+        "install",
+        "--python",
+        sys.executable,
+        "--no-deps",
+        "-r",
+        str(ROOT / "requirements.lock"),
+        *wheels,
+    ]
     if cn:
         cmd.extend(["--default-index", "https://pypi.tuna.tsinghua.edu.cn/simple"])
     subprocess.run(cmd, check=True)
     subprocess.run([str(uv), "pip", "check", "--python", sys.executable], check=True)
+    if use_gpu_mt:
+        for group, prefix in [("llama-gpu", "llama_cpp"), ("mt-libs", "nvidia_")]:
+            entries = [
+                str(ROOT / e["path"])
+                for e in ASSETS
+                if e["group"] == "mt-gpu" and Path(e["path"]).name.startswith(prefix)
+            ]
+            subprocess.run(
+                [
+                    str(uv),
+                    "pip",
+                    "install",
+                    "--offline",
+                    "--no-deps",
+                    "--target",
+                    str(ROOT / ".tools" / group),
+                    *entries,
+                ],
+                check=True,
+            )
 
 
 def main():
@@ -110,8 +163,12 @@ def main():
     parser.add_argument("--cn", action="store_true", help="优先使用国内镜像")
     parser.add_argument("--verify", action="store_true", help="只检查已下载的文件，不联网")
     parser.add_argument("--install", action="store_true", help="解压 FFmpeg 并安装 Python 依赖")
-    parser.add_argument("--groups", nargs="+", default=["tools", "cuda", "models"],
-                        choices=["tools", "cuda", "models", "evaluation"])
+    parser.add_argument(
+        "--groups",
+        nargs="+",
+        default=["tools", "cuda", "models", "mt-gpu"],
+        choices=["tools", "cuda", "models", "evaluation", "mt-gpu"],
+    )
     args = parser.parse_args()
     if args.install and (args.verify or not {"tools", "cuda"}.issubset(args.groups)):
         parser.error("安装需要 tools 和 cuda，不能与 --verify 同时使用")
@@ -120,7 +177,7 @@ def main():
         list(pool.map(lambda e: fetch(e, args.cn, args.verify), entries))
     if args.install:
         unpack_ffmpeg()
-        install(args.cn)
+        install(args.cn, "mt-gpu" in args.groups)
 
 
 if __name__ == "__main__":

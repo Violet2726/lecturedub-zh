@@ -1,11 +1,25 @@
 """Pitch-preserving fit per cue, absolute sample positions, then a single mux."""
+
 from __future__ import annotations
 
 import re
 import wave
 
-from .common import (SR, DubError, Job, atomic, digest, ff, probe, progress, read,
-                     record, valid, write, write_text)
+from .common import (
+    SR,
+    DubError,
+    Job,
+    atomic,
+    digest,
+    ff,
+    probe,
+    progress,
+    read,
+    record,
+    valid,
+    write,
+    write_text,
+)
 from .subtitles import Cue, read_srt, srt
 from .synthesize import metadata, wav
 from .translate import warnings
@@ -16,25 +30,44 @@ MUX = "aac48-v2"
 
 def _retime(x, speed):
     import numpy as np
-    if abs(speed-1) < .004:
+
+    if abs(speed - 1) < 0.004:
         return x.copy()
-    out = ff("-f", "f32le", "-ar", SR, "-ac", 1, "-i", "pipe:0", "-af",
-             f"rubberband=tempo={speed:.8f}:pitch=1:transients=mixed:detector=soft:pitchq=quality",
-             "-ar", SR, "-ac", 1, "-f", "f32le", "pipe:1", data=x.astype("<f4").tobytes())
+    out = ff(
+        "-f",
+        "f32le",
+        "-ar",
+        SR,
+        "-ac",
+        1,
+        "-i",
+        "pipe:0",
+        "-af",
+        f"rubberband=tempo={speed:.8f}:pitch=1:transients=mixed:detector=soft:pitchq=quality",
+        "-ar",
+        SR,
+        "-ac",
+        1,
+        "-f",
+        "f32le",
+        "pipe:1",
+        data=x.astype("<f4").tobytes(),
+    )
     return np.frombuffer(out, dtype="<f4").copy()
 
 
 def _level(x):
     import numpy as np
-    if len(x) < 480 or not np.isfinite(x).all() or np.abs(x).max() < .001:
+
+    if len(x) < 480 or not np.isfinite(x).all() or np.abs(x).max() < 0.001:
         raise DubError("变速结果没有有效声音。请延长对应字幕时段或缩短台词。")
-    windows = x[:len(x)//480*480].reshape(-1, 480)
+    windows = x[: len(x) // 480 * 480].reshape(-1, 480)
     rms = np.sqrt((windows**2).mean(axis=1))
-    active = rms[rms > rms.max()*.065]
-    target = 10**(-19/20)
+    active = rms[rms > rms.max() * 0.065]
+    target = 10 ** (-19 / 20)
     level = float(np.sqrt(np.mean(active**2)))
-    x *= min(target/max(.0001, level), .90/np.abs(x).max())
-    fade = min(len(x)//4, SR//125)
+    x *= min(target / max(0.0001, level), 0.90 / np.abs(x).max())
+    fade = min(len(x) // 4, SR // 125)
     x[:fade] *= np.linspace(0, 1, fade, dtype="float32")
     x[-fade:] *= np.linspace(1, 0, fade, dtype="float32")
     return x
@@ -42,66 +75,75 @@ def _level(x):
 
 def fit(x, samples):
     """Ensure the end never overlaps the next line. Never chop off a word."""
-    if samples < int(SR*.15):
+    if samples < int(SR * 0.15):
         raise DubError("可用时间不到 150 毫秒，请延长字幕时段。")
-    speed = max(.88, len(x)/max(samples-240, 1))
+    speed = max(0.88, len(x) / max(samples - 240, 1))
     if speed > 4:
         raise DubError("台词过长，需要超过 4 倍速。请缩短或拆分该条字幕并调整时间。")
     y = _retime(x, speed)
     for _ in range(3):
         if len(y) <= samples:
             break
-        speed *= (len(y)+240)/samples
+        speed *= (len(y) + 240) / samples
         y = _retime(x, speed)
     if len(y) > samples:
         raise DubError("变速后的音频仍然过长，请调整对应的字幕时长。")
-    return _level(y), round(len(x)/max(1, len(y)), 3)
+    return _level(y), round(len(x) / max(1, len(y)), 3)
 
 
 def _line(job, item, next_start):
     import soundfile as sf
+
     meta = metadata(job, item)
     if not meta or not valid(wav(job, item), meta.get("audio")):
         raise DubError("配音文件损坏，请再次运行以恢复。")
     # Borrow at most 180 ms of an existing gap. The following cue never moves.
-    length = item["end"]-item["start"]
-    slack = min(180, max(0, (next_start-item["end"])//2))
-    budget = length+min(max(0, meta["ms"]-length), slack)
+    length = item["end"] - item["start"]
+    slack = min(180, max(0, (next_start - item["end"]) // 2))
+    budget = length + min(max(0, meta["ms"] - length), slack)
     key = digest(FIT, meta["audio"]["sha256"], budget)
     folder = job.cache_dir("aligned")
-    out, tag = folder/(key+".wav"), folder/(key+".json")
+    out, tag = folder / (key + ".wav"), folder / (key + ".json")
     prev = read(tag, {})
     if prev.get("key") == key and valid(out, prev.get("audio")):
         return out, prev, False
     raw, rate = sf.read(wav(job, item), dtype="float32")
     if rate != SR or raw.ndim != 1:
         raise DubError("配音音频格式不匹配。")
-    y, ratio = fit(raw, round(budget*SR/1000))
+    y, ratio = fit(raw, round(budget * SR / 1000))
     with atomic(out) as tmp:
         sf.write(tmp, y, SR, subtype="PCM_16")
-    info = dict(key=key, raw_ms=meta["ms"], fitted_ms=round(len(y)*1000/SR),
-                samples=len(y), speed=ratio, audio=record(out))
+    info = dict(
+        key=key,
+        raw_ms=meta["ms"],
+        fitted_ms=round(len(y) * 1000 / SR),
+        samples=len(y),
+        speed=ratio,
+        audio=record(out),
+    )
     write(tag, info)
     return out, info, True
 
 
 def _timeline(job, lines):
-    total = job.duration*(SR//1000)
+    total = job.duration * (SR // 1000)
+
     def silence(writer, n):
         if n < 0:
             raise DubError("时间轴重叠。")
         while n > 0:
-            block = min(n, SR*5)
-            writer.writeframesraw(bytes(2*block))
+            block = min(n, SR * 5)
+            writer.writeframesraw(bytes(2 * block))
             n -= block
+
     dest = job.cache / "mandarin.wav"
     with atomic(dest) as tmp, wave.open(str(tmp), "wb") as writer:
         writer.setparams((1, 2, SR, total, "NONE", "not compressed"))
         for start, path in lines:
-            silence(writer, start*(SR//1000)-writer.tell())
+            silence(writer, start * (SR // 1000) - writer.tell())
             with wave.open(str(path), "rb") as clip:
                 writer.writeframesraw(clip.readframes(clip.getnframes()))
-        silence(writer, total-writer.tell())
+        silence(writer, total - writer.tell())
     return record(dest)
 
 
@@ -114,97 +156,172 @@ def _annotations(item, info, english):
         notes.append("回听文字差异较大")
     if info["speed"] > 1.45:
         notes.append("语速偏快")
-    if item["end"]-item["start"]-info["fitted_ms"] > 1250:
+    if item["end"] - item["start"] - info["fitted_ms"] > 1250:
         notes.append("句尾留白较长")
-    return dict(index=item["index"], start=item["start"], end=item["end"], english=english,
-                chinese=item["text"], spoken=item["spoken"], take=item["take"], raw_key=item["key"],
-                **{k: info[k] for k in ("raw_ms", "fitted_ms", "speed")},
-                speech_end=item["start"]+info["fitted_ms"], qc=qc, notes=notes)
+    return dict(
+        index=item["index"],
+        start=item["start"],
+        end=item["end"],
+        english=english,
+        chinese=item["text"],
+        spoken=item["spoken"],
+        take=item["take"],
+        voice_mode=item.get("mode"),
+        raw_key=item["key"],
+        **{k: info[k] for k in ("raw_ms", "fitted_ms", "speed")},
+        speech_end=item["start"] + info["fitted_ms"],
+        qc=qc,
+        notes=notes,
+    )
 
 
 def align(job: Job):
-    items = read(job.run/"selected.json")
+    items = read(job.run / "selected.json")
     zh = read_srt(job.zh, job.duration)
     if [Cue(it["start"], it["end"], it["text"]) for it in items] != zh:
         raise DubError("运行期间字幕已被修改，请重新执行。已完成的语音会被复用。")
     en = read_srt(job.en, job.duration)
     aligned, keys, report, generated = [], [], [], []
     for i, item in enumerate(items):
-        next_start = items[i+1]["start"] if i+1 < len(items) else job.duration
+        next_start = items[i + 1]["start"] if i + 1 < len(items) else job.duration
         try:
             path, info, fresh = _line(job, item, next_start)
         except DubError as exc:
-            raise DubError(f"字幕第 {i+1} 条：{exc}") from exc
+            raise DubError(f"字幕第 {i + 1} 条：{exc}") from exc
         if fresh:
-            generated.append(i+1)
+            generated.append(i + 1)
         aligned.append((item["start"], path))
         keys.append((item["start"], info["audio"]["sha256"]))
         english = en[i].text if len(en) == len(items) else ""
         report.append(_annotations(item, info, english))
-        progress("对齐", i+1, len(items))
+        progress("对齐", i + 1, len(items))
     mix_key = digest(keys, job.duration)
-    tag = job.cache/"alignment.json"
+    tag = job.cache / "alignment.json"
     last = read(tag, {})
-    if last.get("key") != mix_key or not valid(job.cache/"mandarin.wav", last.get("file")):
+    if last.get("key") != mix_key or not valid(job.cache / "mandarin.wav", last.get("file")):
         write(tag, dict(key=mix_key, file=_timeline(job, aligned)))
     flags = [r["index"] for r in report if r["notes"]]
     metrics = dict(video_ms=job.duration, count=len(items), review=flags, lines=report)
-    write(job.run/"review.json", metrics)
-    write(job.path/"review.json", metrics)
-    return dict(summary=f"新对齐 {len(generated)}/{len(items)} 条，建议复核 {len(flags)} 条",
-                generated=len(generated), generated_lines=generated, review=flags,
-                total=len(items), cached=not generated)
+    write(job.run / "review.json", metrics)
+    write(job.path / "review.json", metrics)
+    return dict(
+        summary=f"新对齐 {len(generated)}/{len(items)} 条，建议复核 {len(flags)} 条",
+        generated=len(generated),
+        generated_lines=generated,
+        review=flags,
+        total=len(items),
+        cached=not generated,
+    )
 
 
 def _wrap(text):
     """Balance long Chinese captions across two lines, preserving words."""
-    width = lambda s: sum(1 if ord(ch) > 127 else .53 for ch in s)
+
+    def width(s):
+        return sum(1 if ord(ch) > 127 else 0.53 for ch in s)
+
     w = width(text)
     if w < 21:
         return text
     scores = []
     for i in range(1, len(text)):
-        if text[i] in "，。？！；：、”）" or re.match(r"[A-Za-z0-9][A-Za-z0-9]", text[i-1:i+1]):
+        if text[i] in "，。？！；：、”）" or re.match(
+            r"[A-Za-z0-9][A-Za-z0-9]", text[i - 1 : i + 1]
+        ):
             continue
-        cost = abs(width(text[:i])-w/2)
-        scores.append((cost - (3 if text[i-1] in "，。？！；：、 " else 0), i))
+        cost = abs(width(text[:i]) - w / 2)
+        scores.append((cost - (3 if text[i - 1] in "，。？！；：、 " else 0), i))
     if not scores:
         return text
     split = min(scores)[1]
-    return text[:split].rstrip()+"\n"+text[split:].lstrip()
+    return text[:split].rstrip() + "\n" + text[split:].lstrip()
 
 
 def _encode(job, tmp, embedded, copy):
-    args = ["-protocol_whitelist", "file,pipe", "-i", job.source,
-            "-i", job.cache/"mandarin.wav", "-f", "srt", "-i", embedded]
-    graph = ("[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[voice];")
+    args = [
+        "-protocol_whitelist",
+        "file,pipe",
+        "-i",
+        job.source,
+        "-i",
+        job.cache / "mandarin.wav",
+        "-f",
+        "srt",
+        "-i",
+        embedded,
+    ]
+    graph = "[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[voice];"
     current = "[voice]"
     original_index = 3
     if not job.cfg["no_separate"]:
         args += ["-i", job.music]
-        graph += (f"[3:a]aresample=48000,volume={job.cfg['bg_db']:.3f}dB[music];"
-                  "[voice][music]amix=inputs=2:duration=first:normalize=0[mix];")
+        graph += (
+            f"[3:a]aresample=48000,volume={job.cfg['bg_db']:.3f}dB[music];"
+            "[voice][music]amix=inputs=2:duration=first:normalize=0[mix];"
+        )
         current, original_index = "[mix]", 4
     if job.cfg["keep_original"]:
-        args += ["-i", job.cache/"source.flac"]
+        args += ["-i", job.cache / "source.flac"]
     graph += current + "alimiter=limit=0.93:attack=5:release=60:level=0:latency=1[out]"
     args += ["-filter_complex", graph, "-map", f"0:{job.info['video']}", "-map", "[out]"]
     if job.cfg["keep_original"]:
-        args += ["-map", f"{original_index}:a:0", "-metadata:s:a:1", "language=eng",
-                 "-metadata:s:a:1", "handler_name=English (original)", "-disposition:a:1", "0"]
-    args += ["-map", "2:s:0", "-map_metadata", "-1", "-map_chapters", "-1",
-             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-disposition:a:0", "default",
-             "-metadata:s:a:0", "language=zho", "-metadata:s:a:0", "handler_name=中文 · AI 配音",
-             "-c:s", "mov_text", "-metadata:s:s:0", "language=zho",
-             "-metadata:s:s:0", "handler_name=简体中文", "-disposition:s:0", "default",
-             "-metadata", "comment=AI-generated Mandarin dub and translation / LocalDub"]
+        args += [
+            "-map",
+            f"{original_index}:a:0",
+            "-metadata:s:a:1",
+            "language=eng",
+            "-metadata:s:a:1",
+            "handler_name=English (original)",
+            "-disposition:a:1",
+            "0",
+        ]
+    args += [
+        "-map",
+        "2:s:0",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-disposition:a:0",
+        "default",
+        "-metadata:s:a:0",
+        "language=zho",
+        "-metadata:s:a:0",
+        "handler_name=中文 · AI 配音",
+        "-c:s",
+        "mov_text",
+        "-metadata:s:s:0",
+        "language=zho",
+        "-metadata:s:s:0",
+        "handler_name=简体中文",
+        "-disposition:s:0",
+        "default",
+        "-metadata",
+        "comment=AI-generated Mandarin dub and translation / LocalDub",
+    ]
     if job.info.get("copyright"):
         args += ["-metadata", "copyright=" + job.info["copyright"]]
     if copy:
         args += ["-c:v", "copy"]
     else:
-        args += ["-c:v", "libx264", "-preset", "fast", "-crf", "19",
-                 "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"]
+        args += [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "19",
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-pix_fmt",
+            "yuv420p",
+        ]
     ff(*args, "-movflags", "+faststart", tmp)
 
 
@@ -213,32 +330,43 @@ def _validate(path, expected_ms, original):
     video = [s for s in meta["streams"] if s["codec_type"] == "video"]
     audio = [s for s in meta["streams"] if s["codec_type"] == "audio"]
     subs = [s for s in meta["streams"] if s["codec_type"] == "subtitle"]
-    if len(video) != 1 or len(audio) != 1+int(original) or not subs:
+    if len(video) != 1 or len(audio) != 1 + int(original) or not subs:
         raise DubError("输出视频音轨或字幕轨缺失。")
     if audio[0].get("tags", {}).get("language") != "zho" or subs[0]["codec_name"] != "mov_text":
         raise DubError("中文音轨或字幕标记不正确。")
-    video_ms = round(float(video[0].get("duration", meta["format"]["duration"]))*1000)
-    audio_ms = round(float(audio[0]["duration"])*1000)
-    if abs(video_ms-expected_ms) > 150 or abs(audio_ms-expected_ms) > 70:
+    video_ms = round(float(video[0].get("duration", meta["format"]["duration"])) * 1000)
+    audio_ms = round(float(audio[0]["duration"]) * 1000)
+    if abs(video_ms - expected_ms) > 150 or abs(audio_ms - expected_ms) > 70:
         raise DubError(f"封装后时长错误，视频 {video_ms} ms，音频 {audio_ms} ms。")
-    return {"video_ms": video_ms, "audio_ms": audio_ms, "codec": video[0]["codec_name"],
-            "audio_tracks": len(audio), "subtitle_tracks": len(subs)}
+    return {
+        "video_ms": video_ms,
+        "audio_ms": audio_ms,
+        "codec": video[0]["codec_name"],
+        "audio_tracks": len(audio),
+        "subtitle_tracks": len(subs),
+    }
 
 
 def mux(job: Job):
     zh = read_srt(job.zh, job.duration)
-    chosen = read(job.run/"selected.json")
+    chosen = read(job.run / "selected.json")
     if [Cue(x["start"], x["end"], x["text"]) for x in chosen] != zh:
         raise DubError("运行期间字幕已变化，请再次运行。")
     display = srt([Cue(c.start, c.end, _wrap(c.text)) for c in zh])
-    key = digest(MUX, job.cfg["sha256"], read(job.cache/"alignment.json"),
-                 read(job.cache/"separate.json")["key"], job.cfg["bg_db"],
-                 job.cfg["keep_original"], display)
-    tag = job.cache/"mux.json"
+    key = digest(
+        MUX,
+        job.cfg["sha256"],
+        read(job.cache / "alignment.json"),
+        read(job.cache / "separate.json")["key"],
+        job.cfg["bg_db"],
+        job.cfg["keep_original"],
+        display,
+    )
+    tag = job.cache / "mux.json"
     old = read(tag, {})
     if old.get("key") == key and valid(job.mp4, old.get("file")):
         return dict(summary="视频已是最新", cached=True, media=old["media"])
-    embedded = job.cache/"display.srt"
+    embedded = job.cache / "display.srt"
     write_text(embedded, display)
     copy = job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}
     with atomic(job.mp4) as tmp:
@@ -251,5 +379,9 @@ def mux(job: Job):
             _encode(job, tmp, embedded, copy)
         media = _validate(tmp, job.duration, job.cfg["keep_original"])
     write(tag, dict(key=key, file=record(job.mp4), media=media))
-    return dict(summary="中文 AAC + 可切换中文字幕，" + ("保留原画" if copy else "转码 H.264"),
-                copied_video=copy, media=media, cached=False)
+    return dict(
+        summary="中文 AAC + 可切换中文字幕，" + ("保留原画" if copy else "转码 H.264"),
+        copied_video=copy,
+        media=media,
+        cached=False,
+    )

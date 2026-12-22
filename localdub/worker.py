@@ -1,4 +1,5 @@
 """A worker is dedicated to exactly one stage. Never load other models here."""
+
 import ctypes
 import importlib
 import os
@@ -40,13 +41,20 @@ def main():
         verify_offline()
         module = importlib.import_module("." + MODULES[stage], "localdub")
         data = getattr(module, stage)(job)
+        if stage == "mux":
+            from .review import make_page
+
+            make_page(job)
         write(result, data)
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
         if not isinstance(exc, DubError):
             traceback.print_exc()
-        write(result, {"error": str(exc) or type(exc).__name__})
+        write(
+            result,
+            {"error": str(exc) or type(exc).__name__, "input_error": isinstance(exc, DubError)},
+        )
         return 1
     return 0
 

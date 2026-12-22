@@ -1,4 +1,5 @@
 """Lightweight orchestration, only stdlib in this process."""
+
 from __future__ import annotations
 
 import argparse
@@ -12,33 +13,57 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .common import (ROOT, TOOLS, DubError, Job, read, sha, source_info, write)
+from .common import ROOT, TOOLS, DubError, Job, read, sha, source_info, write
 from .gpu import Gpu
+from .mt_backend import CUDA_LIBS, present
 from .offline import deny_ip, local_environment
 
 LABELS = {
-    "extract": "提取音频", "separate": "人声分离", "asr": "英语识别", "translate": "翻译",
-    "reference": "选择音色参考", "tts": "中文克隆配音", "check": "配音回听识别",
-    "retry": "疑难句重读", "recheck": "复核重读", "align": "逐句对齐", "mux": "混音封装",
+    "extract": "提取音频",
+    "separate": "人声分离",
+    "asr": "英语识别",
+    "translate": "翻译",
+    "reference": "选择音色参考",
+    "tts": "中文克隆配音",
+    "check": "配音回听识别",
+    "retry": "疑难句重读",
+    "recheck": "复核重读",
+    "align": "逐句对齐",
+    "mux": "混音封装",
 }
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="./dub", description="本地英译中，生成中文配音 MP4 和可编辑 SRT。")
+    p = argparse.ArgumentParser(
+        prog="./dub", description="本地英译中，生成中文配音 MP4 和可编辑 SRT。"
+    )
     p.add_argument("input", type=Path, help="本地英文视频")
     p.add_argument("-o", "--output", type=Path, help="任务目录，默认 jobs/文件名-内容哈希")
     p.add_argument("--no-separate", action="store_true", help="干声录音直接识别，不保留背景声")
-    p.add_argument("--voice", choices=("xvector", "icl"), default="xvector",
-                   help="xvector 提取音色，icl 同时使用英文参考文字")
+    p.add_argument(
+        "--voice",
+        choices=("auto", "xvector", "icl"),
+        default="auto",
+        help="auto 优先使用带逐字稿的参考，可疑句尝试纯音色。xvector 或 icl 可固定模式",
+    )
     p.add_argument("--reference", type=Path, help="另选一段经授权的干净参考音频，建议 4–8 秒")
     p.add_argument("--reference-text", help="自备参考的逐字稿，icl 模式需要")
+    p.add_argument(
+        "--mt-device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="翻译默认优先 CUDA，失败时用独立进程尝试 CPU",
+    )
     p.add_argument("--glossary", type=Path, help="英中术语 JSON 文件")
     p.add_argument("--no-check", action="store_true", help="跳过中文回听和重读")
     p.add_argument("--no-retry", action="store_true", help="回听但不重读")
     p.add_argument("--keep-original", action="store_true", help="附加可切换的英文音轨")
     p.add_argument("--bg-db", type=float, default=-4.0, help="背景音量 dB，默认 -4")
-    p.add_argument("--stop-after", choices=("asr", "translate", "tts", "align"),
-                   help="此阶段完成后退出。再次执行相同命令并去掉该选项即可继续")
+    p.add_argument(
+        "--stop-after",
+        choices=("asr", "translate", "tts", "align"),
+        help="此阶段完成后退出。再次执行相同命令并去掉该选项即可继续",
+    )
     p.add_argument("--version", action="version", version=__version__)
     return p
 
@@ -65,7 +90,11 @@ def finalize_config(args):
         raise DubError("找不到项目内 FFmpeg，请先执行 ./install.sh。")
     media = source_info(src)
     fingerprint = sha(src)
-    out = (args.output or ROOT / "jobs" / (src.stem[:50] + "-" + fingerprint[:8])).expanduser().resolve()
+    out = (
+        (args.output or ROOT / "jobs" / (src.stem[:50] + "-" + fingerprint[:8]))
+        .expanduser()
+        .resolve()
+    )
     if out.exists() and not out.is_dir():
         raise DubError("输出路径必须是目录。")
     out.mkdir(parents=True, exist_ok=True)
@@ -73,34 +102,57 @@ def finalize_config(args):
     previous = read(identity)
     if not previous and any(out.iterdir()):
         raise DubError(f"该目录已有其他文件，未覆盖。请指定空目录或原任务目录 {out}")
-    if previous and (previous["sha256"] != fingerprint or
-                     previous["no_separate"] != args.no_separate):
+    if previous and (
+        previous["sha256"] != fingerprint or previous["no_separate"] != args.no_separate
+    ):
         raise DubError("输入内容或分离模式已变。请用 -o 选择新目录，保留原任务和手工字幕。")
     if not previous:
-        write(identity, dict(input=str(src), sha256=fingerprint,
-                             no_separate=args.no_separate, media=media))
+        write(
+            identity,
+            dict(input=str(src), sha256=fingerprint, no_separate=args.no_separate, media=media),
+        )
     run = out / "runs" / dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run.mkdir(parents=True)
-    config = {**vars(args), "input": str(src), "output": str(out), "run": str(run),
-              "sha256": fingerprint, "media": media, "glossary": glossary,
-              "reference": str(args.reference.resolve()) if args.reference else None,
-              "version": __version__, "controller_pid": os.getpid()}
+    config = {
+        **vars(args),
+        "input": str(src),
+        "output": str(out),
+        "run": str(run),
+        "sha256": fingerprint,
+        "media": media,
+        "glossary": glossary,
+        "reference": str(args.reference.resolve()) if args.reference else None,
+        "version": __version__,
+        "controller_pid": os.getpid(),
+    }
     write(run / "config.json", config)
     return Job(config)
 
 
-def child(stage, job, gpu):
+def child(stage, job, gpu, mt_device=None):
     before = gpu.used()
     peak = before
     samples = 0
     t0 = time.monotonic()
-    runtime_home = ROOT/"work"/"runtime-home"
+    runtime_home = ROOT / "work" / "runtime-home"
     runtime_home.mkdir(exist_ok=True)
-    env = dict(os.environ, HOME=str(runtime_home), XDG_CONFIG_HOME=str(runtime_home/".config"),
-               XDG_DATA_HOME=str(runtime_home/".local"/"share"))
-    proc = subprocess.Popen([sys.executable, "-m", "localdub.worker", stage,
-                             str(job.run / "config.json")], cwd=ROOT, env=env, start_new_session=True,
-                            pass_fds=(job.lock_fd,) if getattr(job, "lock_fd", None) else ())
+    env = dict(
+        os.environ,
+        HOME=str(runtime_home),
+        XDG_CONFIG_HOME=str(runtime_home / ".config"),
+        XDG_DATA_HOME=str(runtime_home / ".local" / "share"),
+    )
+    env["LOCALDUB_MT_DEVICE"] = "cpu"
+    if stage == "translate" and mt_device == "cuda":
+        env["LOCALDUB_MT_DEVICE"] = "cuda"
+        env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "localdub.worker", stage, str(job.run / "config.json")],
+        cwd=ROOT,
+        env=env,
+        start_new_session=True,
+        pass_fds=(job.lock_fd,) if getattr(job, "lock_fd", None) else (),
+    )
     try:
         while proc.poll() is None:
             value = gpu.used()
@@ -121,9 +173,18 @@ def child(stage, job, gpu):
                 proc.wait()
         raise
     result = read(job.run / (stage + ".json"), {})
-    result.update(stage=stage, pid=proc.pid, seconds=round(time.monotonic()-t0, 3),
-                  before_mib=before, peak_mib=peak, after_mib=gpu.used(),
-                  samples=samples, returncode=proc.returncode)
+    result.update(
+        stage=stage,
+        pid=proc.pid,
+        seconds=round(time.monotonic() - t0, 3),
+        before_mib=before,
+        peak_mib=peak,
+        after_mib=gpu.used(),
+        samples=samples,
+        returncode=proc.returncode,
+    )
+    if stage == "translate":
+        result["device"] = mt_device
     if proc.returncode and not result.get("error"):
         result["error"] = f"{stage} 子进程异常退出，状态码 {proc.returncode}"
     return result
@@ -131,10 +192,16 @@ def child(stage, job, gpu):
 
 def orchestrate(job, t0):
     gpu = Gpu()
-    info = {"device": gpu.name, "version": __version__, "input_ms": job.duration,
-            "started": dt.datetime.now().astimezone().isoformat(),
-            "offline": "libseccomp IPv4/IPv6 denied", "stages": [], "status": "running"}
-    print(f"{gpu.name}  |  {job.duration/1000:g} 秒  |  已禁止 IPv4/IPv6 联网")
+    info = {
+        "device": gpu.name,
+        "version": __version__,
+        "input_ms": job.duration,
+        "started": dt.datetime.now().astimezone().isoformat(),
+        "offline": "libseccomp IPv4/IPv6 denied",
+        "stages": [],
+        "status": "running",
+    }
+    print(f"{gpu.name}  |  {job.duration / 1000:g} 秒  |  已禁止 IPv4/IPv6 联网")
     print(f"任务目录 {job.path}")
     retry = False
     try:
@@ -144,22 +211,40 @@ def orchestrate(job, t0):
             if stage in ("retry", "recheck") and (not retry or job.cfg["no_retry"]):
                 continue
             print(f"▶ {label}", flush=True)
-            rec = child(stage, job, gpu)
+            requested = job.cfg["mt_device"]
+            device = ("cuda" if present() else "cpu") if requested == "auto" else requested
+            rec = child(stage, job, gpu, device)
             info["stages"].append(rec)
+            if (
+                stage == "translate"
+                and rec.get("error")
+                and device == "cuda"
+                and requested == "auto"
+                and not rec.get("input_error")
+            ):
+                print("  CUDA 翻译进程已退出，改用 CPU 继续。", flush=True)
+                rec = child(stage, job, gpu, "cpu")
+                info["stages"].append(rec)
             if rec.get("error"):
                 raise DubError(f"{label}失败。{rec['error']}")
             if stage == "check":
                 retry = bool(rec.get("retry_count"))
-            print(f"  {rec.get('summary', '完成')}  ·  {rec['seconds']:.2f} 秒"
-                  + (f"  ·  整卡峰值 {rec['peak_mib']:.0f} MiB"
-                     if rec["peak_mib"] is not None else ""), flush=True)
+            print(
+                f"  {rec.get('summary', '完成')}  ·  {rec['seconds']:.2f} 秒"
+                + (
+                    f"  ·  整卡峰值 {rec['peak_mib']:.0f} MiB"
+                    if rec["peak_mib"] is not None
+                    else ""
+                ),
+                flush=True,
+            )
             write(job.run / "metrics.json", info)
             if stage == job.cfg["stop_after"]:
                 info["status"] = "paused"
                 break
         else:
             info["status"] = "complete"
-            print(f"视频 {job.mp4}\n字幕 {job.zh}")
+            print(f"视频 {job.mp4}\n字幕 {job.zh}\n校对 {job.path / 'review.html'}")
     except KeyboardInterrupt:
         info["status"] = "interrupted"
         raise
@@ -168,9 +253,10 @@ def orchestrate(job, t0):
         info["error"] = str(exc)
         raise
     finally:
-        info["seconds"] = round(time.monotonic()-t0, 3)
-        info["peak_mib"] = max((s["peak_mib"] for s in info["stages"]
-                                if s["peak_mib"] is not None), default=None)
+        info["seconds"] = round(time.monotonic() - t0, 3)
+        info["peak_mib"] = max(
+            (s["peak_mib"] for s in info["stages"] if s["peak_mib"] is not None), default=None
+        )
         info["finished"] = dt.datetime.now().astimezone().isoformat()
         gpu.close()
         write(job.run / "metrics.json", info)
@@ -193,7 +279,9 @@ def main():
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise DubError("本项目已在处理视频。为保护 4 GB 显存，请待其结束后再运行。") from exc
+                raise DubError(
+                    "本项目已在处理视频。为保护 4 GB 显存，请待其结束后再运行。"
+                ) from exc
             job = finalize_config(args)
             job.lock_fd = lock.fileno()
             orchestrate(job, t0)

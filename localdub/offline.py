@@ -1,4 +1,5 @@
 """Restrict this process and its descendants, never change system settings."""
+
 from __future__ import annotations
 
 import ctypes as ct
@@ -18,28 +19,41 @@ def local_environment():
         if key.lower().endswith("_proxy"):
             del os.environ[key]
     sox = ROOT / ".tools" / "sox" / "usr"
-    libpath = ":".join(filter(None, [str(sox / "lib/x86_64-linux-gnu"),
-                                      os.environ.get("LD_LIBRARY_PATH", "")]))
-    os.environ.update({
-        "LD_LIBRARY_PATH": libpath,
-        "TMPDIR": str(tmp), "XDG_CACHE_HOME": str(cache),
-        "HF_HOME": str(cache / "huggingface"), "TORCH_HOME": str(cache / "torch"),
-        "TRITON_CACHE_DIR": str(cache / "triton"), "CUDA_CACHE_PATH": str(cache / "nv"),
-        "NUMBA_CACHE_DIR": str(cache / "numba"), "MPLCONFIGDIR": str(cache / "matplotlib"),
-        "TORCHINDUCTOR_CACHE_DIR": str(cache / "inductor"),
-        "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
-        "HF_HUB_DISABLE_PROGRESS_BARS": "1", "GRADIO_ANALYTICS_ENABLED": "False",
-        "DO_NOT_TRACK": "1", "TOKENIZERS_PARALLELISM": "false",
-        "OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "1",
-        "PYTHONUNBUFFERED": "1", "PYTHONNOUSERSITE": "1",
-        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-        "PATH": f"{ROOT}/.tools/bin:{sox}/bin:{ROOT}/.venv/bin:" + os.environ.get("PATH", ""),
-    })
+    libpath = ":".join(
+        filter(None, [str(sox / "lib/x86_64-linux-gnu"), os.environ.get("LD_LIBRARY_PATH", "")])
+    )
+    os.environ.update(
+        {
+            "LD_LIBRARY_PATH": libpath,
+            "TMPDIR": str(tmp),
+            "XDG_CACHE_HOME": str(cache),
+            "HF_HOME": str(cache / "huggingface"),
+            "TORCH_HOME": str(cache / "torch"),
+            "TRITON_CACHE_DIR": str(cache / "triton"),
+            "CUDA_CACHE_PATH": str(cache / "nv"),
+            "NUMBA_CACHE_DIR": str(cache / "numba"),
+            "MPLCONFIGDIR": str(cache / "matplotlib"),
+            "TORCHINDUCTOR_CACHE_DIR": str(cache / "inductor"),
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "HF_HUB_DISABLE_TELEMETRY": "1",
+            "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+            "GRADIO_ANALYTICS_ENABLED": "False",
+            "DO_NOT_TRACK": "1",
+            "TOKENIZERS_PARALLELISM": "false",
+            "OMP_NUM_THREADS": "4",
+            "MKL_NUM_THREADS": "4",
+            "OPENBLAS_NUM_THREADS": "1",
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONNOUSERSITE": "1",
+            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            "PATH": f"{ROOT}/.tools/bin:{sox}/bin:{ROOT}/.venv/bin:" + os.environ.get("PATH", ""),
+        }
+    )
 
 
 class _Cmp(ct.Structure):
-    _fields_ = [("arg", ct.c_uint), ("op", ct.c_int),
-                ("a", ct.c_uint64), ("b", ct.c_uint64)]
+    _fields_ = [("arg", ct.c_uint), ("op", ct.c_int), ("a", ct.c_uint64), ("b", ct.c_uint64)]
 
 
 def deny_ip():
@@ -52,7 +66,12 @@ def deny_ip():
     lib.seccomp_init.restype = ct.c_void_p
     lib.seccomp_syscall_resolve_name.argtypes = [ct.c_char_p]
     lib.seccomp_rule_add_array.argtypes = [
-        ct.c_void_p, ct.c_uint32, ct.c_int, ct.c_uint, ct.POINTER(_Cmp)]
+        ct.c_void_p,
+        ct.c_uint32,
+        ct.c_int,
+        ct.c_uint,
+        ct.POINTER(_Cmp),
+    ]
     lib.seccomp_load.argtypes = [ct.c_void_p]
     lib.seccomp_release.argtypes = [ct.c_void_p]
     lib.seccomp_release.restype = None

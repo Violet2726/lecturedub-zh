@@ -1,0 +1,4 @@
+target-version = "py312"
+line-length = 100
+src = ["."]
+extend-exclude = ["work", "jobs", "vendor", ".tools", "models"]
