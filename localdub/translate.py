@@ -7,15 +7,195 @@ import os
 import re
 
 from .common import THREADS, MODELS, DubError, Job, digest, progress, read, write
+from .language import number, numeral as _numeral, spoken
 from .subtitles import Cue, compact, read_srt, srt
 
-VERSION = "hy-mt3-02969629-q4-v7"
+VERSION = "hy-mt3-02969629-q8-science-v4"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
 
+# Preserve unambiguous spoken powers such as "two to the power four hundred".
+# This is text normalization only. Never evaluate an expression.
+_CARDINAL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_ORDINAL = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()
+_NUMBER = {v: i for names in (_CARDINAL, _ORDINAL) for i, v in enumerate(names)}
+_EXP = re.compile(
+    r"\b(?P<base>(?:negative )?(?:\d{1,4}|" + "|".join(_CARDINAL[:11]) + r")|x|zeta)"
+    r"\s+(?:raised\s+)?to\s+the\s+(?:power\s+(?:of\s+)?)?"
+    r"(?P<exp>\d{1,4}(?:st|nd|rd|th)?|" + "|".join(_NUMBER) + r")"
+    r"(?:\s+(?P<scale>hundred|thousand))?(?:\s+power)?\b"
+    r"(?![.,]\d|\s+(?:hundred|thousand|million|billion|point)\b)",
+    re.I,
+)
+_FORM = re.compile(r"(?<![\w.])(\(-\d{1,4}\)|\d{1,4}|[xX]|zeta)\^(\d{1,4})(?!\d|\.\d)")
+
+
+_DENOMINATORS = {
+    **{word: i for i, word in enumerate(_ORDINAL) if i >= 3},
+    "quarter": 4,
+    "half": 2,
+    "halve": 2,
+}
+_FRACTION_WORDS = re.compile(
+    r"\b(a|\d{1,4}|" + "|".join(_CARDINAL[1:]) + r")[ -](" + "|".join(_DENOMINATORS) + r")(s?)\b",
+    re.I,
+)
+_FRACTION = re.compile(r"(?<![A-Za-z0-9./])(\d{1,4})\s*/\s*(\d{1,4})(?![/\d]|\.\d)")
+_RELATIONS = {
+    "<=": ("≤", "小于等于", "不大于", "小于或等于", "至多"),
+    ">=": ("≥", "大于等于", "不小于", "大于或等于", "至少"),
+    "!=": ("≠", "不等于", "不等", "不相等"),
+}
+
+
+def _fraction_word(m):
+    top = 1 if m[1].lower() == "a" else _integer(m[1])
+    # In "a fifth root", "third-party" and "a fourth example" the
+    # ordinal modifies a noun. Converting these to fractions changes the math.
+    tail = m.string[m.end() :]
+    if (
+        top == 1
+        and re.match(r"[- ]+[a-z]", tail, re.I)
+        and not re.match(
+            r"\s+(?:of|is|are|equals?|plus|minus|times|divided|as|and|or|in|by|to|from|greater|less)\b",
+            tail,
+            re.I,
+        )
+    ):
+        return m[0]
+    if bool(m[3]) != (top != 1):
+        return m[0]
+    return f"{top}/{_DENOMINATORS[m[2].lower()]}"
+
+
+def _fraction_hints(source):
+    return {
+        f"{m[1]}/{m[2]}": _numeral(int(m[2])) + "分之" + _numeral(int(m[1]))
+        for m in _FRACTION.finditer(_FRACTION_WORDS.sub(_fraction_word, source))
+    }
+
+
+def _fraction_expression(source):
+    """Translate only a fully recognized arithmetic statement, never solve it."""
+    fixed = _FRACTION_WORDS.sub(_fraction_word, source).strip().rstrip(".")
+    if not _FRACTION.search(fixed):
+        return None
+    parts = re.split(
+        r"\s+((?:is )?equal(?:s| to)|plus|minus|times|divided by)\s+", fixed, flags=re.I
+    )
+    ops = {
+        "plus": "+",
+        "minus": "−",
+        "times": "×",
+        "divided by": "÷",
+        "equal to": "等于",
+        "is equal to": "等于",
+        "equals": "等于",
+    }
+    if len(parts) < 3 or not all(_FRACTION.fullmatch(value) for value in parts[::2]):
+        return None
+    return " ".join(ops.get(p.lower(), p) for p in parts) + "。"
+
+
+def _science_notes(en, zh):
+    notes = []
+    tight = re.sub(r"\s+", "", zh)
+    for token, words in _fraction_hints(en).items():
+        if token not in tight and words not in tight and not (token == "1/2" and "一半" in tight):
+            notes.append("分子分母需核对")
+            break
+    spoken_checks = {
+        "<=": r"\bless than or equal to\b",
+        ">=": r"\bgreater than or equal to\b",
+        "!=": r"\b(?:not|isn't|isn’t) equal to\b",
+    }
+    for op, forms in _RELATIONS.items():
+        required = op in en or forms[0] in en or re.search(spoken_checks[op], en, re.I)
+        if required and not any(symbol in tight for symbol in (op, *forms)):
+            notes.append("比较符号需核对")
+            break
+    for var in set(re.findall(r"(?<![a-zA-Z0-9_'’])([b-df-np-z])(?![a-zA-Z0-9])", en)):
+        if not re.search(r"(?<![A-Za-z])" + var + r"(?![A-Za-z])", zh, re.I):
+            notes.append("变量需核对")
+            break
+    if re.search(r"(?<![a-zA-Z])O\s*\(", en) and not re.search(r"O\s*[（(]", zh):
+        notes.append("复杂度记号需核对")
+    for token in _composite_powers(en):
+        if token not in tight:
+            notes.append("指数范围需核对")
+            break
+    return notes
+
+
+def _integer(word):
+    word = word.lower()
+    return _NUMBER[word] if word in _NUMBER else int(re.sub(r"(?:st|nd|rd|th)$", "", word))
+
+
+def _notation(match):
+    base = match["base"].lower()
+    if base not in {"x", "zeta"}:
+        n = _integer(base.removeprefix("negative "))
+        base = f"(-{n})" if base.startswith("negative ") else str(n)
+    exp = (
+        _integer(match["exp"])
+        * {None: 1, "hundred": 100, "thousand": 1000}[(match["scale"] or "").lower() or None]
+    )
+    if exp > 9999:
+        return match[0]
+    return f"{base}^{exp}"
+
+
+_PI_POWER = re.compile(
+    r"\b([exzn])\s+(?:raised\s+)?to the power (?:of )?(\d{1,4}|"
+    + "|".join(_CARDINAL[1:11])
+    + r")?\s*(?:pi|π)\s*([ijnx])?"
+    r"\s+divided by (\d{1,4}|" + "|".join(_CARDINAL[1:11]) + r")\b",
+    re.I,
+)
+
+
+def _pi_exponent(m):
+    factor = str(_integer(m[2])) if m[2] else ""
+    return f"{m[1]}^({factor}π{m[3] or ''}/{_integer(m[4])})"
+
+
+def _composite_powers(source):
+    fixed = _PI_POWER.sub(_pi_exponent, source)
+    return re.findall(r"(?<![A-Za-z0-9_])[A-Za-z]\^\([^()]{1,28}\)", fixed)
+
+
+def _power_text(base, exp):
+    value = {"x": "x", "zeta": "泽塔"}.get(base.lower())
+    exponent = _numeral(int(exp)).replace("二千", "两千")
+    return (value or _numeral(int(base.strip("()")))) + "的" + exponent + "次方"
+
+
+def _powers(source):
+    return {m[0]: _power_text(m[1], m[2]) for m in _FORM.finditer(_EXP.sub(_notation, source))}
+
+
+def _render_math(source, text):
+    for token, words in _fraction_hints(source).items():
+        text = text.replace(words, token)
+    for token, words in _powers(source).items():
+        base, exp = token.split("^")
+        text = re.sub(
+            r"(?<![\d.])"
+            + re.escape(base)
+            + r"\s*(?:\^|的)\s*"
+            + exp
+            + r"(?!\d)(?:\s*(?:次方|次幂))?",
+            token if token in source else words,
+            text,
+            flags=re.I,
+        )
+    return text
+
+
 # A general computing glossary. Auto-enable only when several independent
-# programming cues occur. Supplying --glossary replaces the automatic list.
+# programming cues occur. Channel-specific rules take precedence.
 def suggest_terms(cues):
     signals = (
         r"\bpython\b",
@@ -31,6 +211,10 @@ def suggest_terms(cues):
         r"\b(?:javascript|typescript|golang|rust)\b",
         r"\btext editor\b",
         r"\b(?:arguments|parameters)\b",
+        r"\b(?:pytorch|tensorflow|kubernetes|docker)\b",
+        r"\b(?:data structures?|machine code|binary search|garbage collection)\b",
+        r"\b(?:neural networks?|gradient descent|backpropagation)\b",
+        r"\b(?:malloc|memory allocation|compilers?|source files?|runtime errors?)\b",
         r"\bvariables\b",
         r"\bfunctions\b",
     )
@@ -44,18 +228,70 @@ def suggest_terms(cues):
         "not necessarily": "不一定",
         "feel free to": "尽管",
         "to a certain extent": "在一定程度上",
+        "constructive interference": "相长干涉",
+        "destructive interference": "相消干涉",
+        "time complexity": "时间复杂度",
+        "space complexity": "空间复杂度",
+        "operating system": "操作系统",
+        "standard deviation": "标准差",
+        "conditional probability": "条件概率",
+        "throughput": "吞吐量",
+        "general-purpose": "通用",
+        "diving right in": "直接上手",
     }
     if sum(bool(re.search(pattern, body, re.I)) for pattern in signals) >= 3:
         hints.update(read(Path(__file__).with_name("programming.json")))
+    math_terms = (
+        r"\b(?:matrices|matrix|vectors?)\b",
+        r"\b(?:eigenvalues?|eigenvectors?|linear transformation)\b",
+        r"\b(?:probability|random variables?|expected value)\b",
+        r"\b(?:derivatives?|chain rule|calculus)\b",
+        r"\b(?:equations?|square root|logarithm|multiply|dot product)\b",
+        r"\bpolynomials?\b",
+        r"\bexponents?\b",
+        r"\bcoefficients?\b",
+        r"\bsubsets?\b",
+        r"\bdivisible by\b",
+        r"\bcomplex (?:plane|numbers?)\b",
+        r"\b(?:integrals?|primes?|roots of unity)\b",
+        r"\bpower (?:of|series)\b",
+    )
+    if sum(bool(re.search(t, body, re.I)) for t in math_terms) >= 3:
+        hints.update(read(Path(__file__).with_name("math.json")))
     return hints
 
 
 def terms_for(source, glossary):
-    return {
-        k: glossary[k]
-        for k in sorted(glossary)
-        if re.search(r"(?<![a-zA-Z0-9])" + re.escape(k) + r"(?![a-zA-Z0-9])", source, re.I)
+    protected = {
+        term: term
+        for term in re.findall(
+            r"(?<![a-zA-Z0-9_])(?:O\s*\([^()]{1,32}\)|CLI|API|CPU|GPU|HTTP(?:S|/3)?|TCP|UDP|JSON|QUIC|SQL|PyTorch|TensorFlow|Docker|Kubernetes|GitHub|Redis|C\+\+|C#|[a-zA-Z]+_[a-zA-Z0-9]+)(?![a-zA-Z0-9_])",
+            source,
+        )
     }
+    return (
+        _powers(source)
+        | protected
+        | {k: k for k in _composite_powers(source)}
+        | {k: k for k in _fraction_hints(source)}
+        | {
+            k: glossary[k]
+            for k in sorted(glossary)
+            if re.search(r"(?<![a-zA-Z0-9])" + re.escape(k) + r"(?![a-zA-Z0-9])", source, re.I)
+        }
+    )
+
+
+def terminology_notes(en, zh, glossary):
+    """A prompt can be ignored. Check literal channel terms explicitly."""
+    missing = []
+    for word, target in glossary.items():
+        if (
+            re.search(r"(?<![A-Za-z0-9_])" + re.escape(word) + r"(?![A-Za-z0-9_])", en, re.I)
+            and target not in zh
+        ):
+            missing.append(target)
+    return ["术语需核对 " + "、".join(missing[:4])] if missing else []
 
 
 def units(text):
@@ -71,7 +307,27 @@ def units(text):
 
 
 def warnings(en, zh):
-    issues = []
+    issues = _science_notes(en, zh)
+    numeric_text = _render_math(en, zh)
+    for token, words in _powers(en).items():
+        numeric_text = numeric_text.replace(token, words)
+    canonical = re.sub(
+        r"(?<!\d)\d{1,4}(?!\d)",
+        lambda m: _numeral(int(m[0])),
+        re.sub(r"\s", "", numeric_text),
+    ).replace("两", "二")
+    for power in _powers(en).values():
+        exp = power.split("的")[-1].removesuffix("次方").replace("两", "二")
+        if not re.search(
+            r"(?<![零一二三四五六七八九十百千])" + re.escape(exp) + r"(?:次(?:方|幂|项)?|阶)",
+            canonical,
+        ) and not (
+            (exp == "二" and "平方" in zh)
+            or (exp == "三" and "立方" in zh)
+            or (exp == "一" and "一次" in zh)
+        ):
+            issues.append("幂次需核对")
+            break
     n = len(WORDS.findall(en))
     size = units(zh)
     if not zh or not size:
@@ -87,17 +343,29 @@ def warnings(en, zh):
     ):
         issues.append("重复或多余解释")
     identifiers = set(
-        re.findall(r"\b[\w-]+\.(?:py|js|ts|rb|pl|php|csv|txt|sh|json|html)\b", en.lower())
+        re.findall(
+            r"(?<![a-z0-9_.-])(?:[a-z0-9_-][a-z0-9_.-]*)?\.(?:py|js|ts|rb|pl|php|csv|txt|sh|json|html|cpp|css|rs|go|java|h|cs)\b",
+            _source_text(en).lower(),
+        )
     )
-    if any(x not in zh.lower() for x in identifiers):
+    if any(not re.search(re.escape(x) + r"(?![a-z0-9_])", zh.lower()) for x in identifiers):
         issues.append("文件名需核对")
     if re.search(r"(?:而|因为|分为|翻译为|变得|因此|以及|以及其)[。…]+$", zh):
         issues.append("句末可能不完整")
-    digits = set(re.findall(r"\d+(?:\.\d+)?", en.replace(",", "")))
-    if digits - set(re.findall(r"\d+(?:\.\d+)?", zh.replace(",", ""))) and not re.search(
-        "[一二三四五六七八九零百千万亿两十]", zh
-    ):
-        issues.append("数字需核对")
+    # Compare exact values even when a different numeral is present elsewhere.
+    number_token = r"\d+(?:\.\d+)?"
+    digits = set(re.findall(number_token, en.replace(",", "")))
+    found = set(re.findall(number_token, zh.replace(",", "")))
+    for value in digits - found:
+        expected = number(value).replace("两", "二")
+        if not re.search(
+            r"(?<![零一二三四五六七八九十百千万点])"
+            + re.escape(expected)
+            + r"(?![零一二三四五六七八九十百千万点])",
+            canonical,
+        ):
+            issues.append("数字需核对")
+            break
     if (
         re.search(r"\b(?:never|cannot|not|\w+n['’]t)\b", en, re.I)
         and not re.search(r"没|不|未|非|无|别|莫|勿|难以|免|不能|严禁|无需|禁止", zh)
@@ -118,7 +386,25 @@ def _source_text(source):
         "ultimately",
         source,
     )
-    source = re.sub(r"(?i)\b(you|we),\s+the\s+([a-z]+),\s+to\b", r"\1 as a \2 to", source)
+    source = re.sub(
+        r"(?i)\b(?:you|us),\s+the\s+(human|user|programmer|developer|viewer|reader),\s+to\b",
+        lambda m: ("human users" if m[1].lower() == "human" else m[1] + "s") + " to",
+        source,
+    )
+    source = re.sub(r"(?i)\bits purpose in life\b", "its purpose", source)
+    source = re.sub(r"(?i)\bthe entire internet\b", "everyone online", source)
+    source = re.sub(r"(?i)\bgeneral purpose\b(?= \w)", "general-purpose", source)
+    source = re.sub(r"(?i)^and allow me to\b", "Let me", source)
+    source = re.sub(r"(?i)\b(many|very|really|much),?\s+\1\b", r"\1", source)
+    source = re.sub(r"(?i)\bquote,\s*unquote,?\s+", "the quoted text ", source)
+    source = re.sub(r"(?i)\b0s(\s+(?:and|or)\s+)1s\b", r"0\g<1>1", source)
+    source = _PI_POWER.sub(_pi_exponent, source)
+    # In terminal demonstrations the speaker dictates a command followed by a path.
+    source = re.sub(
+        r"(?i)\b(?:type|enter|write)\s+(code|python3?|node|ruby|bash|perl|php|javac|gcc)\s+(?:and then|followed by)\s+(?:the\s+)?(?:name of (?:the )?file|file ?name)\b",
+        lambda m: "type the command “" + m[1].lower() + "” followed by the file name",
+        source,
+    )
     # "Typed out" describes entering text, while "printed out" is output.
     source = re.sub(r"(?i)\btyped out\s+(?=\S)", "entered ", source)
     source = re.sub(r"(?i)\btyping out\s+(?=\S)", "entering ", source)
@@ -129,7 +415,7 @@ def _source_text(source):
         source,
     )
     source = re.sub(r"(?i)\b(ends? (?:in|with))\.(?=[a-z]{1,5}\b)", r"\1 .", source)
-    return source
+    return _FRACTION_WORDS.sub(_fraction_word, _EXP.sub(_notation, source))
 
 
 def _prefix(terms):
@@ -144,13 +430,13 @@ def _prompt(source, terms, variant, budget):
     prefix = _prefix(terms)
     if variant == 0:
         style = (
-            "面向初学者的视频讲解，准确、简洁，中文自然流畅"
+            "科普视频讲解，清楚、简洁、自然，术语准确"
             if terms
-            else "准确、简洁，中文自然流畅，适合直接朗读"
+            else "简明、自然、流畅，适合课堂讲解"
         )
         return (
             prefix
-            + f"请将以下文本翻译为简体中文。\n注意翻译的风格要严格符合〖{style}〗\n\n"
+            + f"请将以下文本翻译为简体中文。\n注意翻译的风格要严格符合【{style}】\n\n"
             + source
         )
     if variant == 3:
@@ -179,7 +465,7 @@ def _engine():
         register_cuda()
 
     return Llama(
-        model_path=str(MODELS / "mt" / "Hy-MT3-1.8B-Q4_K_M.gguf"),
+        model_path=str(MODELS / "mt" / "Hy-MT3-1.8B-Q8_0.gguf"),
         n_ctx=2048,
         n_batch=192,
         n_threads=2 if cuda else THREADS,
@@ -194,7 +480,9 @@ def _engine():
 def _dictation(src, terms):
     """Preserve quoted code in lists of spoken punctuation in programming lessons."""
     if not terms or not re.search(
-        r"\b(?:open|clos(?:e|ing)) (?:parenthesis|quote|bracket|brace)\b", src, re.I
+        r"\b(?:open(?:ing)?|clos(?:e|ing)) (?:parenthes[ie]s|quote|bracket|brace)\b|^quote\s*,",
+        src,
+        re.I,
     ):
         return None
     seq = re.split(r",\s*(?:and\s+)?", src.strip(" .,\t"))
@@ -205,7 +493,8 @@ def _dictation(src, terms):
     for phrase in seq:
         token = phrase.strip().lower()
         if token in terms and re.fullmatch(
-            r"(?:(?:open|clos(?:e|ing)) )?(?:parenthesis|quote|bracket|brace|semicolon)", token
+            r"(?:(?:open(?:ing)?|clos(?:e|ing)) )?(?:parenthes[ie]s|quote|bracket|brace|semicolon|comma)",
+            token,
         ):
             rendered.append(terms[token])
             count += 1
@@ -216,20 +505,28 @@ def _dictation(src, terms):
                 rendered.append(token if token == "print" else phrase)
         else:
             return None
-    if count < 2:
+    if not count or (count == 1 and not src.rstrip().endswith(",")):
         return None
     return "，".join(rendered) + ("，" if src.endswith(",") else "。")
 
 
+def _display(text):
+    """Polish machine output only. User text is always authoritative."""
+    text = text.replace("不用用", "不必用").replace("通用用途的", "通用的")
+    text = text.replace("更多的行代码", "更多行代码")
+    return re.sub(r"(?<=[\u3400-\u9fff])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\u3400-\u9fff])", " ", text)
+
+
 def _infer(model, src, terms, grouped, target_time):
-    literal = _dictation(src, terms)
+    literal = _fraction_expression(src) or _dictation(src, terms)
     if literal:
         return dict(text=literal, notes=warnings(src, literal), attempts=0)
     choices = []
     if grouped:
+        grouped = _display(_render_math(src, grouped))
         notes = warnings(src, grouped)
-        rate = units(grouped) / max(0.5, target_time)
-        if not notes and rate < 7.5:
+        rate = units(spoken(grouped)) / max(0.5, target_time)
+        if not notes and rate < 6.2:
             return dict(text=grouped, notes=[], attempts=1)
         if "重复或多余解释" not in notes:
             choices.append((15 * len(notes) + max(0, rate - 6.55), grouped, notes))
@@ -249,6 +546,7 @@ def _infer(model, src, terms, grouped, target_time):
         out = response["choices"][0]
         text = compact(out["message"]["content"] or "")
         text = re.sub(r"^(?:译文|翻译|简体中文|中文翻译)\s*[:：]\s*", "", text)
+        text = _display(_render_math(src, text))
         notes = warnings(src, text)
         if (
             out["finish_reason"] == "length"
@@ -257,10 +555,10 @@ def _infer(model, src, terms, grouped, target_time):
             or "重复或多余解释" in notes
         ):
             continue
-        rate = units(text) / max(0.5, target_time)
-        penalty = 15 * len(notes) + max(0, rate - 5.75) * 1.2 + variant * 0.25
+        rate = units(spoken(text)) / max(0.5, target_time)
+        penalty = 15 * len(notes) + max(0, rate - 5.5) * 1.5 + variant * 0.25
         choices.append((penalty, text, notes))
-        if not notes and (rate < 6.25 or variant == 1):
+        if not notes and (rate < 5.9 or variant == 1):
             break
     if not choices:
         raise DubError(f"译文为空或超过长度限制，未跳过该句。请拆分英文字幕 {src[:80]}")
@@ -358,7 +656,7 @@ def _reflow(cues, anchors, paragraph):
         m.end()
         for m in re.finditer(r"[，。！？；：、,.?!;:][”’」]*\s*", paragraph)
         if not re.search(
-            r"[a-z0-9]\.[a-z0-9]", paragraph[max(0, m.start() - 1) : m.end() + 1], re.I
+            r"(?:\.[a-z]|\d\.\d)", paragraph[max(0, m.start() - 1) : m.end() + 1], re.I
         )
     ]
     stops = [p for p in stops if p < len(paragraph)]
@@ -434,6 +732,23 @@ def _fluent_group(model, cues, terms, anchors):
     return _reflow(cues, anchors, paragraph) or anchors
 
 
+def _context(cues, i):
+    """Resolve a reference with at most two preceding captions. Never cross a long pause."""
+    if not re.search(
+        r"(?i)\b(it|its|that|this|these|those|other|others|them|their|they|another|former|latter|same|too|instead)\b",
+        cues[i].text,
+    ):
+        return []
+    first = i
+    for prev in range(i - 1, max(-1, i - 3), -1):
+        if cues[prev + 1].start - cues[prev].end > 1350 or cues[i].end - cues[prev].start > 18500:
+            break
+        if sum(len(x.text) for x in cues[prev : i + 1]) > 530:
+            break
+        first = prev
+    return cues[first:i]
+
+
 def _load(cues, glossary, folder, old=None):
     """Only synthesize translations for uncached or edited source text."""
     old = old or {}
@@ -443,6 +758,7 @@ def _load(cues, glossary, folder, old=None):
     rows = [None] * len(cues)
     for group in _sentence_groups(cues):
         todo = {}
+        context = _context(cues, group[0]) if len(group) == 1 else []
         source_group = [cues[j].text for j in group]
         for idx in group:
             cue = cues[idx]
@@ -459,6 +775,7 @@ def _load(cues, glossary, folder, old=None):
                 cue.text,
                 terms,
                 source_group,
+                [c.text for c in context],
                 idx - group[0],
                 max(7, round(cue.length * 0.0052)),
             )
@@ -478,6 +795,12 @@ def _load(cues, glossary, folder, old=None):
             members = [cues[j] for j in group]
             anchors = _group_candidate(engine, members, hints)
             suggestions = _fluent_group(engine, members, hints, anchors)
+        elif context:
+            # Structured output prevents accidental inclusion of translated context.
+            index = group[0]
+            anchors = _group_candidate(engine, [*context, cues[index]], todo[index][2])
+            if anchors:
+                suggestions = anchors[-1:]
         for idx, (key, tag, terms) in todo.items():
             cue = cues[idx]
             grouped = suggestions[idx - group[0]] if suggestions else None
@@ -514,27 +837,50 @@ def translate(job: Job):
 
     en = read_srt(job.en, job.duration)
     target = read_srt(job.zh, job.duration) if job.zh.exists() else []
-    glossary = suggest_terms(en) if job.cfg.get("auto_glossary") else job.cfg["glossary"]
+    user = job.cfg["glossary"]
+    override = {k.casefold() for k in user}
+    glossary = {k: v for k, v in suggest_terms(en).items() if k.casefold() not in override}
+    glossary.update(user)
     tag = job.cache / "translation.json"
     old = read(tag, {})
     sources = [c.json() for c in en]
-    if target and (not old or (old.get("en") == sources and old.get("terms") == glossary)):
+    if supplied := job.cfg.get("chinese") or old.get("imported"):
+        from .subtitles import accept_track
+
+        previous = old.get("imported", old.get("auto"))
+        target = accept_track(job, job.zh, supplied, previous)
+        write(tag, dict(en=sources, imported=supplied))
+        return dict(
+            summary=f"使用本地中文字幕 {len(target)} 条，跳过翻译",
+            total=len(target),
+            generated=0,
+            cached=previous == supplied,
+        )
+    same_version = old.get("version") == VERSION
+    if target and (
+        not old or (same_version and old.get("en") == sources and old.get("terms") == glossary)
+    ):
         if not old:
-            write(tag, dict(en=sources, auto=[x.json() for x in target], terms=glossary))
+            write(
+                tag,
+                dict(version=VERSION, en=sources, auto=[x.json() for x in target], terms=glossary),
+            )
         return dict(
             summary=f"复用可编辑中文字幕 {len(target)} 条",
             total=len(target),
             generated=0,
             cached=True,
         )
-    automatic, n = _load(en, glossary, job.cache_dir("translations"), old)
+    automatic, n = _load(en, glossary, job.cache_dir("translations"), old if same_version else None)
     final, kept = automatic, 0
     if target:
         final, kept = _merge([Cue(**x) for x in old["auto"]], target, automatic, en, old["en"])
     data = srt(final)
     parse_srt(data, job.duration)
     job.save_user_file(job.zh, data)
-    write(tag, dict(en=sources, auto=[x.json() for x in automatic], terms=glossary))
+    write(
+        tag, dict(version=VERSION, en=sources, auto=[x.json() for x in automatic], terms=glossary)
+    )
     flags = [
         {"line": i + 1, "notes": warnings(a.text, b.text)}
         for i, (a, b) in enumerate(zip(en, final))

@@ -28,7 +28,13 @@ def ok(path, entry):
 
 def fetch(entry, cn=False, verify=False):
     path = ROOT / entry["path"]
-    if not path.resolve().is_relative_to(ROOT):
+    partial = path.with_name(path.name + ".part")
+    if (
+        not path.resolve().is_relative_to(ROOT)
+        or not partial.resolve().is_relative_to(ROOT)
+        or path.is_symlink()
+        or partial.is_symlink()
+    ):
         raise RuntimeError(f"下载路径越界 {path}")
     if ok(path, entry):
         print("已校验", entry["path"], flush=True)
@@ -36,7 +42,6 @@ def fetch(entry, cn=False, verify=False):
     if verify:
         raise RuntimeError(f"缺失或校验错误 {path}")
     path.parent.mkdir(exist_ok=True, parents=True)
-    partial = path.with_name(path.name + ".part")
     urls = [entry["url"]]
     if "mirror" in entry:
         urls.append(entry["mirror"])
@@ -76,6 +81,10 @@ def fetch(entry, cn=False, verify=False):
                 url,
             ]
         ).returncode
+        if ok(partial, entry):
+            os.replace(partial, path)
+            print("下载已校验", entry["path"], flush=True)
+            return path
         if status == 33:  # server does not implement Range
             partial.unlink(missing_ok=True)
         if status:
@@ -86,35 +95,54 @@ def fetch(entry, cn=False, verify=False):
     raise RuntimeError(f"多次下载失败，运行安装命令可继续。{path}")
 
 
-def unpack_ffmpeg():
-    path = ROOT / "vendor" / "ffmpeg.tar.xz"
-    dest = ROOT / ".tools"
-    (dest / "bin").mkdir(exist_ok=True, parents=True)
-    names = {"ffmpeg", "ffprobe", "LICENSE.txt"}
-    with tarfile.open(path, "r:xz") as archive:
+def _unpack(path, files):
+    """Copy only named regular files from a verified release, ignoring links."""
+    with tarfile.open(path, "r:*") as archive:
         for member in archive:
             name = Path(member.name).name
-            if name not in names or not member.isfile():
+            if name not in files or not member.isfile():
                 continue
-            out = dest / name if name == "LICENSE.txt" else dest / "bin" / name
+            out, mode = files.pop(name)
+            if not out.resolve().is_relative_to(ROOT) or out.is_symlink():
+                raise RuntimeError(f"工具解压位置越界 {out}")
+            out.parent.mkdir(parents=True, exist_ok=True)
             with (
                 archive.extractfile(member) as f,
-                tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as g,
+                tempfile.NamedTemporaryFile(dir=out.parent, delete=False) as tmp,
             ):
-                shutil.copyfileobj(f, g)
-            os.chmod(g.name, 0o644 if name == "LICENSE.txt" else 0o755)
-            os.replace(g.name, out)
-            names.remove(name)
-    if names:
-        raise RuntimeError("FFmpeg 压缩包内容不完整。")
+                shutil.copyfileobj(f, tmp)
+            os.chmod(tmp.name, mode)
+            os.replace(tmp.name, out)
+    if files:
+        raise RuntimeError(f"{path.name} 缺少文件 {sorted(files)}")
+
+
+def unpack_ffmpeg():
+    dest = ROOT / ".tools"
+    _unpack(
+        ROOT / "vendor/ffmpeg.tar.xz",
+        {
+            "ffmpeg": (dest / "bin/ffmpeg", 0o755),
+            "ffprobe": (dest / "bin/ffprobe", 0o755),
+            "LICENSE.txt": (dest / "LICENSE.txt", 0o644),
+        },
+    )
+
+
+def unpack_audio():
+    archive = next(item for item in ASSETS if item["path"].startswith("vendor/audio-v"))
+    dest = ROOT / ".tools/audio"
+    _unpack(
+        ROOT / archive["path"],
+        {
+            "libaudiocpp.so.0.1.0": (dest / "libaudiocpp.so", 0o755),
+            "LICENSE": (dest / "LICENSE", 0o644),
+            "GCC-RUNTIME-LICENSE": (dest / "GCC-RUNTIME-LICENSE", 0o644),
+        },
+    )
 
 
 def install(cn, use_gpu_mt):
-    target = ROOT / ".tools" / "sox"
-    target.mkdir(exist_ok=True, parents=True)
-    for entry in ASSETS:
-        if entry["path"].endswith(".deb"):
-            subprocess.run(["dpkg-deb", "-x", str(ROOT / entry["path"]), str(target)], check=True)
     uv = ROOT / ".venv" / "bin" / "uv"
     wheels = [
         str(ROOT / e["path"])
@@ -128,13 +156,19 @@ def install(cn, use_gpu_mt):
         "--python",
         sys.executable,
         "--no-deps",
+        "--require-hashes",
         "-r",
         str(ROOT / "requirements.lock"),
-        *wheels,
     ]
     if cn:
         cmd.extend(["--default-index", "https://pypi.tuna.tsinghua.edu.cn/simple"])
     subprocess.run(cmd, check=True)
+    # Large local wheels are already size- and hash-checked against the
+    # platform-specific lock. Never perform a secondary dependency resolution.
+    subprocess.run(
+        [str(uv), "pip", "install", "--python", sys.executable, "--offline", "--no-deps", *wheels],
+        check=True,
+    )
     subprocess.run([str(uv), "pip", "check", "--python", sys.executable], check=True)
     if use_gpu_mt:
         for group, prefix in [("llama-gpu", "llama_cpp"), ("mt-libs", "nvidia_")]:
@@ -166,8 +200,8 @@ def main():
     parser.add_argument(
         "--groups",
         nargs="+",
-        default=["tools", "cuda", "models", "mt-gpu", "asr-gpu"],
-        choices=["tools", "cuda", "models", "evaluation", "mt-gpu", "asr-gpu"],
+        default=["tools", "cuda", "models", "mt-gpu"],
+        choices=["tools", "cuda", "models", "evaluation", "mt-gpu", "fonts"],
     )
     args = parser.parse_args()
     if args.install and (args.verify or not {"tools", "cuda"}.issubset(args.groups)):
@@ -177,11 +211,8 @@ def main():
         list(pool.map(lambda e: fetch(e, args.cn, args.verify), entries))
     if args.install:
         unpack_ffmpeg()
+        unpack_audio()
         install(args.cn, "mt-gpu" in args.groups)
-        if "asr-gpu" in args.groups:
-            subprocess.run(
-                [sys.executable, "-u", str(ROOT / "scripts/prepare_speech.py")], check=True
-            )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.cmd text eol=crlf whitespace=cr-at-eol
+*.jpg binary
+*.png binary
+*.mp4 binary
+*.wav binary
+*.flac binary
+*.otf binary
+*.ttf binary
+/examples export-ignore

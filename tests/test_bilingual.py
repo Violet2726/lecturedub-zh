@@ -1,0 +1,162 @@
+"""Caption layout and display-only edits without speech models."""
+
+import unittest
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from localdub.captions import (
+    Layout,
+    Page,
+    apply_layout,
+    ass,
+    paired,
+    _avoid_text,
+    _screen_text,
+    _text_bands,
+)
+from localdub.cli import parser
+from localdub.common import DubError
+from localdub.subtitles import Cue
+
+
+class Bilingual(unittest.TestCase):
+    def test_default_and_opt_out(self):
+        self.assertEqual(parser().parse_args(["sample.mp4"]).subtitles, "bilingual")
+        self.assertEqual(
+            parser().parse_args(["sample.mp4", "--subtitles", "existing"]).subtitles, "existing"
+        )
+
+    def test_chinese_timeline_is_authoritative(self):
+        lines = list(paired([Cue(200, 2100, "开始。")], [Cue(0, 2200, "Let's begin.")]))
+        self.assertEqual(lines, [Page(200, 2100, "开始。", "Let's begin.", 1)])
+
+    def test_merged_and_split_cues(self):
+        en = [Cue(0, 2000, "One."), Cue(2000, 4300, "Two.")]
+        merged = list(paired([Cue(0, 4300, "一。二。")], en))
+        self.assertEqual(merged[0].en, "One. Two.")
+        split = [
+            Cue(0, 900, "一。"),
+            Cue(900, 2000, "一。"),
+            Cue(2000, 4300, "二。"),
+            Cue(4300, 4500, "完。"),
+        ]
+        self.assertEqual([c.en for c in paired(split, en)], ["One.", "One.", "Two.", ""])
+
+    def test_split_is_contiguous_and_preserves_text(self):
+        layout = Layout(16 / 9)
+        p = Page(
+            110,
+            8110,
+            "现在打开文件 hello.py，输入第一行代码，然后保存文件，再在终端里运行这段程序。",
+            "Now open the file hello.py, type the very first line of code, then save your file and run the program in the terminal.",
+            1,
+        )
+        pages = layout.split(p)
+        self.assertGreater(len(pages), 1)
+        self.assertTrue(all(x.duration >= 1250 for x in pages))
+        self.assertEqual(pages[0].start, p.start)
+        self.assertEqual(pages[-1].end, p.end)
+        for lft, rgt in zip(pages, pages[1:]):
+            self.assertEqual(lft.end, rgt.start)
+        self.assertEqual("".join(x.zh for x in pages), p.zh)
+        self.assertEqual(" ".join(x.en for x in pages), p.en)
+        self.assertTrue(any("hello.py" in x.zh and "hello.py" in x.en for x in pages))
+        for x in pages:
+            self.assertFalse(x.zh.startswith(("。", "，")))
+        self.assertEqual(ass(layout, pages)[1], 2)
+
+    def test_position_rules_use_cue_number(self):
+        pages = [
+            Page(i * 2000, (i + 1) * 2000, "中国", "China", n) for i, n in enumerate([1, 2, 2, 3])
+        ]
+        rules = [{"first": 2, "last": 2, "lift_pct": 9.4}]
+        adjusted = apply_layout(pages, rules)
+        self.assertEqual([p.lift_pct for p in adjusted], [0, 9.4, 9.4, 0])
+        script, _ = ass(Layout(16 / 9), adjusted)
+        self.assertEqual(script.count(r"\pos(640,618)"), 2)
+        self.assertEqual(script.count(r"\pos(640,686)"), 2)
+        for invalid in [
+            None,
+            {},
+            [{}],
+            rules * 2,
+            [dict(rules[0], first=True)],
+            [dict(rules[0], last=4)],
+            [dict(rules[0], lift_pct=-1)],
+            [dict(rules[0], lift_pct=float("nan"))],
+            [dict(rules[0], lift_pct=22)],
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(DubError):
+                apply_layout(pages, invalid)
+
+    def test_literal_ass_and_centisecond_rollover(self):
+        p = Page(59999, 62101, "你好", r"File {\an8}a\nb", 1)
+        script, n = ass(Layout(16 / 9), [p])
+        self.assertEqual(n, 2)
+        self.assertIn("0:01:00.00,0:01:02.10", script)
+        self.assertNotIn(r"{\an8}", script)
+        self.assertIn("｛＼an8｝a＼nb", script)
+
+    def test_detect_screen_text_on_light_and_dark_panels(self):
+        import numpy as np
+
+        image = np.full((216, 768), 238, dtype=np.uint8)
+        self.assertEqual(_text_bands(image), [])
+        for x in range(140, 560, 8):
+            image[177:188, x : x + 5] = 20
+            image[179:186, x + 2 : x + 4] = 238
+        for frame in (image, 255 - image):
+            regions = _text_bands(frame)
+            self.assertTrue(
+                any(x0 < 180 and x1 > 530 and y0 < 178 and y1 > 186 for x0, y0, x1, y1 in regions)
+            )
+
+    def test_video_scan_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = SimpleNamespace(cache=Path(tmp), cfg={"sha256": "video"}, duration=2300)
+            bands = [[[12, 110, 75, 132]], []]
+            with patch("localdub.captions._scan", side_effect=[None, bands]) as scan:
+                self.assertEqual(_screen_text(job), bands)
+                self.assertEqual(_screen_text(job), bands)
+                self.assertEqual(scan.call_count, 2)
+
+    def test_position_stays_stable_and_manual_choice_wins(self):
+        layout = Layout(16 / 9)
+        pages = [
+            Page(
+                i * 1000, (i + 1) * 1000, "右括号没闭合。", "Missing a closing parenthesis.", i + 1
+            )
+            for i in range(4)
+        ]
+        bands = [[], [[80, 175, 645, 201]], [[105, 179, 565, 190]], []]
+        moved = _avoid_text(pages, layout, bands)
+        self.assertEqual(moved[0], pages[0])
+        self.assertEqual(moved[3], pages[3])
+        self.assertTrue(0 < moved[1].lift_pct <= 12)
+        self.assertEqual(moved[1].lift_pct, moved[2].lift_pct)
+        self.assertEqual([p.start for p in pages], [p.start for p in moved])
+        changed = apply_layout(moved, [{"first": 2, "last": 2, "lift_pct": 0}])
+        self.assertEqual(changed[1], pages[1])
+        self.assertEqual(changed[2], moved[2])
+
+    def test_no_page_breaks_inside_common_math_notation(self):
+        from localdub.captions import _options
+
+        font = Layout(16 / 9).zh
+        for token in ("O(n log n)", "O(log(n))", "x^2000", "1 / 3", "4.2e-8", "e^(2πi/5)"):
+            text = "我们再来看看" + token + "这一项是怎么计算的。"
+            cuts = _options(text, font, True)
+            self.assertTrue(cuts)
+            self.assertTrue(all(token in a or token in b for _, _, a, b in cuts), token)
+
+    def test_portrait_fit(self):
+        layout = Layout(9 / 16)
+        self.assertEqual((layout.w, layout.h), (720, 1280))
+        text = "An unusually long identifier " + "abcdef" * 16
+        parts, size = layout.lines(text, "en")
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(layout.en.width(part) * size <= layout.width + 0.1 for part in parts))
+        self.assertEqual("".join(parts).replace(" ", ""), text.replace(" ", ""))
+        self.assertGreater(ass(layout, [Page(250, 2700, "很长的变量名", text, 1)])[1], 2)

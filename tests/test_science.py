@@ -1,0 +1,193 @@
+"""Numerical and programming cases where a single token changes the lesson."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from localdub.common import DubError, Job, write
+from localdub.language import parse_glossary, reading_notes, spoken
+from localdub.quality import compare
+from localdub.subtitles import Cue, srt
+from localdub.synthesize import make_plan
+from localdub.translate import (
+    _context,
+    _fraction_hints,
+    _infer,
+    _source_text,
+    terminology_notes,
+    terms_for,
+    warnings,
+)
+
+
+class Science(unittest.TestCase):
+    def test_big_o_and_logarithms(self):
+        self.assertEqual(spoken("O(n²)"), "大 O，n 的平方。")
+        self.assertEqual(spoken("O(n log n)"), "大 O，n 乘以 n 的对数。")
+        self.assertIn("以二为底，八的对数", spoken("log₂(8) = 3"))
+        self.assertNotIn("十为底", spoken("log n"))
+        self.assertIn("根号二", spoken("√2"))
+        self.assertIn("派", spoken("π"))
+        self.assertIn("下标", spoken("a_i = 2"))
+
+    def test_variables_and_relations(self):
+        for symbol, expected in [
+            ("!=", "不等于"),
+            ("≥", "大于等于"),
+            ("<=", "小于等于"),
+            ("==", "等于"),
+        ]:
+            self.assertIn(expected, spoken(f"x {symbol} 2"))
+        self.assertEqual(spoken("x² + 2x + 1 = 0"), "x 的平方加二乘以 x 加一等于零。")
+        self.assertIn("二的四百次方", spoken("2^400"))
+        self.assertIn("负百分之零点二五", spoken("-0.25%"))
+        self.assertEqual(spoken("1/2 + 1/3 = 5/6"), "二分之一加三分之一等于六分之五。")
+        self.assertIn("二乘以派乘以 i 除以五", spoken("e^(2πi/5)"))
+        self.assertTrue(reading_notes("∑_{i=1}^n", spoken("∑_{i=1}^n")))
+
+    def test_fractions_are_ordered(self):
+        text = "One half plus one third equals five sixths."
+        self.assertEqual(_source_text(text), "1/2 plus 1/3 equals 5/6.")
+        engine = Mock()
+        result = _infer(engine, text, {}, None, 4)
+        engine.create_chat_completion.assert_not_called()
+        self.assertEqual(result["text"], "1/2 + 1/3 等于 5/6。")
+        self.assertEqual(spoken(result["text"]), "二分之一加三分之一等于六分之五。")
+        self.assertIn("分子分母需核对", warnings(text, "二分之一加三分之一等于五分之六。"))
+        self.assertNotIn("分子分母需核对", warnings(text, result["text"]))
+        self.assertEqual(_source_text("A second later."), "A second later.")
+
+    def test_ordinal_adjectives_are_not_fractions(self):
+        self.assertEqual(_fraction_hints("A fifth root of unity."), {})
+        self.assertEqual(_fraction_hints("Choose a third option."), {})
+        self.assertEqual(_fraction_hints("A third of the entries."), {"1/3": "三分之一"})
+        self.assertEqual(_source_text("e to the power two pi i divided by 5."), "e^(2πi/5).")
+        self.assertIn(
+            "指数范围需核对", warnings("e to the power two pi i divided by 5.", "e 的平方。")
+        )
+
+    def test_context_is_bounded(self):
+        rows = [
+            Cue(0, 1000, "We need a tool."),
+            Cue(1000, 2000, "It is useful."),
+            Cue(5000, 7000, "There are others."),
+        ]
+        self.assertEqual(_context(rows, 1), rows[:1])
+        self.assertEqual(_context(rows, 2), [])
+        self.assertEqual(_context(rows, 0), [])
+
+    def test_homophones_and_spoken_equivalence(self):
+        self.assertTrue(reading_notes("都是复数。", "都是复数。", "都是负数。"))
+        self.assertFalse(reading_notes("都是复数。", "都是复数。", "都是复数。"))
+        self.assertFalse(compare("百分之零点二五。", "0.25%。")["suspect"])
+        self.assertFalse(compare("C plus plus。", "C++。")["suspect"])
+        self.assertFalse(compare("x 的平方。", "x²。")["suspect"])
+
+    def test_scientific_notation_and_operator_scope(self):
+        self.assertEqual(spoken("-2²"), "二的平方的相反数。")
+        self.assertEqual(spoken("(−2)²"), "负二的平方。")
+        self.assertEqual(spoken("y - 3²"), "y 减三的平方。")
+        self.assertEqual(spoken("3.6×10⁻⁵"), "三点六乘以十的负五次方。")
+        self.assertEqual(spoken("1e-04"), "一乘以十的负四次方。")
+        self.assertEqual(spoken("2^(-1)"), "二的负一次方。")
+        self.assertEqual(spoken("x_i²"), "x 下标 i 的平方。")
+        self.assertEqual(spoken("a₁²"), "a 下标一的平方。")
+        self.assertEqual(spoken("1/(n+1)"), "一除以左括号，n 加一，右括号。")
+        self.assertEqual(spoken("x = √2"), "x 等于根号二。")
+        self.assertEqual(spoken("x→∞"), "x 趋于无穷大。")
+        self.assertEqual(spoken("O(n log(n))"), "大 O，n 乘以 n 的对数。")
+        self.assertEqual(spoken("O(n!)"), "大 O，n 的阶乘。")
+        self.assertIn("阶乘", spoken("3! = 6"))
+        self.assertEqual(spoken("x ∈ ℝ"), "x 属于实数集。")
+        self.assertEqual(spoken("θ = 30°"), "西塔等于三十度。")
+        self.assertTrue(reading_notes("x ≤ f(g(x))", "x ≤ f，g，x。"))
+
+    def test_numbers_in_context(self):
+        self.assertEqual(spoken("共 10,000 次。"), "共一万次。")
+        self.assertEqual(spoken("100010001"), "一亿零一万零一。")
+        self.assertIn("零零四二", spoken("编号 0042。"))
+        self.assertEqual(spoken("2026 年"), "二零二六年。")
+        self.assertIn("U T F 八", spoken("UTF-8编码"))
+        self.assertIn("C plus plus 十七", spoken("C++17"))
+        self.assertNotIn("阶乘", spoken("今天是星期 5!"))
+
+    def test_critical_math_word_changes_overrule_a_low_edit_rate(self):
+        for expected, heard in (
+            ("x 小于三", "x 大于三"),
+            ("系数为负一", "系数为一"),
+            ("x 加一", "x 减一"),
+            ("y 的平方", "y 的立方"),
+        ):
+            prefix = "完成这些计算以后我们就可以知道，在这个具体的例子里，"
+            result = compare(prefix + expected, prefix + heard)
+            self.assertLess(result["error"], 0.095)
+            self.assertTrue(result["suspect"])
+            self.assertIn("回听数学运算有差异", result["critical"])
+        self.assertFalse(compare("x 小于等于三", "x <= 3")["critical"])
+        self.assertFalse(compare("复数域", "负数域")["critical"])
+
+    def test_math_symbol_even_when_edit_rate_is_low(self):
+        expected = "写成自然常数 e 的幂，指数是二乘以派乘以 i 除以五。"
+        result = compare(expected, "写成自然常数eµ，指数是2×π×i÷5。")
+        self.assertTrue(result["suspect"])
+        self.assertIn("回听未确认幂运算的读音", result["critical"])
+        self.assertFalse(compare("这是二的幂。", "这是二的幂。")["critical"])
+
+    def test_code_and_channel_terms(self):
+        line = "用 C++ 和 C# 处理 file.py。"
+        value = spoken(line)
+        self.assertIn("C sharp", value)
+        self.assertIn("C plus plus", value)
+        self.assertIn("file 点 P Y", value)
+        terms, reading = parse_glossary(
+            {
+                "CLI": {"keep": True, "spoken": "C L I"},
+                "cache miss": {"translation": "缓存未命中", "spoken": "没有命中缓存"},
+            }
+        )
+        self.assertEqual(
+            terms_for("CLI cache miss", terms), {"CLI": "CLI", "cache miss": "缓存未命中"}
+        )
+        self.assertEqual(spoken("CLI 缓存未命中。", reading), "C L I 没有命中缓存。")
+        self.assertEqual(spoken("CLIENT", reading), "CLIENT。")
+        self.assertTrue(terminology_notes("Use the CLI.", "使用终端。", terms))
+        for bad in [
+            None,
+            {"test": "测试"},
+            {"a": {"keep": True, "translation": "译"}},
+            {"x": {"keep": 1}},
+            {"A": {"keep": True}, "a": {"keep": True}},
+            {"X": {"keep": True, "unknown": "no"}},
+        ]:
+            with self.assertRaises(DubError):
+                parse_glossary(bad)
+
+    def test_speech_and_translation_checks(self):
+        self.assertIn("变量需核对", warnings("When n is zero.", "当 m 为零时。"))
+        self.assertIn("比较符号需核对", warnings("If x <= 2", "如果 x 大于二"))
+        self.assertIn("数字需核对", warnings("Increase from 8 to 16.", "从八增至十五。"))
+        self.assertNotIn("数字需核对", warnings("Increase from 8 to 16.", "从八增至十六。"))
+        self.assertIn(
+            "回听否定词有差异",
+            compare("这两个复杂的表达式并不等价。", "这两个复杂的表达式并等价。")["critical"],
+        )
+        self.assertIn("回听英文或变量有差异", compare("变量 n", "变量 m")["critical"])
+        self.assertIn("回听数字有差异", compare("四百次方", "四十次方")["critical"])
+        self.assertFalse(compare("第十二项", "第12项")["suspect"])
+
+    def test_edit_reading_without_changing_captions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            cfg = dict(input="src", output=folder, run=folder, media={"duration": 6000})
+            job = Job(cfg)
+            write(job.cache / "reference.json", {"file": {"sha256": "fixed"}})
+            original = srt([Cue(0, 2500, "使用 CLI。"), Cue(3000, 6000, "复杂度 O(n²)。")])
+            job.zh.write_text(original)
+            before = make_plan(job)
+            cfg["readings"] = {"CLI": "C L I"}
+            after = make_plan(job)
+            self.assertNotEqual(before[0]["key"], after[0]["key"])
+            self.assertEqual(before[1]["key"], after[1]["key"])
+            self.assertIn("n 的平方", after[1]["spoken"])
+            self.assertEqual(job.zh.read_text(), original)

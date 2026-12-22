@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
+from html import unescape
 from pathlib import Path
 
 from .common import DubError
@@ -89,7 +90,9 @@ def srt(cues: list[Cue]):
 
 
 def clean_english(text: str) -> str:
-    text = re.sub(r"\s+([,.?!:;%])", r"\1", text.strip())
+    text = re.sub(r"(?i)\b(ends? (?:in|with))\.(?=[a-z]{1,5}\b)", r"\1 .", text)
+    text = re.sub(r"(?<=[A-Za-z])\s+-(?=[a-z]{2,}\b)", "-", text)
+    text = re.sub(r"\s+([,?!:;%]|\.(?![a-zA-Z]))", r"\1", text.strip())
     text = re.sub(r"([a-zA-Z])\s+(['’](?:s|re|t|ll|d|ve|m))\b", r"\1\2", text)
     return re.sub(r"\s+", " ", text)
 
@@ -100,6 +103,15 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
     n = len(words)
     if not n:
         raise DubError("没有识别到英文讲话。请检查音轨，或试用 --no-separate。")
+    # ASR chunk boundaries can put a full stop between a negation and its predicate.
+    # Only remove weak punctuation before a prompt lower-case continuation.
+    for i, (left, right) in enumerate(zip(words, words[1:])):
+        if (
+            right["start"] - left["end"] < 350
+            and re.fullmatch(r"(?i)(?:not|cannot|[a-z]+n['’]t)\.", left["text"])
+            and re.match(r"(?!(?:and|but|or|so|well|then|now|yet)\b)[a-z]", right["text"])
+        ):
+            words[i] = {**left, "text": left["text"][:-1]}
     starts = [w["start"] for w in words]
     ends = [w["end"] for w in words]
     ends = [min(e, starts[i + 1] if i + 1 < n else duration) for i, e in enumerate(ends)]
@@ -181,6 +193,18 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
                 "i'm",
             }:
                 br += 8
+            # Avoid cutting a list in the middle of “A and B and C”.
+            if (
+                next_word in {"and", "or"}
+                and (
+                    j + 2 < n
+                    and words[j + 2]["text"].lower() == next_word
+                    or j >= 2
+                    and words[j - 2]["text"].lower() == next_word
+                )
+                and not tail.endswith((",", ";"))
+            ):
+                br += 8
             br *= max(0.1, 1 - pauses[last] / 480)
         extra = 0.0
         for i in range(last, max(-1, j - 33), -1):
@@ -217,3 +241,114 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
         result.append(Cue(start, end, text))
         j = i
     return result[::-1]
+
+
+def import_subtitles(data: str, duration: int) -> list[Cue]:
+    """Normalize a local SRT or WebVTT track, rejecting rolling/overlapping cues."""
+    data = data.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
+    vtt = data.startswith("WEBVTT")
+    blocks = []
+    for block in re.split(r"\n[ \t]*\n+", data):
+        lines = block.strip().splitlines()
+        if not lines or vtt and re.match(r"^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)", lines[0]):
+            continue
+        if len(lines) >= 2 and "-->" not in lines[0] and "-->" in lines[1]:
+            lines = lines[1:]
+        if len(lines) < 2 or "-->" not in lines[0]:
+            raise DubError("字幕缺少时间或文字，请提供标准 SRT 或 WebVTT。")
+        start, end = lines[0].split("-->", 1)
+        start, end = start.strip(), end.strip().split(" ", 1)[0]
+        if vtt:
+            start, end = (("00:" + t if t.count(":") == 1 else t) for t in (start, end))
+        line = " ".join(lines[1:])
+        # Do not remove '<', '>' or angle brackets used in programming lessons.
+        if vtt:
+            line = re.sub(
+                r"</?(?:c(?:\.[\w.-]+)?|v|lang|ruby|rt)(?:\s+[^>]*)?>|<[\d:.]+>", "", line
+            )
+        line = compact(unescape(line))
+        if re.fullmatch(r"(?:\[[^\]]+\]|\([^)]*\)|[♪♫\s]+)", line) and re.search(
+            r"(?i)\b(?:applause|laughter|music|silence|cheering|laughs|sighs)\b|[♪♫]", line
+        ):
+            continue
+        if duration < parse_time(end) <= duration + 200:
+            end = stamp(duration)
+        blocks.append(f"{start} --> {end}\n{line}")
+    if not blocks:
+        raise DubError("字幕中没有讲话内容。")
+    return parse_srt("\n\n".join(blocks), duration)
+
+
+def join_phrases(cues: list[Cue]) -> list[Cue]:
+    """Join incomplete caption lines without fabricating word timestamps."""
+    joined = []
+    for cue in cues:
+        if joined:
+            prev = joined[-1]
+            if (
+                cue.start - prev.end <= 550
+                and cue.end - prev.start <= 8700
+                and len(prev.text) + len(cue.text) < 175
+                and not re.search(r"""[?!.]["'”’)]*$""", prev.text)
+            ):
+                joined[-1] = Cue(prev.start, cue.end, clean_english(prev.text + " " + cue.text))
+                continue
+        joined.append(cue)
+    return joined
+
+
+def supplied_tracks(src, media, english, chinese):
+    """Resolve explicitly supplied tracks, an exact sidecar or one tagged English stream."""
+    from .common import ff
+
+    implicit = english is None
+    if implicit:
+        english = next(
+            (p for ext in (".en.srt", ".en.vtt") if (p := src.with_suffix(ext)).is_file()), None
+        )
+    tracks = {}
+    for key, path in (("english", english), ("chinese", chinese)):
+        try:
+            if path is not None:
+                data = path.read_text(encoding="utf-8-sig")
+            elif key == "english" and (stream := media.get("english_stream")) is not None:
+                data = ff(
+                    "-protocol_whitelist",
+                    "file,pipe",
+                    "-i",
+                    src,
+                    "-map",
+                    f"0:{stream}",
+                    "-c:s",
+                    "srt",
+                    "-f",
+                    "srt",
+                    "pipe:1",
+                ).decode("utf-8-sig")
+            else:
+                continue
+            cues = import_subtitles(data, media["duration"])
+        except (OSError, UnicodeError, DubError) as e:
+            if key == "english" and implicit and path is None:
+                print(f"  内嵌英文字幕无法直接使用，改用语音识别。{e}")
+                continue
+            raise DubError(f"无法导入字幕 {path}。{e}") from e
+        if key == "english" and not chinese:
+            cues = join_phrases(cues)
+        tracks[key] = [c.json() for c in cues]
+    return tracks
+
+
+def accept_track(job, path, incoming, previous):
+    """Import once. Local edits win until the supplied file also changes."""
+    rows = [Cue(**x) for x in incoming]
+    if path.exists():
+        current = read_srt(path, job.duration)
+        if previous == incoming or current == rows:
+            return current
+        if [c.json() for c in current] != previous:
+            raise DubError(
+                f"{path.name} 和外部字幕同时被修改。已保留两份，请先合并或用 -o 另建任务。"
+            )
+    job.save_user_file(path, srt(rows))
+    return rows

@@ -6,14 +6,36 @@ from pathlib import Path
 from unittest import mock
 
 from localdub.common import ROOT, DubError, Job, atomic, record, valid, write
-from localdub.subtitles import Cue, compact, parse_srt, read_srt, sentences, srt
-from localdub.recognize import time_ranges, tokens_to_words
+from localdub.subtitles import clean_english, Cue, compact, parse_srt, read_srt, sentences, srt
+from localdub.recognize import time_ranges, _decode
 from localdub.translate import _merge, _parse_group, _sentence_groups, terms_for, translate
 from localdub.synthesize import make_plan, pieces, spoken
 from localdub.quality import compare
 
 
 class Subtitles(unittest.TestCase):
+    def test_negation_at_an_asr_boundary(self):
+        parts = "The output is not. necessarily correct for every input.".split()
+        words = [dict(text=w, start=i * 330, end=i * 330 + 210) for i, w in enumerate(parts)]
+        complete = " ".join(c.text for c in sentences(words, 4000))
+        self.assertIn("not necessarily", complete)
+        self.assertEqual(words[3]["text"], "not.")
+        words[4]["text"] = "But"
+        self.assertIn("not. But", " ".join(c.text for c in sentences(words, 4000)))
+        words[4]["text"] = "but"
+        self.assertIn("not. but", " ".join(c.text for c in sentences(words, 4000)))
+        for w in words[4:]:
+            w["start"] += 1050
+            w["end"] += 1050
+        words[4]["text"] = "necessarily"
+        self.assertIn("not. necessarily", " ".join(c.text for c in sentences(words, 5000)))
+
+    def test_spoken_extension_spacing(self):
+        self.assertEqual(clean_english("It ends in.py ."), "It ends in .py.")
+        self.assertEqual(
+            clean_english("This is hello.py , or main.py ."), "This is hello.py, or main.py."
+        )
+
     def test_unicode_and_hour(self):
         rows = [Cue(500, 700, "编程。"), Cue(360000000, 360000200, "hello 你好")]
         self.assertEqual(parse_srt("\ufeff" + srt(rows).replace("\n", "\r\n"), 999999999), rows)
@@ -32,15 +54,37 @@ class Subtitles(unittest.TestCase):
                 parse_srt(data, 1000)
 
     def test_words(self):
-        out = tokens_to_words(
-            [" Hello", ",", " wor", "ld", "!"],
-            [0.0, 0.16, 0.3, 0.41, 0.5],
-            [0.14, 0.18, 0.4, 0.48, 0.51],
-            100,
-            1200,
-        )
+        from types import SimpleNamespace
+
+        model = mock.Mock()
+        words = [
+            SimpleNamespace(word=word, start=start, end=end)
+            for word, start, end in [
+                (" Hello", 0.0, 0.14),
+                (",", 0.16, 0.18),
+                (" world", 0.3, 0.48),
+                ("!", 0.5, 0.51),
+            ]
+        ]
+        model.transcribe.return_value = ([SimpleNamespace(text="Hello, world!", words=words)], None)
+        out = _decode(model, None, 1600, 19200)
         self.assertEqual([w["text"] for w in out], ["Hello,", "world!"])
         self.assertEqual(out[-1]["end"], 610)
+
+    def test_join_filename_and_hyphenated_words(self):
+        from types import SimpleNamespace
+
+        model = mock.Mock()
+        words = [
+            SimpleNamespace(word=t, start=i / 4, end=(i + 1) / 4)
+            for i, t in enumerate([" built", "-in", " hello", ".py", ",", " test", " -i"])
+        ]
+        model.transcribe.return_value = (
+            [SimpleNamespace(text="built-in hello.py, test -i", words=words)],
+            None,
+        )
+        rows = _decode(model, None, 0, 32000)
+        self.assertEqual([row["text"] for row in rows], ["built-in", "hello.py,", "test", "-i"])
 
     def test_group_no_drop_or_overlap(self):
         words = []
@@ -57,9 +101,9 @@ class Subtitles(unittest.TestCase):
     def test_windows(self):
         import numpy as np
 
-        x = np.full(16000 * 95, 0.1, np.float32)
+        x = np.full(16000 * 110, 0.1, np.float32)
         x[16000 * 34 : 16000 * 35] = 0
-        spans = list(time_ranges(x))
+        spans = list(time_ranges(x, seconds=35))
         self.assertEqual(spans[0][0], 0)
         self.assertTrue(34 < spans[0][1] / 16000 < 35)
         self.assertEqual(spans[-1][1], len(x))
@@ -120,11 +164,10 @@ class Reuse(unittest.TestCase):
                 output=str(self.path),
                 run=str(self.path),
                 media={"duration": 10000},
-                voice="xvector",
                 glossary={},
             )
         )
-        write(self.job.cache / "reference.json", {"file": {"sha256": "fixture"}, "text": "prompt"})
+        write(self.job.cache / "reference.json", {"file": {"sha256": "fixture"}})
         self.rows = [
             Cue(0, 3000, "今天阳光明媚。"),
             Cue(3000, 6000, "我们一起走吧。"),
@@ -155,7 +198,7 @@ class Reuse(unittest.TestCase):
         self.assertEqual(
             [v["index"] for k, v in zip(original, edited) if k["key"] != v["key"]], [2]
         )
-        self.job.cfg["voice"] = "icl"
+        write(self.job.cache / "reference.json", {"file": {"sha256": "new-voice"}})
         self.assertNotEqual(edited[0]["key"], make_plan(self.job)[0]["key"])
 
     def test_translate_resume(self):
@@ -201,3 +244,37 @@ class Reuse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PauseTiming(unittest.TestCase):
+    def test_trim_token_pause(self):
+        import numpy as np
+        from localdub.recognize import trim_word_pauses
+
+        sr = 16000
+        speech = np.zeros(sr * 12, dtype="float32")
+        speech[: int(sr * 1.42)] = 0.12
+        speech[4 * sr : 4 * sr + 80] = 0.6
+        speech[11 * sr :] = 0.07
+        words = [
+            dict(text="Click", start=0, end=520),
+            dict(text="here", start=520, end=980),
+            dict(text="instead.", start=980, end=11000),
+            dict(text="Proceed.", start=11000, end=12000),
+        ]
+        trim_word_pauses(speech, words)
+        self.assertTrue(1420 <= words[2]["end"] <= 1510)
+        self.assertEqual(words[3]["end"], 12000)
+        self.assertEqual([w["start"] for w in words], [0, 520, 980, 11000])
+        result = sentences(words, 12000)
+        self.assertEqual([c.text for c in result], ["Click here instead.", "Proceed."])
+        self.assertLess(result[0].end, 1650)
+
+    def test_quiet_audio_does_not_invent_a_boundary(self):
+        import numpy as np
+        from localdub.recognize import trim_word_pauses
+
+        for amplitude in (0.0, 0.01, 0.3):
+            words = [dict(text="Example.", start=0, end=1300)]
+            trim_word_pauses(np.full(20800, amplitude, dtype="float32"), words)
+            self.assertEqual(words[0]["end"], 1300)

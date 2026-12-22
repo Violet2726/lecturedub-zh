@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import bisect
+from dataclasses import replace
+import tempfile
 import fcntl
 import json
 import re
@@ -12,6 +15,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from localdub.common import (
     ROOT,
+    TOOLS,
+    command,
+    digest,
+    valid,
     AUDIO_THREADS,
     MODELS,
     SR,
@@ -24,7 +31,8 @@ from localdub.common import (
     write,
 )
 from localdub.offline import local_environment, deny_ip
-from localdub.subtitles import compact, parse_srt, parse_time, read_srt
+from localdub.subtitles import parse_time, read_srt
+from localdub.captions import compose, prepare_files, ass
 
 
 def official_cues(example):
@@ -176,14 +184,13 @@ def mix_sync(timeline, pcm, lines):
     """Locate each isolated voice window in decoded AAC via cross-correlation.
 
     This measures the mux/mix offset, separate from translation, speech onset
-    and raw ASR timing. The isolated wave is 24 kHz, the stereo mix is 48 kHz.
+    and raw ASR timing. Compare the 48 kHz mono speech and the decoded stereo mix.
     """
     import numpy as np
     from scipy.signal import correlate
 
     margin = SR // 3
-    # Decimate the downmix for matching only. No resampling phase offset.
-    mono = pcm.reshape(-1, 2)[::2].mean(axis=1)
+    mono = pcm.reshape(-1, 2).mean(axis=1)
     mono = np.pad(mono, (margin, margin + max(0, len(timeline) - len(mono))))
     offsets, scores = [], []
     for row in lines:
@@ -201,9 +208,13 @@ def mix_sync(timeline, pcm, lines):
         ref = timeline[start:end]
         search = mono[start : end + 2 * margin]
         cc = correlate(search, ref, mode="valid", method="fft")
-        index = int(np.argmax(cc))
-        aligned = search[index : index + len(ref)]
-        similarity = cc[index] / max(1e-9, float(np.linalg.norm(ref) * np.linalg.norm(aligned)))
+        # Use the energy of each shifted excerpt, not just the strongest peak.
+        energy = np.cumsum(np.r_[0.0, search.astype("float64") ** 2])
+        ref_power = max(float(np.dot(ref, ref)), 1e-9)
+        scale = np.sqrt(np.maximum(energy[len(ref) :] - energy[: -len(ref)], ref_power * 1e-6))
+        coefficients = cc / (scale * ref_power**0.5)
+        index = int(np.argmax(coefficients))
+        similarity = min(1.0, coefficients[index])
         offsets.append(1000 * (index - margin) / SR)
         scores.append(float(similarity))
     return dict(
@@ -211,6 +222,147 @@ def mix_sync(timeline, pcm, lines):
         offset_ms=describe(offsets, 3),
         abs_offset_ms=describe([abs(x) for x in offsets], 3),
         normalized_correlation=describe(scores, 4),
+    )
+
+
+def frame_numbers(path, pages):
+    pts = command(
+        [
+            TOOLS / "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pts_time",
+            "-of",
+            "csv=p=0",
+            path,
+        ]
+    ).decode()
+    times = sorted(float(t.split(",")[0]) * 1000 for t in pts.splitlines() if re.match(r"^-?\d", t))
+    if not times:
+        raise DubError("未获得视频时间戳。")
+    nums = []
+    for page in pages:
+        a = bisect.bisect_left(times, page.start - 5)
+        b = bisect.bisect_left(times, page.end - 5)
+        if b <= a:
+            raise DubError(f"第 {page.index} 条字幕短于一个视频帧。")
+        nums.append((a + b - 1) // 2)
+    return nums
+
+
+def check_frames(movie, pages, layout):
+    import numpy as np
+
+    info = next(s for s in probe(movie)["streams"] if s["codec_type"] == "video")
+    w, h = info["width"], info["height"]
+    # The test is intended for ordinary SDR recordings. Bound RAM even for UHD input.
+    roi = min(h, 2 * round(0.30 * h))
+    batch = max(1, min(180, 48 * 1024 * 1024 // (roi * w)))
+    ids = frame_numbers(movie, pages)
+    crop = f"crop={w}:{roi}:0:{h - roi}"
+    scores = {name: [] for name in ("zh", "en")}
+    side, bottom = w, h
+    for offset in range(0, len(ids), batch):
+        segment = pages[offset : offset + batch]
+        select = "+".join(f"eq(n,{n})" for n in ids[offset : offset + batch])
+
+        def samples(*opts):
+            return ff(
+                *opts,
+                "-i",
+                movie,
+                "-map",
+                "0:v:0",
+                "-vf",
+                f"select='{select}',{crop}",
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            )
+
+        try:
+            data = samples("-hwaccel", "cuda")
+        except DubError:
+            data = samples()
+        if len(data) != w * roi * len(segment):
+            raise DubError("未能读出每屏的中间帧。")
+        visible = np.frombuffer(data, dtype="uint8").reshape(-1, roi, w)
+        timed = [replace(p, start=i * 1000, end=(i + 1) * 1000) for i, p in enumerate(segment)]
+        script, _ = ass(layout, timed)
+        for lang in ["zh", "en"]:
+            alone = (
+                "\n".join(
+                    s
+                    for s in script.splitlines()
+                    if not s.startswith("Dialogue:") or f",{lang.upper()},," in s
+                )
+                + "\n"
+            )
+            with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as d:
+                prepare_files(d, layout, alone)
+                raw = ff(
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c=0x808080:s={w}x{h}:r=1:d={len(timed)}",
+                    "-vf",
+                    "ass=filename=captions.ass:fontsdir=fonts," + crop,
+                    "-pix_fmt",
+                    "gray",
+                    "-f",
+                    "rawvideo",
+                    "pipe:1",
+                    cwd=d,
+                )
+            for page, frame, mask in zip(
+                segment, visible, np.frombuffer(raw, dtype="uint8").reshape(-1, roi, w)
+            ):
+                if not getattr(page, lang):
+                    continue
+                white = mask > 222
+                black = mask < 49
+                if not white.any() or not black.any():
+                    raise DubError(f"第 {page.index} 条 {lang} 缺少可辨认的文字或描边。")
+                yy, xx = np.nonzero(white | black)
+                side = min(side, int(xx.min()), w - 1 - int(xx.max()))
+                bottom = min(bottom, roi - 1 - int(yy.max()))
+                score = min(float((frame[white] > 162).mean()), float((frame[black] < 125).mean()))
+                if score < 0.86:
+                    raise DubError(
+                        f"第 {page.index} 条 {lang} 的实帧验证未通过，匹配度 {score:.3f}"
+                    )
+                scores[lang].append(score)
+    if min(side, bottom) < 1:
+        raise DubError("字幕碰到视频边缘。")
+    return {
+        k: {"checked": len(v), "min_pixel_match": round(min(v), 5) if v else None}
+        for k, v in scores.items()
+    } | {"min_side_px": side, "min_bottom_px": bottom}
+
+
+def check_captions(job, zh):
+    tag = read(job.cache / "mux.json", {})
+    if not valid(job.mp4, tag.get("file")):
+        raise DubError("成片与生成记录不同。")
+    if job.cfg["subtitles"] == "existing":
+        if tag.get("captions") is not None:
+            raise DubError("字幕模式已更改，请重新合成。")
+        return None
+    layout, pages, script, lines = compose(job, zh)
+    if tag.get("captions") != digest(script, layout.zh.hash, layout.en.hash):
+        raise DubError("原稿、字体或布局已经修改。请重新合成。")
+    return dict(
+        pages=len(pages),
+        max_lines=lines,
+        unpaired=sorted({p.index for p in pages if not p.en}),
+        pixels=check_frames(job.mp4, pages, layout),
     )
 
 
@@ -222,11 +374,10 @@ def verify(job, example=None):
     out = probe(job.mp4)
     video = next(x for x in out["streams"] if x["codec_type"] == "video")
     audio = next(x for x in out["streams"] if x["codec_type"] == "audio")
-    sub = next(x for x in out["streams"] if x["codec_type"] == "subtitle")
+    if any(x["codec_type"] == "subtitle" for x in out["streams"]):
+        raise DubError("出现重复的字幕轨。")
     if audio["tags"]["language"] != "zho" or not audio["disposition"]["default"]:
         raise DubError("默认音轨不是中文。")
-    if sub["tags"]["language"] != "zho" or not sub["disposition"]["default"]:
-        raise DubError("默认字幕不是中文。")
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
     try:
@@ -236,17 +387,21 @@ def verify(job, example=None):
         ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
         result["decoder"] = "software"
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
-    embedded = ff("-i", job.mp4, "-map", "0:s:0", "-f", "srt", "pipe:1").decode()
-    displayed = parse_srt(embedded, job.duration + 2)
+    captions = check_captions(job, zh)
+    if job.cfg["keep_original"] and job.info["copy_audio"]:
 
-    def simplify(cues):
-        return [(c.start, c.end, re.sub(r"\s", "", compact(c.text))) for c in cues]
+        def packets(path, idx):
+            return ff(
+                "-i", path, "-map", idx, "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"
+            )
 
-    if simplify(displayed) != simplify(zh):
-        raise DubError("内嵌字幕的时间或内容与外置版不符。")
+        if packets(job.source, "0:a:0") != packets(job.mp4, "0:a:1"):
+            raise DubError("保留的英文原声与原片数据不一致。")
+        result["original_audio_identical"] = True
     if example:
         result["english"] = asr_stats(example, en)
-        result["asr_anchors"] = timing_stats(example, read(job.cache / "asr.json")["words"])
+        words = read(job.cache / "asr.json")["words"]
+        result["asr_anchors"] = timing_stats(example, words) if words else None
         if example == "ten-minutes":
             result["original_music"] = intro_audio(job)
     timeline, fs = sf.read(job.cache / "mandarin.wav", dtype="float32")
@@ -264,7 +419,8 @@ def verify(job, example=None):
         if t1 > (zh[i + 1].start if i + 1 < len(zh) else job.duration):
             raise DubError(f"第 {i + 1} 条音频与后续重叠。")
         x = timeline[int(fs * t0 / 1000) : int(fs * t1 / 1000)]
-        rms = np.sqrt((x[: len(x) // 240 * 240].reshape(-1, 240) ** 2).mean(axis=1))
+        step = fs // 100
+        rms = np.sqrt((x[: len(x) // step * step].reshape(-1, step) ** 2).mean(axis=1))
         if not len(rms) or rms.max() < 0.002:
             raise DubError(f"第 {i + 1} 条静音。")
         voice = np.flatnonzero(rms >= rms.max() * 0.035)
@@ -276,17 +432,29 @@ def verify(job, example=None):
             qc_units += row["qc"]["units"]
             if row["qc"]["suspect"]:
                 mismatches.append(i + 1)
-    pcm = np.frombuffer(
-        ff("-i", job.mp4, "-map", "0:a:0", "-ac", 2, "-ar", 48000, "-f", "f32le", "pipe:1"),
-        dtype="<f4",
-    )
+    # Decode once to local scratch. A 35-minute stereo float stream is
+    # about 800 MB. Do not hold several copies in a WSL VM beside other jobs.
+    with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as tmp:
+        path = Path(tmp) / "mix.f32"
+        ff("-i", job.mp4, "-map", "0:a:0", "-ac", 2, "-ar", 48000, "-f", "f32le", path)
+        pcm = np.memmap(path, dtype="<f4", mode="r")
+        sync = mix_sync(timeline, pcm, report["lines"])
+        energy = 0.0
+        peak = 0.0
+        for offset in range(0, len(pcm), 2**20):
+            block = pcm[offset : offset + 2**20]
+            energy += float(np.sum(block * block, dtype="float64"))
+            peak = max(peak, float(np.max(np.abs(block))))
+        dbfs = 10 * np.log10(energy / len(pcm) + 1e-12)
+        del block, pcm
     result.update(
         full_decode=True,
-        decoded_mix_sync=mix_sync(timeline, pcm, report["lines"]),
+        decoded_mix_sync=sync,
         video_payload_identical=video_hash(job.source) == video_hash(job.mp4),
         video_s=float(video["duration"]),
         audio_s=float(audio["duration"]),
-        subtitles_match=True,
+        captions=captions,
+        subtitle_tracks=0,
         subtitle_count=len(zh),
         english_count=len(en),
         contains_han=sum(bool(re.search("[\u3400-\u9fff]", x.text)) for x in zh),
@@ -300,17 +468,17 @@ def verify(job, example=None):
         speech_check_units=qc_units,
         speech_check_edits=qc_edits,
         speech_check_error=round(qc_edits / qc_units, 5) if qc_units else None,
-        audio_rms_dbfs=round(float(20 * np.log10(np.sqrt((pcm**2).mean()) + 1e-12)), 2),
-        audio_peak=round(float(np.abs(pcm).max()), 5),
+        audio_rms_dbfs=round(float(dbfs), 2),
+        audio_peak=round(peak, 5),
         sha256={"video": sha(job.mp4), "zh_srt": sha(job.zh), "source": sha(job.source)},
     )
-    if example and (
+    if (
         result["decoded_mix_sync"]["abs_offset_ms"]["p95"] > 40
-        or len(en) != len(zh)
+        or (example and len(en) != len(zh))
         or abs(result["video_s"] - job.duration / 1000) > 0.04
         or abs(result["audio_s"] - job.duration / 1000) > 0.04
     ):
-        raise DubError("示例混音同步、时长或中英文覆盖检查未通过。")
+        raise DubError("混音同步、时长或样例中英文覆盖检查未通过。")
     return result
 
 

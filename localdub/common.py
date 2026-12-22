@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 import hashlib
 import json
 import os
@@ -13,7 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models"
 TOOLS = ROOT / ".tools" / "bin"
-SR = 24000
+SR = 48000
+MIN_TEMPO = 0.86
 # Conservative when many logical CPUs are shared with other WSL/Windows work.
 THREADS = min(6, max(1, len(os.sched_getaffinity(0)) // 2))
 AUDIO_THREADS = min(THREADS, 4)
@@ -79,10 +81,11 @@ def valid(path: Path, info, *, full=True) -> bool:
     )
 
 
-def command(args, data=None) -> bytes:
+def command(args, data=None, *, cwd=None) -> bytes:
     argv = [str(arg) for arg in args]
     proc = subprocess.run(
         argv,
+        cwd=cwd,
         input=data,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -95,7 +98,7 @@ def command(args, data=None) -> bytes:
     return proc.stdout
 
 
-def ff(*args, data=None) -> bytes:
+def ff(*args, data=None, cwd=None) -> bytes:
     return command(
         [
             TOOLS / "ffmpeg",
@@ -114,6 +117,7 @@ def ff(*args, data=None) -> bytes:
             *args,
         ],
         data,
+        cwd=cwd,
     )
 
 
@@ -157,13 +161,40 @@ def source_info(path: Path) -> dict:
     v0 = float(vid.get("start_time") or 0)
     a0 = float(aud.get("start_time") or 0)
     tags = meta["format"].get("tags", {})
+    if not vid.get("width") or not vid.get("height"):
+        raise DubError("视频宽高无效。")
+    aspect = vid["width"] / vid["height"]
+    sar = vid.get("sample_aspect_ratio")
+    if sar and sar not in {"0:1", "N/A"}:
+        aspect *= float(Fraction(sar.replace(":", "/")))
+    if any(int(d.get("rotation", 0)) % 180 for d in vid.get("side_data_list", [])):
+        aspect = 1 / aspect
+    audio_ms = round(float(aud.get("duration") or 0) * 1000)
+    copy_audio = (
+        aud.get("codec_name") == "aac"
+        and abs(a0 - v0) < 0.001
+        and abs(audio_ms - length * 1000) <= 120
+    )
+    english_streams = [
+        track["index"]
+        for track in meta["streams"]
+        if track["codec_type"] == "subtitle"
+        and track.get("codec_name") in {"subrip", "webvtt", "mov_text", "ass", "ssa", "text"}
+        and str(track.get("tags", {}).get("language", "")).lower()
+        in {"en", "eng", "en-us", "en-gb"}
+        and not track.get("disposition", {}).get("forced")
+    ]
     return dict(
+        english_stream=english_streams[0] if len(english_streams) == 1 else None,
         duration=round(length * 1000),
         video=vid["index"],
         audio=aud["index"],
         copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),
+        aspect=aspect,
+        frames=int(vid.get("nb_frames", 0)),
+        copy_audio=copy_audio,
         width=vid["width"],
         height=vid["height"],
     )

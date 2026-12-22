@@ -1,0 +1,47 @@
+name: LocalDub checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "checks-${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  offline-pipeline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare the test environment
+        run: |
+          python3.12 -m venv .venv
+          .venv/bin/python -m pip install --require-hashes --only-binary=:all: -r dev/requirements.lock
+          .venv/bin/python - <<'PY'
+          from scripts.assets import ASSETS, fetch, unpack_ffmpeg
+          for item in ASSETS:
+              if item['path'] == 'vendor/ffmpeg.tar.xz' or item['group'] == 'fonts':
+                  fetch(item)
+          unpack_ffmpeg()
+          PY
+      - name: Check source and launcher
+        run: |
+          bash -n dub
+          bash -n install.sh
+          .venv/bin/ruff check localdub tests scripts main.py
+          .venv/bin/ruff format --check localdub tests scripts main.py
+          ./dub --help
+      - name: Verify offline behavior, cache recovery and real media
+        run: |
+          .venv/bin/python -m unittest discover -s tests -v
+          node tests/test_export.cjs

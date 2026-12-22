@@ -5,28 +5,37 @@ unset PYTHONHOME PYTHONPATH
 export PYTHONNOUSERSITE=1 PIP_CACHE_DIR="$PWD/work/cache/pip" UV_CACHE_DIR="$PWD/work/cache/uv"
 export TMPDIR="$PWD/work/tmp" XDG_CACHE_HOME="$PWD/work/cache" UV_HTTP_TIMEOUT=180 UV_HTTP_RETRIES=5
 mkdir -p "$TMPDIR" "$PIP_CACHE_DIR" "$UV_CACHE_DIR"
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--cn" && "$1" != "--verify" ) ]]; then
+    echo '用法 ./install.sh [--cn | --verify]' >&2
+    exit 2
+fi
+exec 8>>work/dub.lock
+if ! flock -n 8; then
+    echo '项目正在运行任务或安装，请结束后再试。' >&2
+    exit 1
+fi
 python3 - <<'PY'
 import platform,sys
 if sys.version_info[:2] != (3, 12) or platform.machine() != "x86_64" or sys.platform != "linux":
     sys.exit("固定的 CUDA wheel 适用于 Linux x86_64 和 Python 3.12。")
 PY
 if [[ "${1:-}" == "--verify" ]]; then
+    if [[ ! -x .venv/bin/python || ! -x .venv/bin/uv ]]; then
+        echo "项目环境不完整，请先运行 ./install.sh。" >&2
+        exit 1
+    fi
     .venv/bin/python scripts/assets.py --verify --groups models
-    .venv/bin/uv pip check --python .venv/bin/python
+    .venv/bin/uv pip check --offline --python .venv/bin/python
 else
-    if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--cn" ) ]]; then
-        echo '用法 ./install.sh [--cn | --verify]' >&2
-        exit 2
-    fi
     if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
-    if [[ ! -x .venv/bin/uv ]]; then
-        idx=()
-        if [[ "${1:-}" == "--cn" ]]; then idx=(--index-url https://pypi.tuna.tsinghua.edu.cn/simple); fi
-        .venv/bin/python -m pip install --disable-pip-version-check "${idx[@]}" uv==0.14.0
-    fi
+    idx=()
+    if [[ "${1:-}" == "--cn" ]]; then idx=(--index-url https://pypi.tuna.tsinghua.edu.cn/simple); fi
+    .venv/bin/python -m pip install --disable-pip-version-check "${idx[@]}" --require-hashes --no-deps --only-binary=:all: -r bootstrap.lock
     groups=(tools cuda models)
+    if [[ ! -r /mnt/c/Windows/Fonts/msyhbd.ttc || ! -r /mnt/c/Windows/Fonts/seguisb.ttf || "${LOCALDUB_OPEN_FONTS:-0}" == 1 ]]; then
+        groups+=(fonts)
+    fi
     if [[ "${LOCALDUB_CPU_MT:-0}" != 1 ]]; then groups+=(mt-gpu); fi
-    if [[ "${LOCALDUB_CPU_SPEECH:-0}" != 1 ]]; then groups+=(asr-gpu); fi
     .venv/bin/python scripts/assets.py --install "$@" --groups "${groups[@]}"
 fi
 .venv/bin/python -m localdub.doctor

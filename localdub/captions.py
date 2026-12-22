@@ -1,0 +1,603 @@
+"""Lay out local Chinese/English subtitles as bottom-aligned, timed pairs."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess as sp
+from itertools import groupby
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+
+from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest
+from .subtitles import Cue, read_srt
+
+CLOSE = "，。、；：！？：」』）】”’…,.!?:;)]%"
+OPEN = "《〈「『（【“‘(["
+HAN = re.compile(r"[\u3400-\u9fff]")
+LATIN = re.compile(r"[\w.+#@:/\\-]+", re.ASCII)
+FORMULA = re.compile(
+    r"(?<![A-Za-z0-9_])(?:O|log(?:_\d+)?|sin|cos|tan|sqrt|[a-zA-Z]\s*\^)\s*"
+    r"\((?:[^()]{1,48}|[^()]{0,16}\([^()]{1,16}\)[^()]{0,16})\)"
+    r"|(?<![A-Za-z0-9_])(?:[α-ωa-zA-Z]|\d+(?:\.\d+)?)(?:_[a-zA-Z0-9]+)?"
+    r"(?:\s*\^\s*[-−]?(?:\d+|[a-zA-Z])|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+    r"|\d+(?:\.\d+)?[eE][+-]?\d+|\d+\s*/\s*\d+"
+)
+FOCUS = re.compile(
+    r"\b(?:but|so|or|and|if|which|because|when|where|while|though|that|as|then|even|however|instead|since)\b",
+    re.I,
+)
+WEAK = re.compile(
+    r"(?:^|\s)(?:it|the|a|an|to|of|and|or|but|my|these|those|any|its|their|our|his|some|at|in|your|this|on|for|that|which|is|are|with|as|from|by|very|more|you|not|we|I)$",
+    re.I,
+)
+CONNECT = re.compile(
+    r"(?:而且|或者|因为|但是|如果|我们|你们|那个|就会|也就是|也可以|其实|然后|还能|比如|所以|这样|通过|也能|但|而|让|把|将|来|可|是|就|又|和|也|用|在)"
+)
+WINDOWS = Path("/mnt/c/Windows/Fonts")
+CJK = Path("/usr/share/fonts/opentype/noto")
+NOTO = ROOT / ".tools/fonts/NotoSansCJKsc-Bold.otf"
+
+
+@dataclass(frozen=True)
+class Page:
+    start: int
+    end: int
+    zh: str
+    en: str
+    index: int
+    lift_pct: float = 0.0
+    scale: float = 1.0
+    offset: int = 0
+
+    @property
+    def duration(self):
+        return self.end - self.start
+
+
+def paired(zh: list[Cue], en: list[Cue]):
+    """Use the dub timeline. After a split/merge use time, not stale indices."""
+    if len(zh) == len(en):
+        for n, (a, b) in enumerate(zip(zh, en), 1):
+            yield Page(a.start, a.end, a.text, b.text, n)
+        return
+    # User-edited SRT counts can differ. Keep all English overlapping the
+    # visible Chinese cue, and repeat a shared original across split cues.
+    k = 0
+    for n, a in enumerate(zh, 1):
+        while k < len(en) and en[k].end <= a.start:
+            k += 1
+        end = k
+        while end < len(en) and en[end].start < a.end:
+            end += 1
+        yield Page(a.start, a.end, a.text, " ".join(c.text for c in en[k:end]), n)
+
+
+def apply_layout(pages: list[Page], rules) -> list[Page]:
+    """Lift selected source cues, including every page of a split cue."""
+    if not isinstance(rules, list):
+        raise DubError("subtitle-layout.json 必须是由上移规则组成的 JSON 数组。")
+    shifts = {}
+    count = max((page.index for page in pages), default=0)
+    for n, rule in enumerate(rules, 1):
+        message = f"subtitle-layout.json 第 {n} 条规则"
+        if not isinstance(rule, dict) or set(rule) != {"first", "last", "lift_pct"}:
+            raise DubError(f"{message} 需要 first、last 和 lift_pct。")
+        a, b, lift = rule["first"], rule["last"], rule["lift_pct"]
+        if type(a) is not int or type(b) is not int or not 1 <= a <= b <= count:
+            raise DubError(f"{message} 的起止序号须在 1 到 {count} 之间。")
+        if type(lift) not in (float, int) or not 0 <= lift <= 20:
+            raise DubError(f"{message} 的 lift_pct 须在 0 到 20 之间。")
+        for index in range(a, b + 1):
+            if index in shifts:
+                raise DubError(f"{message} 与其他规则在第 {index} 句重叠。")
+            shifts[index] = float(lift)
+    return [
+        replace(p, lift_pct=shifts[p.index], scale=1.0, offset=0) if p.index in shifts else p
+        for p in pages
+    ]
+
+
+class Face:
+    def __init__(self, lang):
+        from PIL import ImageFont
+
+        zh = lang == "zh"
+        env = "LOCALDUB_" + lang.upper() + "_FONT"
+        candidates = (
+            [
+                (WINDOWS / "msyhbd.ttc", 0),
+                (WINDOWS / "msyh.ttc", 0),
+                (NOTO, 0),
+                (CJK / "NotoSansCJK-Bold.ttc", 2),
+                (CJK / "NotoSansCJK-Regular.ttc", 2),
+                (Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"), 0),
+            ]
+            if zh
+            else [
+                (WINDOWS / "seguisb.ttf", 0),
+                (WINDOWS / "arial.ttf", 0),
+                (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), 0),
+                (NOTO, 0),
+            ]
+        )
+        if os.environ.get(env):
+            candidates = [(Path(os.environ[env]).expanduser().resolve(), 0)]
+        for path, idx in candidates:
+            if not path.is_file():
+                continue
+            try:
+                f = ImageFont.truetype(str(path), 128, index=idx)
+                if zh and bytes(f.getmask("汉")) == bytes(f.getmask("译")):
+                    continue
+            except (OSError, ValueError):
+                continue
+            self.font = f
+            family, weight = f.getname()
+            self.family = "Segoe UI Semibold" if path.name.lower() == "seguisb.ttf" else family
+            self.bold = -1 if "bold" in weight.lower() and zh else 0
+            self.path = path
+            self.hash = sha(path)
+            self.em = sum(f.getmetrics())
+            if re.search(r"[,\\\r\n{}]", self.family):
+                raise DubError(f"字体名称不适用于 ASS，请换用其他 {env} 文件。")
+            return
+        raise DubError(
+            f"缺少{'中文' if zh else '英文'}字体，请设置 {env} 指向本地字体，或运行 .venv/bin/python scripts/assets.py --groups fonts。"
+        )
+
+    @lru_cache(maxsize=4096)
+    def width(self, text):
+        # libass uses the full ascender-to-descender span as its nominal size.
+        return self.font.getlength(text) / self.em
+
+
+def _boundary(text, k, zh):
+    a, b = text[:k].rstrip(), text[k:].lstrip()
+    if not a or not b or b[0] in CLOSE or a[-1] in OPEN or not a[-1:].strip():
+        return None
+    if not any(c.isalnum() for c in a) or not any(c.isalnum() for c in b):
+        return None
+    if LATIN.fullmatch(a[-1]) and LATIN.fullmatch(b[0]) and not text[k - 1].isspace():
+        return None
+    if not zh and not text[k - 1].isspace() and a[-1] not in "，。？！":
+        return None
+    if re.search(r"(?i)\b(?:one|two|three)$", a) and b.lower().startswith("or more"):
+        return 1.9
+    if a[-1] in ".!?。？！" and not re.search(r"(?i)\b(?:mr|dr|ms|vs|mrs)\.$", a):
+        return 0
+    if a[-1] in ",;:，；：":
+        return 0.09
+    if a[-1] in "、—":
+        return 0.22
+    if zh:
+        if b[0] in "的着了过" or a[-1] in "你我他她它":
+            return 1.55
+        if a[-1] in "的与和在是对把被用从让这那还就很到":
+            return 1.3
+        if CONNECT.match(b):
+            return 0.27
+    else:
+        if WEAK.search(a):
+            return 1.3
+        if FOCUS.match(b):
+            return 0.24
+    return 0.72
+
+
+def _options(text, face, zh, ideal=0.5):
+    """Balanced cuts with a bias toward punctuation and clause boundaries."""
+    if not text:
+        return []
+    width = max(0.001, face.width(text))
+    protected = {i for m in FORMULA.finditer(text) for i in range(m.start() + 1, m.end())}
+    options = []
+    for k in range(1, len(text)):
+        if k in protected or text[k].isspace():
+            continue
+        if abs(k / len(text) - ideal) > 0.38:
+            continue
+        cost = _boundary(text, k, zh)
+        if cost is None:
+            continue
+        a, b = text[:k].strip(), text[k:].strip()
+        f = face.width(a) / width
+        if not 0.17 <= f <= 0.83:
+            continue
+        options.append((cost + 3.75 * (f - ideal) ** 2, f, a, b))
+    return sorted(options, key=lambda item: item[0])[:16]
+
+
+def _shared(text):
+    return {
+        t.lower().rstrip(".,:")
+        for t in re.findall(r"[A-Za-z][A-Za-z0-9.+#_-]*|[0-9]+", text)
+        if len(t) >= 2 or t.isdigit()
+    }
+
+
+class Layout:
+    def __init__(self, aspect):
+        if not 0.08 < aspect < 15:
+            raise DubError("视频宽高比异常，无法生成双语字幕。")
+        self.h = round(720 / min(1, aspect))
+        self.w = round(self.h * aspect)
+        self.width = self.w * 0.862
+        self.bottom = self.h - round(self.h * 0.047)
+        self.scale = min(1.0, self.w / 940)
+        self.zh = Face("zh")
+        self.en = Face("en")
+        self.cn_size = 50 * self.scale
+        self.en_size = 37 * self.scale
+
+    def widths(self, a, b):
+        return (
+            self.zh.width(a) * self.cn_size / self.width,
+            self.en.width(b) * self.en_size / self.width,
+        )
+
+    def _choose_split(self, p):
+        common = _shared(p.zh) & _shared(p.en)
+        best = None
+        zh_opts = _options(p.zh, self.zh, True)
+        en_opts = _options(p.en, self.en, False)
+        for cost_z, rz, za, zb in zh_opts:
+            left_z = _shared(za) & common
+            for cost_e, re_, ea, eb in en_opts:
+                if left_z != (_shared(ea) & common):
+                    continue
+                if abs(rz - re_) > 0.29:
+                    continue
+                overflow = max(*self.widths(za, ea), *self.widths(zb, eb)) - 1.04
+                score = cost_e + cost_z + 6.0 * (rz - re_) ** 2 + max(0, overflow) * 7
+                if not best or score < best[0]:
+                    best = (score, 0.55 * re_ + 0.45 * rz, za, zb, ea, eb)
+        return best
+
+    def split(self, p: Page, words=(), depth=0):
+        wide = max(self.widths(p.zh, p.en))
+        if wide <= 1.115 or p.duration < 2800 or depth >= 5 or not p.zh or not p.en:
+            return [p]
+        best = self._choose_split(p)
+        if not best:
+            return [p]
+        _, fraction, za, zb, ea, eb = best
+        middle = round(p.start + fraction * p.duration)
+        # Use an acoustic word boundary if it still fits the transcript.
+        i = len(ea.split())
+        if len(words) == len(p.en.split()) and 0 < i < len(words):
+            boundary = words[i]["start"]
+            if abs(boundary - middle) < p.duration * 0.19:
+                middle = boundary
+        middle = max(p.start + 1250, min(p.end - 1250, middle))
+        left = replace(p, end=middle, zh=za, en=ea)
+        right = replace(p, start=middle, zh=zb, en=eb)
+        return self.split(left, words[:i], depth + 1) + self.split(right, words[i:], depth + 1)
+
+    def pages(self, zh, en, words=()):
+        pages = []
+        k = 0
+        for p in paired(zh, en):
+            while k < len(words) and words[k]["start"] < p.start:
+                k += 1
+            last = k
+            while last < len(words) and words[last]["start"] < p.end:
+                last += 1
+            pages.extend(self.split(p, words[k:last]))
+        return pages
+
+    def lines(self, text, lang):
+        zh = lang == "zh"
+        face = self.zh if zh else self.en
+        base = self.cn_size if zh else self.en_size
+        if not text:
+            return [], base
+        parts = [text]
+        while max(face.width(s) * base / self.width for s in parts) > 1.115:
+            k = max(range(len(parts)), key=lambda i: face.width(parts[i]))
+            s = parts[k]
+            candidates = _options(s, face, zh)
+            if candidates:
+                _, _, a, b = candidates[0]
+            elif len(s) > 1:
+                a, b = s[: len(s) // 2], s[len(s) // 2 :]
+            else:
+                break
+            parts[k : k + 1] = [a, b]
+            if len(parts) > 6:
+                raise DubError("单条字幕过长，无法清晰显示。请拆成较短的字幕。")
+        size = min(base, self.width / max(0.01, max(face.width(s) for s in parts)))
+        return parts, size
+
+
+def _text_bands(image):
+    """Detect rows of small high-contrast glyphs on a flat light or dark panel."""
+    import numpy as np
+
+    # Each tile looks for a short stack of many horizontal intensity
+    # transitions, bounded by two flat margins. No OCR or extra model.
+    p = image.astype(np.int16)
+    h, w = p.shape
+    dx = max(64, w // 8)
+    x = np.arange(0, w - dx - 1, max(16, dx // 4))
+    edges = (np.abs(p[:, 2:] - p[:, :-2]) >= 24).cumsum(axis=1, dtype=np.int16)
+    counts = edges[:, x + dx - 1] - edges[:, x]
+    active = (counts >= 7).T
+    tiles, borders = np.nonzero(np.diff(np.pad(active, ((0, 0), (1, 1))), axis=1))
+    boxes = []
+    for tile, a, b in zip(tiles[::2], borders[::2], borders[1::2]):
+        if not 4 <= b - a <= 24 or a < 4 or b + 4 >= h:
+            continue
+        if counts[a:b, tile].max() < 13:
+            continue
+        if counts[a - 4 : a, tile].min() > 2 or counts[b : b + 4, tile].min() > 2:
+            continue
+        i = x[tile]
+        bg = p[[a - 3, b + 2], i : i + dx]
+        level = np.median(bg)
+        if np.mean(np.abs(bg - level) < 10) < 0.82:
+            continue
+        inside = p[a:b, i : i + dx]
+        ink = np.abs(inside - level) >= 30
+        if not 0.06 <= ink.mean() <= 0.52:
+            continue
+        cols = np.nonzero(ink.any(axis=0))[0]
+        if cols[-1] - cols[0] < 38:
+            continue
+        left, right = int(i + cols[0]), int(i + cols[-1])
+        top, bot = int(a - 2), int(b + 2)
+        # Adjacent horizontal tiles often see the same line of text.
+        for q in boxes:
+            if left <= q[2] + 12 and abs(q[1] - top) < 5:
+                q[0] = min(q[0], left)
+                q[1] = min(q[1], top)
+                q[2] = max(q[2], right)
+                q[3] = max(q[3], bot)
+                break
+        else:
+            boxes.append([left, top, right, bot])
+    return boxes
+
+
+# All image coordinates below refer to the lower half of a 768 by 432 preview.
+_W, _H = 768, 432
+
+
+def _scan(job, hardware):
+    import numpy as np
+
+    options = (
+        ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+        if hardware
+        else ["-skip_frame", "noref"]
+    )
+    scale = (
+        f"scale_cuda={_W}:{_H}:format=yuv420p,hwdownload,format=yuv420p"
+        if hardware
+        else f"scale={_W}:{_H}:flags=area"
+    )
+    vf = f"fps=1:start_time=0,{scale},crop=iw:ih/2:0:ih/2,format=gray"
+    command = [
+        TOOLS / "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-threads",
+        str(AUDIO_THREADS),
+        "-filter_threads",
+        "2",
+        *options,
+        "-i",
+        job.source,
+        "-map",
+        f"0:{job.info['video']}",
+        "-vf",
+        vf,
+        "-threads:v",
+        "1",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+    ]
+    length = _W * _H // 2
+    frames = []
+    with sp.Popen(command, stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
+        try:
+            while frame := proc.stdout.read(length):
+                if len(frame) != length:
+                    return None
+                frames.append(_text_bands(np.frombuffer(frame, dtype=np.uint8).reshape(-1, _W)))
+            if proc.wait() == 0 and frames:
+                return frames
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+    return None
+
+
+def _screen_text(job):
+    # Cache only the rectangles. Audio edits and caption timing changes
+    # never need a second decode of the source video.
+    path = job.cache / "screen.json"
+    key = digest("screen-v1", job.cfg["sha256"])
+    old = read(path, {})
+    if old.get("key") == key and isinstance(old.get("frames"), list):
+        return old["frames"]
+    if job.duration < 1000:
+        return []
+    for hardware in (True, False):
+        frames = _scan(job, hardware)
+        if frames:
+            write(path, dict(key=key, frames=frames, decoder="nvdec" if hardware else "cpu"))
+            return frames
+    print("未能检测画面文字，本次使用默认字幕位置。", flush=True)
+    return []
+
+
+def _fit_page(rows, boxes, lift):
+    # Prefer centered captions. Allow a small horizontal adjustment to leave
+    # a terminal prompt at one side readable. Both languages move together.
+    best = None
+    for scale in (1, 0.94, 0.88, 0.82):
+        edge = _W * 0.455 - max(r[0] for r in rows) * scale
+        reach = max(0, min(_W * 0.07, edge))
+        lo, hi = _W / 2 - reach, _W / 2 + reach
+        for half, y, h in rows:
+            y -= _H * lift / 100
+            if y - h < -0.08 * _H:
+                return None
+            for x0, top, x1, bot in boxes:
+                if top > y + 1 or bot < y - h * scale * 0.91 - 1:
+                    continue
+                if x0 < _W / 2:
+                    lo = max(lo, x1 + half * scale + 5)
+                else:
+                    hi = min(hi, x0 - half * scale - 5)
+        if lo <= hi:
+            offset = min(max(lo, _W / 2), hi) - _W / 2
+            candidate = (abs(offset) / 220 + 1 - scale, scale, round(offset))
+            if not best or candidate < best:
+                best = candidate
+            if best[0] == 0:
+                break
+    return best
+
+
+def _avoid_text(pages, layout, grid):
+    """Choose a steady vertical position across the pages of each spoken cue."""
+    if not grid:
+        return pages
+    result = []
+    previous, prev_end = 0, -4000
+    for _, group in groupby(pages, lambda x: x.index):
+        items = list(group)
+        lines = []
+        for p in items:
+            boxes = {
+                tuple(r) for frame in grid[p.start // 1000 : (p.end + 999) // 1000] for r in frame
+            }
+            bottom = layout.bottom
+            rows = []
+            for lang in ("en", "zh"):
+                parts, size = layout.lines(getattr(p, lang), lang)
+                face = getattr(layout, lang)
+                for text in reversed(parts):
+                    half = face.width(text) * size / layout.w * _W / 2
+                    y = bottom / layout.h * _H - _H / 2
+                    rows.append((half, y, size / layout.h * _H))
+                    bottom -= round(size * 0.97)
+            lines.append((rows, boxes))
+        # Keep the prior lift while the same obstructed lower region remains visible.
+        carry = (
+            previous
+            and items[0].start - prev_end < 1300
+            and any(
+                box[2] > _W * 0.23 and box[0] < _W * 0.77 and box[3] > _H * 0.34
+                for _, boxes in lines
+                for box in boxes
+            )
+        )
+        order = [previous, 0, 4, 8, 12] if carry else [0, 4, 8, 12]
+        for lift in dict.fromkeys(order):
+            styles = [_fit_page(rows, boxes, lift) for rows, boxes in lines]
+            if all(styles):
+                result.extend(
+                    replace(p, lift_pct=lift, scale=s[1], offset=s[2])
+                    for p, s in zip(items, styles)
+                )
+                previous = lift
+                break
+        else:
+            # Dense pages may leave no gap. Keep the normal subtitle band.
+            result.extend(items)
+            previous = 0
+        prev_end = items[-1].end
+    return result
+
+
+def _stamp(ms):
+    secs, cs = divmod((ms + 5) // 10, 100)
+    mins, secs = divmod(secs, 60)
+    hours, mins = divmod(mins, 60)
+    return f"{hours}:{mins:02d}:{secs:02d}.{cs:02d}"
+
+
+def _literal(text):
+    return (
+        text.replace("{", "｛")
+        .replace("}", "｝")
+        .replace("\\", "＼")
+        .replace("\n", " ")
+        .replace("\r", " ")
+    )
+
+
+def ass(layout, pages):
+    styles = []
+    for key, face, size, color, outline in [
+        ("ZH", layout.zh, layout.cn_size, "FFFFFF", 2.45),
+        ("EN", layout.en, layout.en_size, "F7F7F7", 2.0),
+    ]:
+        styles.append(
+            f"Style: {key},{face.family},{size:.2f},&H00{color},&H00FFFFFF,&H07080808,&H8A000000,{face.bold},0,0,0,100,100,0,0,1,{outline * layout.scale:.2f},{1.10 * layout.scale:.2f},2,0,0,0,1"
+        )
+    result = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        f"PlayResX: {layout.w}",
+        f"PlayResY: {layout.h}",
+        "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes",
+        "YCbCr Matrix: TV.709",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        *styles,
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    max_lines = 0
+    for p in pages:
+        bottom = layout.bottom - round(layout.h * p.lift_pct / 100)
+        rows = 0
+        for key, text in [("EN", p.en), ("ZH", p.zh)]:
+            parts, size = layout.lines(text, key.lower())
+            step = round(size * 0.97)
+            for segment in reversed(parts):
+                center = round(layout.w * (0.5 + p.offset / _W))
+                tags = rf"{{\an2\pos({center},{bottom})\fs{size * p.scale:.2f}\q2}}"
+                result.append(
+                    f"Dialogue: 0,{_stamp(p.start)},{_stamp(p.end)},{key},,0,0,0,,{tags}{_literal(segment)}"
+                )
+                bottom -= step
+                rows += 1
+        max_lines = max(max_lines, rows)
+        if bottom < layout.h * 0.42:
+            raise DubError(f"第 {p.index} 条字幕超出可读区域，请拆分文字后重试。")
+    return "\n".join(result) + "\n", max_lines
+
+
+def prepare_files(directory, layout, script):
+    """Give FFmpeg fixed safe filter names even for user paths with quotes or colons."""
+    directory = Path(directory)
+    fonts = directory / "fonts"
+    fonts.mkdir()
+    for lang, font in (("zh", layout.zh), ("en", layout.en)):
+        (fonts / (lang + font.path.suffix)).symlink_to(font.path.resolve())
+    (directory / "captions.ass").write_text(script, encoding="utf-8")
+
+
+def compose(job, zh):
+    """Build one shared plan used for the final render and its offline checks."""
+    layout = Layout(job.info["aspect"])
+    en = read_srt(job.en, job.duration)
+    words = read(job.cache / "asr.json", {}).get("words", [])
+    pages = _avoid_text(layout.pages(zh, en, words), layout, _screen_text(job))
+    rules = job.path / "subtitle-layout.json"
+    if rules.exists():
+        pages = apply_layout(pages, read(rules))
+    script, nlines = ass(layout, pages)
+    return layout, pages, script, nlines

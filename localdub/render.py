@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import re
+import tempfile
 import wave
 
 from .common import (
+    ROOT,
     THREADS,
     SR,
+    MIN_TEMPO,
     DubError,
     Job,
     atomic,
@@ -19,42 +21,44 @@ from .common import (
     record,
     valid,
     write,
-    write_text,
 )
-from .subtitles import Cue, read_srt, srt
+from .captions import compose, prepare_files
+from .subtitles import Cue, read_srt
 from .synthesize import metadata, wav
 from .translate import warnings
 
-FIT = "rubberband-pauses-v2"
-MUX = "aac48-v2"
+FIT = "speech-wsola-48"
+MUX = "dub-aac48-2"
 
 
 def _retime(x, speed):
+    """Time-domain overlap-add keeps speech pitch and avoids spectral smearing."""
     import numpy as np
 
-    if abs(speed - 1) < 0.004:
+    if speed == 1:
         return x.copy()
-    out = ff(
-        "-f",
-        "f32le",
-        "-ar",
-        SR,
-        "-ac",
-        1,
-        "-i",
-        "pipe:0",
-        "-af",
-        f"rubberband=tempo={speed:.8f}:pitch=1:transients=mixed:detector=soft:pitchq=quality",
-        "-ar",
-        SR,
-        "-ac",
-        1,
-        "-f",
-        "f32le",
-        "pipe:1",
-        data=x.astype("<f4").tobytes(),
-    )
-    return np.frombuffer(out, dtype="<f4").copy()
+    # Keep a short tail for the final analysis window. Split extreme tempos
+    # into two factors so FFmpeg never skips samples above its 2x threshold.
+    factors = [speed] if speed <= 2 else [speed**0.5] * 2
+    return np.frombuffer(
+        ff(
+            "-f",
+            "f32le",
+            "-ar",
+            SR,
+            "-ac",
+            1,
+            "-i",
+            "pipe:0",
+            "-af",
+            ",".join(f"atempo={f:.8f}" for f in factors),
+            "-f",
+            "f32le",
+            "pipe:1",
+            data=np.pad(x, (0, SR // 32)).astype("<f4").tobytes(),
+        ),
+        dtype="<f4",
+    ).copy()
 
 
 def _level(x):
@@ -127,14 +131,21 @@ def fit(x, samples):
     """Ensure the end never overlaps the next line. Never chop off a word."""
     if samples < int(SR * 0.15):
         raise DubError("可用时间不到 150 毫秒，请延长字幕时段。")
-    speed = max(0.88, len(x) / max(samples - 240, 1))
+    if samples >= len(x):
+        # Allow an ordinary pause instead of stretching every syllable.
+        target = max(len(x), samples - int(SR * 0.45))
+        speed = max(MIN_TEMPO, len(x) / target)
+    else:
+        speed = (len(x) + SR // 32) / max(samples - SR * 0.006, 1)
     if speed > 4:
         raise DubError("台词过长，需要超过 4 倍速。请缩短或拆分该条字幕并调整时间。")
     y = _retime(x, speed)
     for _ in range(3):
         if len(y) <= samples:
             break
-        speed *= (len(y) + 240) / samples
+        speed *= (len(y) + SR // 100) / samples
+        if speed > 4:
+            break
         y = _retime(x, speed)
     if len(y) > samples:
         raise DubError("变速后的音频仍然过长，请调整对应的字幕时长。")
@@ -202,11 +213,18 @@ def _timeline(job, lines):
 
 def _annotations(item, info, english):
     notes = warnings(english, item["text"]) if english else []
+    from .language import reading_notes
+
     qc = item.get("qc") or {}
+    notes.extend(reading_notes(item["text"], item["spoken"], qc.get("transcript", "")))
     if qc.get("limit"):
         notes.append("达到生成上限")
-    if qc.get("suspect"):
+    if qc.get("critical"):
+        notes.extend(qc["critical"])
+    elif qc.get("suspect"):
         notes.append("回听文字差异较大")
+    if qc.get("pitch_deviation_st", 0) > 5.5:
+        notes.append("音高与原声差距较大")
     if info["speed"] > 1.45:
         notes.append("语速偏快")
     if item["end"] - item["start"] - info["fitted_ms"] > 1250:
@@ -219,7 +237,6 @@ def _annotations(item, info, english):
         chinese=item["text"],
         spoken=item["spoken"],
         take=item["take"],
-        voice_mode=item.get("mode"),
         raw_key=item["key"],
         **{k: info[k] for k in ("raw_ms", "fitted_ms", "speed")},
         speech_end=item["start"] + info["fitted_ms"],
@@ -235,6 +252,10 @@ def align(job: Job):
     if [Cue(it["start"], it["end"], it["text"]) for it in items] != zh:
         raise DubError("运行期间字幕已被修改，请重新执行。已完成的语音会被复用。")
     en = read_srt(job.en, job.duration)
+    from .captions import paired
+    from .translate import terminology_notes
+
+    pairs = list(paired(zh, en))
     aligned, keys, report, generated = [], [], [], []
     for i, item in enumerate(items):
         next_start = items[i + 1]["start"] if i + 1 < len(items) else job.duration
@@ -246,8 +267,10 @@ def align(job: Job):
             generated.append(i + 1)
         aligned.append((item["start"], path))
         keys.append((item["start"], info["audio"]["sha256"]))
-        english = en[i].text if len(en) == len(items) else ""
-        report.append(_annotations(item, info, english))
+        english = pairs[i].en
+        row = _annotations(item, info, english)
+        row["notes"].extend(terminology_notes(english, item["text"], job.cfg.get("glossary", {})))
+        report.append(row)
         progress("对齐", i + 1, len(items))
     mix_key = digest(keys, job.duration)
     tag = job.cache / "alignment.json"
@@ -271,62 +294,29 @@ def align(job: Job):
     )
 
 
-def _wrap(text):
-    """Balance long Chinese captions across two lines, preserving words."""
-
-    def width(s):
-        return sum(1 if ord(ch) > 127 else 0.53 for ch in s)
-
-    w = width(text)
-    if w < 21:
-        return text
-    scores = []
-    for i in range(1, len(text)):
-        if text[i] in "，。？！；：、”）" or re.match(
-            r"[A-Za-z0-9][A-Za-z0-9]", text[i - 1 : i + 1]
-        ):
-            continue
-        cost = abs(width(text[:i]) - w / 2)
-        scores.append((cost - (3 if text[i - 1] in "，。？！；：、 " else 0), i))
-    if not scores:
-        return text
-    split = min(scores)[1]
-    return text[:split].rstrip() + "\n" + text[split:].lstrip()
-
-
-def _encode(job, tmp, embedded, backend):
-    args = [
-        "-protocol_whitelist",
-        "file,pipe",
-        "-i",
-        job.source,
-        "-i",
-        job.cache / "mandarin.wav",
-        "-f",
-        "srt",
-        "-i",
-        embedded,
-    ]
+def _encode(job, tmp, backend, directory, burn):
+    """Mix once. Copy compatible streams whenever their content is unchanged."""
+    args = ["-protocol_whitelist", "file,pipe", "-i", job.source, "-i", job.cache / "mandarin.wav"]
     if backend == "nvdec+nvenc":
         args[:0] = ["-hwaccel", "cuda"]
     graph = "[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[voice];"
     current = "[voice]"
-    original_index = 3
+    extra = 2
     if not job.cfg["no_separate"]:
         args += ["-i", job.music]
         graph += (
-            f"[3:a]aresample=48000,volume={job.cfg['bg_db']:.3f}dB[music];"
+            f"[2:a]aresample=48000,volume={job.cfg['bg_db']:.3f}dB[music];"
             "[voice][music]amix=inputs=2:duration=first:normalize=0[mix];"
         )
-        current, original_index = "[mix]", 4
+        current, extra = "[mix]", 3
+    second = []
     if job.cfg["keep_original"]:
-        args += ["-i", job.cache / "source.flac"]
-    graph += current + "alimiter=limit=0.93:attack=5:release=60:level=0:latency=1[out]"
-    args += ["-filter_complex", graph, "-map", f"0:{job.info['video']}", "-map", "[out]"]
-    if job.cfg["keep_original"]:
-        args += [
-            "-map",
-            f"{original_index}:a:0",
+        if job.info["copy_audio"]:
+            second = ["-map", f"0:{job.info['audio']}", "-c:a:1", "copy"]
+        else:
+            args += ["-i", job.cache / "source.flac"]
+            second = ["-map", f"{extra}:a:0", "-c:a:1", "aac", "-b:a:1", "192k"]
+        second += [
             "-metadata:s:a:1",
             "language=eng",
             "-metadata:s:a:1",
@@ -334,18 +324,26 @@ def _encode(job, tmp, embedded, backend):
             "-disposition:a:1",
             "0",
         ]
+    graph += current + "alimiter=limit=0.93:attack=5:release=60:level=0:latency=1[out]"
     args += [
+        "-filter_complex",
+        graph,
         "-map",
-        "2:s:0",
+        f"0:{job.info['video']}",
+        "-map",
+        "[out]",
+        *second,
+        "-sn",
+        "-dn",
         "-map_metadata",
         "-1",
         "-map_chapters",
         "-1",
-        "-c:a",
+        "-c:a:0",
         "aac",
-        "-b:a",
+        "-b:a:0",
         "192k",
-        "-ar",
+        "-ar:a:0",
         "48000",
         "-disposition:a:0",
         "default",
@@ -353,16 +351,8 @@ def _encode(job, tmp, embedded, backend):
         "language=zho",
         "-metadata:s:a:0",
         "handler_name=中文 · AI 配音",
-        "-c:s",
-        "mov_text",
-        "-metadata:s:s:0",
-        "language=zho",
-        "-metadata:s:s:0",
-        "handler_name=简体中文",
-        "-disposition:s:0",
-        "default",
         "-metadata",
-        "comment=AI-generated Mandarin dub and translation / LocalDub",
+        "comment=AI-generated Mandarin dub / LocalDub",
     ]
     if job.info.get("copyright"):
         args += ["-metadata", "copyright=" + job.info["copyright"]]
@@ -370,42 +360,41 @@ def _encode(job, tmp, embedded, backend):
         args += ["-c:v", "copy"]
     else:
         if backend in ("nvdec+nvenc", "nvenc"):
-            args += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "19", "-b:v", "0"]
+            args += ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", 17, "-b:v", 0]
         else:
-            args += [
-                "-c:v",
-                "libx264",
-                "-threads:v",
-                str(THREADS),
-                "-preset",
-                "veryfast",
-                "-crf",
-                "19",
-            ]
-        args += ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p"]
-    ff(*args, "-movflags", "+faststart", tmp)
+            args += ["-c:v", "libx264", "-preset", "veryfast", "-threads:v", THREADS, "-crf", 18]
+        vf = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+        if burn:
+            vf += ",ass=filename=captions.ass:fontsdir=fonts"
+        args += ["-vf", vf, "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"]
+    ff(*args, "-movflags", "+faststart", tmp.resolve(), cwd=directory)
 
 
-def _validate(path, expected_ms, original):
+def _validate(path, job):
     meta = probe(path)
     video = [s for s in meta["streams"] if s["codec_type"] == "video"]
     audio = [s for s in meta["streams"] if s["codec_type"] == "audio"]
-    subs = [s for s in meta["streams"] if s["codec_type"] == "subtitle"]
-    if len(video) != 1 or len(audio) != 1 + int(original) or not subs:
-        raise DubError("输出视频音轨或字幕轨缺失。")
-    if audio[0].get("tags", {}).get("language") != "zho" or subs[0]["codec_name"] != "mov_text":
-        raise DubError("中文音轨或字幕标记不正确。")
-    video_ms = round(float(video[0].get("duration", meta["format"]["duration"])) * 1000)
-    audio_ms = round(float(audio[0]["duration"]) * 1000)
-    if abs(video_ms - expected_ms) > 150 or abs(audio_ms - expected_ms) > 70:
+    expected = ["zho", "eng"] if job.cfg["keep_original"] else ["zho"]
+    if len(video) != 1 or any(s["codec_type"] == "subtitle" for s in meta["streams"]):
+        raise DubError("输出视频流数量异常或重复添加了字幕。")
+    if [s.get("tags", {}).get("language") for s in audio] != expected or [
+        bool(s["disposition"]["default"]) for s in audio
+    ] != [i == 0 for i in range(len(expected))]:
+        raise DubError("输出音轨或默认中文音轨设置不正确。")
+    video_ms = round(float(video[0].get("duration") or meta["format"]["duration"]) * 1000)
+    audio_ms = round(float(audio[0].get("duration") or meta["format"]["duration"]) * 1000)
+    if abs(video_ms - job.duration) > 150 or abs(audio_ms - job.duration) > 70:
         raise DubError(f"封装后时长错误，视频 {video_ms} ms，音频 {audio_ms} ms。")
-    return {
-        "video_ms": video_ms,
-        "audio_ms": audio_ms,
-        "codec": video[0]["codec_name"],
-        "audio_tracks": len(audio),
-        "subtitle_tracks": len(subs),
-    }
+    frames = int(video[0].get("nb_frames", 0))
+    if job.info["frames"] and frames != job.info["frames"]:
+        raise DubError(f"输出帧数 {frames} 与原片不一致。")
+    return dict(
+        video_ms=video_ms,
+        audio_ms=audio_ms,
+        frames=frames,
+        codec=video[0]["codec_name"],
+        audio_tracks=len(audio),
+    )
 
 
 def mux(job: Job):
@@ -413,7 +402,15 @@ def mux(job: Job):
     chosen = read(job.run / "selected.json")
     if [Cue(x["start"], x["end"], x["text"]) for x in chosen] != zh:
         raise DubError("运行期间字幕已变化，请再次运行。")
-    display = srt([Cue(c.start, c.end, _wrap(c.text)) for c in zh])
+    burn = job.cfg["subtitles"] == "bilingual"
+    caption_key = None
+    detail = {}
+    if burn:
+        layout, pages, script, lines = compose(job, zh)
+        caption_key = digest(script, layout.zh.hash, layout.en.hash)
+        detail = dict(
+            pages=len(pages), max_lines=lines, unpaired=sorted({p.index for p in pages if not p.en})
+        )
     key = digest(
         MUX,
         job.cfg["sha256"],
@@ -421,35 +418,37 @@ def mux(job: Job):
         read(job.cache / "separate.json")["key"],
         job.cfg["bg_db"],
         job.cfg["keep_original"],
-        display,
+        caption_key,
     )
     tag = job.cache / "mux.json"
     old = read(tag, {})
     if old.get("key") == key and valid(job.mp4, old.get("file")):
-        return dict(summary="视频已是最新", cached=True, media=old["media"])
-    embedded = job.cache / "display.srt"
-    write_text(embedded, display)
+        return dict(summary="成片已是最新", cached=True, media=old["media"], **detail)
     backends = ["nvdec+nvenc", "nvenc", "libx264"]
-    if job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
+    if not burn and job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
         backends.insert(0, "copy")
     fallbacks = []
-    with atomic(job.mp4) as tmp:
+    with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as directory, atomic(job.mp4) as tmp:
+        if burn:
+            prepare_files(directory, layout, script)
         for backend in backends:
             try:
-                _encode(job, tmp, embedded, backend)
-                media = _validate(tmp, job.duration, job.cfg["keep_original"])
+                _encode(job, tmp, backend, directory, burn)
+                media = _validate(tmp, job)
                 break
             except DubError as exc:
                 if backend == backends[-1]:
                     raise
                 fallbacks.append({"backend": backend, "error": str(exc)})
-    copy = backend == "copy"
-    write(tag, dict(key=key, file=record(job.mp4), media=media))
+    write(tag, dict(key=key, file=record(job.mp4), media=media, captions=caption_key))
+    label = f"底部双语字幕 {len(pages)} 屏" if burn else "沿用原片字幕"
     return dict(
-        summary="中文 AAC + 可切换中文字幕，" + ("保留原画" if copy else "转码 H.264"),
-        copied_video=copy,
+        summary=f"中文配音，{label}，{backend}",
+        copied_video=backend == "copy",
+        copied_original=job.cfg["keep_original"] and job.info["copy_audio"],
         backend=backend,
         fallbacks=fallbacks,
         media=media,
         cached=False,
+        **detail,
     )

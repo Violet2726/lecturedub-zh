@@ -1,23 +1,35 @@
-# 模型来源与选型
+# 模型、组件和使用范围
 
-LocalDub 的推理只读取本机文件。以下链接便于核对项目、权重和许可。实际下载地址、镜像、固定版本、字节数和 SHA-256 见 [assets.lock.json](assets.lock.json)。软件、权重和样例有各自条款，发布或商业使用前应分别核对。源码压缩包不含第三方权重和运行库。
+所有推理都在本机完成。安装器根据 [资源锁文件](assets.lock.json) 和 [Python 依赖锁](requirements.lock) 获取固定版本并检查摘要。源码包只包含项目代码、测试、文档和清单，不分发模型权重、第三方运行库、个人录音或声纹。
 
-| 用途 | 来源 | 采用方式 |
+## 当前配方
+
+| 环节 | 模型和库 | 选择依据与许可 |
 | --- | --- | --- |
 | 工作流评估 | [pyVideoTrans 4.21 源码](https://github.com/jianchang512/pyvideotrans/tree/02f20dc70299b41b946b099c6324d42672d14ddc) | 先审阅命令行、缓存和提供方实现。没有安装或实测整套软件。独立调度便于逐进程收回显存，避免常驻翻译服务和运行时补下载。 |
-| 分离人声 | [HTDemucs 权重](https://huggingface.co/adefossez/HTDemucs)、[Demucs](https://github.com/facebookresearch/demucs) | 用本地 safetensors。保留其余声部分轨作背景，长音轨按块存盘。 |
-| 英文转录 | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)、[INT8 导出](https://modelscope.cn/models/baoguoqiang/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8) | NVIDIA 模型卡标为 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。使用社区导出，另在本机转换编码器以启用 GPU。保留 token 时间和长度，不依赖完整 NeMo 环境。 |
-| 翻译 | [腾讯 Hy-MT3 1.8B GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)、[llama.cpp](https://github.com/ggml-org/llama.cpp) | 选择 Q4_K_M，在本地加载。按模型卡格式提示术语和风格。为长句先做分句译文，再用标点和相似度把连贯的整句译文分配到原时间段。缺失标记、次序异常、内容不完整时改用分句版本。 |
-| 克隆配音 | [Qwen3-TTS 12Hz 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base)、[faster-qwen3-tts 0.5.4](https://pypi.org/project/faster-qwen3-tts/0.5.4/) | Base 支持参考音色。单句生成，缩小声码器每个解码窗口。已在目标 GPU 运行，无需再拉取备选 GSV-TTS-Lite。未对 GSV 做性能比较。 |
-| 回听 | [ASLP-lab/WSYue-ASR 的 SenseVoice Small 变体](https://huggingface.co/ASLP-lab/WSYue-ASR/tree/main/sensevoice_small_yue)、[实际 INT8 导出及说明](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09) | 使用 2025-09-09 的 sherpa 多语言导出，指定普通话模式。在配音进程退出后独立转录中文。比较拼音和拉丁字母，辅助决定是否重读。它无法验证语义，也可能把同音字当成正确。 |
-| 语音运行库 | [sherpa-onnx v2.0.4](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4)、[ONNX Runtime CUDA 文档](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) | 只给相应子进程加载 CUDA 12 / cuDNN 9 构建。与 CPU 版保持同一 ORT 接口版本。 |
-| 合成 | [FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#rubberband)、[FFmpeg-Builds 构建](https://github.com/FFmpeg-Builds/FFmpeg-Builds) | 使用带 Rubber Band 的本地构建，调速时保持音高。FFmpeg 构建的许可文件在 `.tools/LICENSE.txt`。 |
+| 分离人声 | [HTDemucs 权重](https://huggingface.co/adefossez/HTDemucs)、[Demucs](https://github.com/facebookresearch/demucs) | 用本地 safetensors。保留其余声部分轨作背景，长音轨按块存盘。[Demucs 代码](https://github.com/facebookresearch/demucs/blob/main/LICENSE)为 MIT 许可。权重以实际来源条款为准。 |
+| 识别与回听 | [Whisper large-v2 的 INT8 转换](https://huggingface.co/mukowaty/faster-whisper-int8/tree/main/faster-whisper-large-v2-int8)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper) | [原始代码和权重](https://github.com/openai/whisper#license)及[转换模型说明](https://huggingface.co/mukowaty/faster-whisper-int8)标为 MIT。英文逐词定时，普通话逐句独立回听。磁盘存放预量化权重，CUDA 以 `int8_float16` 执行，CPU 为 `int8`。每次识别都在独立进程中，不与配音模型共存。 |
+| 翻译 | [腾讯 Hy-MT3 1.8B GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/main)、[llama.cpp](https://github.com/ggml-org/llama.cpp) | [模型许可](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/LICENSE.txt)为 Apache-2.0，推理库为 MIT。选 Q8_0。术语词表、按语义分组、数字与否定检查在本机进行。 |
+| 音色克隆 | [OpenBMB VoxCPM2](https://huggingface.co/openbmb/VoxCPM2)、[社区转换文件](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/VoxCPM2-GGUF) | 官方标注 Apache-2.0。[社区仓库的逐模型清单](https://huggingface.co/audio-cpp/audio.cpp-gguf)也将 VoxCPM2 列为 Apache-2.0。该仓库包含多种授权，结论仅适用于这里选定的 VoxCPM2。使用 Q8_0、固定英文人声、简体中文读稿、原生 48 kHz 输出。 |
+| 配音运行库 | [audio.cpp 0.9.9](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9)、[C 接口](https://github.com/0xShug0/audio.cpp/blob/v0.9.9/include/audiocpp.h) | [库许可](https://github.com/0xShug0/audio.cpp/blob/v0.9.9/LICENSE)为 Apache-2.0。安装 Linux x86-64 CUDA 12.8 共享库，保留随附的 GCC 运行库许可。工作进程直接调用 C 接口，结束时释放会话，不运行推理服务。 |
+| 合成 | [FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#atempo)、[FFmpeg-Builds 构建](https://github.com/FFmpeg-Builds/FFmpeg-Builds) | 项目只调用独立程序。使用 atempo 调速及 libass 压字。当前 FFmpeg 构建附 GPLv3 许可，见 `.tools/LICENSE.txt`。如另行分发二进制，请先阅读 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。 |
 | 可选验收 | [sherpa-onnx 说话人模型发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)、[3D-Speaker](https://github.com/modelscope/3D-Speaker) | 使用 CAM++ 中英双语声纹，比较原片与成片对应片段。只做相对参考，不判断身份，不把余弦值换成相似度百分比。 |
 
-## 转换和后端隔离
+## 实测带来的取舍
 
-- `scripts/prepare_speech.py` 只接受清单中 SHA-256 一致的两个模型，用 ONNX 读取常量，将量化值减去零点再乘以缩放因子。约 294 个 Parakeet 矩阵乘法或卷积权重和 279 个回听模型矩阵权重被改成半精度常量。仅这些计算改用 FP16，原有归一化与残差路径保留精度。原 INT8 权重仍在。这个过程无法恢复之前量化损失的细节。
-- 再生成的两套计算图及数据共约 1.73 GB。用临时目录写入并校验，安装中断可重试。`localdub/speech_backend.py` 固定了转换产物与语音运行库的长度和哈希。运行时不做转换。
+- 先用有权使用的英文字幕。无字幕时，用同一份人声和独立课程对照稿测试 [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) 与 large-v2。后者在两段计算机讲课中词错误更少，起点误差的高分位略大。[实测方法与数值](BENCHMARKS.md)列出范围。
+- 比较了 [Systran 的常规转换](https://huggingface.co/Systran/faster-whisper-large-v2) 和 [预量化转换](https://huggingface.co/mukowaty/faster-whisper-int8)。后者可省约 1.51 GB，使用相同的 CUDA 推理精度。两段课程样本的逐词文本和词起点相同。不同材料仍可能产生差异，加载速度受系统和磁盘缓存影响。
+- 对 Hy-MT3 Q4_K_M 和 Q8_0 的 48 组比较中，Q8 的部分措辞和缩写保留更合适。两版都出现过分子分母颠倒。为避免类似错误，能明确识别的简单分数算式按顺序转写。无法可靠确定的片段保留人工复核提示。
+- [开发术语短句测试](https://terryl.in/zh-cn/blog/voxcpm2-voice-cloning)使用普通话参考音。本项目用英文参考音重新比较 VoxCPM2、[Qwen3-TTS 0.6B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) 和 [Ming 3.0 TTS 0.5B](https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B)。Qwen 加普通话引导有助于音色稳定。Ming 保留了明显的外语口音。三位讲者的同句测试中，VoxCPM2 仅用英文参考音，比另加中文引导时更接近原始声纹。自动引导和额外换声均未引入最终流程。
+- [OmniVoice](https://huggingface.co/k2-fsa/OmniVoice#license) 的代码和预训练权重授权不同。权重带非商业限制，未作为默认模型。没有实测 GSV-TTS-Lite、IndexTTS 等模型，不能据此排列质量。
+- 对比了 [SenseVoice 系列的一个社区导出](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09) 与 Whisper 回听。Whisper 会把口述内容写回 `C++`、百分数和文件名等形式。先统一成读稿再比较，有助于减少混合术语的误报。复用相同权重减少下载和安装步骤，逐句回听耗时较长。两者都无法判定译文是否与原文等义。
+
+## 运行时与分发
+
+- [Apache-2.0](LICENSE) 适用于 LocalDub 自有源码。源码发布包只提供下载清单、校验值和安装逻辑，不打包第三方运行库、模型、字体、输入素材、声纹或成片。模型卡、社区导出和加速库可能采用不同条款，请使用各自的来源链接核对。
+- PyTorch、torchaudio、[CUDA](https://docs.nvidia.com/cuda/eula/index.html) 和 cuDNN 由项目单独安装。NVIDIA 组件受其许可约束。请勿直接分发本机虚拟环境、下载缓存或权重目录。
+- 使用 `scripts/sample.py --download` 时才获取 [Harvard CS50P](https://cs50.harvard.edu/python/weeks/0/) 课程片段，讲者 David J. Malan。课程[许可页](https://cs50.harvard.edu/python/license/)指定 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。测试使用裁切、分离、翻译、AI 中文配音和中英字幕改编。不得据此主张讲者本人录制、授权代言或同意其他用途。
+- 软件许可与素材、声音和肖像的使用权限相互独立。公开成片前请确认相应授权并标明 AI 配音。
+- 另用 [Wikimedia Sverige 的英文教程](https://commons.wikimedia.org/wiki/File:Create_a_Wikipedia_article_using_Visual_Editor.webm)检查不同讲者和操作停顿。署名 Josefine Hellroth Larsson / Wikimedia Sverige，原作 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。未将测试视频随代码分发。
 - `localdub/mt_backend.py` 保留支持本机 AVX2 的 llama.cpp 主库，从另一个固定 wheel 仅通过 ggml API 注册 CUDA 后端。未把有额外 CPU 指令要求的另一整套 Python 库放进导入路径。本次搭配通过实测。更换 llama.cpp 或 ggml 单个组件不保证接口兼容，请按锁文件成套安装。
-- 语音和翻译加速可独立跳过。GPU 模式出现库或设备错误时，默认先等待原进程退出，再新开 CPU 进程继续。模型、输入、字幕本身的错误会直接提示。HTDemucs 和配音在当前实现中需要 CUDA。
-- 以上工作均限制在项目目录内，无需修改系统驱动、全局 CUDA 或系统 Python。样例的来源、署名、变更和同许可说明见 [样例说明](examples/README.md)。
+- 所有环境、运行库和工作文件都在项目目录内。上面的许可说明用于识别来源，使用者应按实际版本和用途核对相应条款。

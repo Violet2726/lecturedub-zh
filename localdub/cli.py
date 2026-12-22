@@ -30,30 +30,25 @@ LABELS = {
     "retry": "疑难句重读",
     "recheck": "复核重读",
     "align": "逐句对齐",
-    "mux": "混音封装",
+    "mux": "混音与视频输出",
 }
 
 
 def parser():
     p = argparse.ArgumentParser(
-        prog="./dub", description="本地英译中，生成中文配音 MP4 和可编辑 SRT。"
+        prog="./dub", description="本地英译中，生成底部中英双语字幕的中文配音 MP4 和可编辑 SRT。"
     )
-    p.add_argument("input", type=Path, help="本地英文视频")
+    p.add_argument("input", type=Path, help="本地英文视频，或包含一组未加密 .m4s 音视频轨的目录")
     p.add_argument("-o", "--output", type=Path, help="任务目录，默认 jobs/文件名-内容哈希")
+    p.add_argument("--english", type=Path, help="优先导入英文 SRT 或 VTT，跳过识别")
+    p.add_argument("--chinese", type=Path, help="导入已有中文 SRT 或 VTT，跳过翻译")
     p.add_argument("--no-separate", action="store_true", help="干声录音直接识别，不保留背景声")
-    p.add_argument(
-        "--voice",
-        choices=("auto", "xvector", "icl"),
-        default="auto",
-        help="auto 优先使用带逐字稿的参考，可疑句尝试纯音色。xvector 或 icl 可固定模式",
-    )
     p.add_argument("--reference", type=Path, help="另选一段经授权的干净参考音频，建议 4–8 秒")
-    p.add_argument("--reference-text", help="自备参考的逐字稿，icl 模式需要")
     p.add_argument(
         "--speech-device",
         choices=("auto", "cuda", "cpu"),
         default="auto",
-        help="英文识别和中文回听。默认 GPU 识别与批量回听，小批回听使用 CPU",
+        help="英文识别和中文回听，默认优先使用 CUDA",
     )
     p.add_argument(
         "--mt-device",
@@ -61,10 +56,16 @@ def parser():
         default="auto",
         help="翻译默认优先 CUDA，失败时用独立进程尝试 CPU",
     )
-    p.add_argument("--glossary", type=Path, help="英中术语 JSON 文件")
+    p.add_argument("--glossary", type=Path, help="频道术语 JSON 文件，指定保留、译法和读法")
     p.add_argument("--no-check", action="store_true", help="跳过中文回听和重读")
     p.add_argument("--no-retry", action="store_true", help="回听但不重读")
     p.add_argument("--keep-original", action="store_true", help="附加可切换的英文音轨")
+    p.add_argument(
+        "--subtitles",
+        choices=("bilingual", "existing"),
+        default="bilingual",
+        help="默认将中英字幕压在画面底部。原片自带硬字幕时选 existing 避免叠字",
+    )
     p.add_argument("--bg-db", type=float, default=-4.0, help="背景音量 dB，默认 -4")
     p.add_argument(
         "--stop-after",
@@ -76,31 +77,32 @@ def parser():
 
 
 def finalize_config(args):
-    for name in ("input", "output", "reference", "glossary"):
+    for name in ("input", "output", "reference", "glossary", "english", "chinese"):
         setattr(args, name, local_path(getattr(args, name)))
-    src = args.input.resolve()
+    original = args.input.resolve()
+    src = original
+    if src.is_dir():
+        from .inputs import import_pair
+
+        src = import_pair(src)
     if not src.is_file():
         raise DubError(f"找不到视频 {src}")
     if not -90 <= args.bg_db <= 6:
         raise DubError("--bg-db 范围为 -90 至 6。")
     if args.reference and not args.reference.is_file():
         raise DubError("指定的参考音频不存在。")
-    if args.reference and args.voice == "icl" and not args.reference_text:
-        raise DubError("自备参考配合 icl 模式时请传入 --reference-text。")
-    if args.reference_text and not args.reference:
-        raise DubError("--reference-text 需要配合 --reference 使用。")
-    glossary = read(args.glossary) if args.glossary else {}
-    if not isinstance(glossary, dict) or not all(
-        isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
-        for k, v in glossary.items()
-    ):
-        raise DubError("--glossary 须是 UTF-8 JSON 文件，内容为英文到中文的字符串映射。")
+    from .language import parse_glossary
+
+    glossary, readings = parse_glossary(read(args.glossary) if args.glossary else {})
     if not all((TOOLS / exe).is_file() for exe in ("ffmpeg", "ffprobe")):
         raise DubError("找不到项目内 FFmpeg，请先执行 ./install.sh。")
+    from .subtitles import supplied_tracks
+
     media = source_info(src)
+    supplied = supplied_tracks(src, media, args.english, args.chinese)
     fingerprint = sha(src)
     out = (
-        (args.output or ROOT / "jobs" / (src.stem[:50] + "-" + fingerprint[:8]))
+        (args.output or ROOT / "jobs" / (original.stem[:50] + "-" + fingerprint[:8]))
         .expanduser()
         .resolve()
     )
@@ -124,13 +126,15 @@ def finalize_config(args):
     run.mkdir(parents=True)
     config = {
         **vars(args),
+        "english": supplied.get("english"),
+        "chinese": supplied.get("chinese"),
         "input": str(src),
         "output": str(out),
         "run": str(run),
         "sha256": fingerprint,
         "media": media,
         "glossary": glossary,
-        "auto_glossary": args.glossary is None,
+        "readings": readings,
         "reference": str(args.reference.resolve()) if args.reference else None,
         "version": __version__,
         "controller_pid": os.getpid(),
@@ -140,17 +144,18 @@ def finalize_config(args):
 
 
 def choose_device(stage, job):
+    if stage in ("tts", "retry") or (stage == "separate" and not job.cfg.get("no_separate")):
+        return "cuda", False
+    if (stage == "asr" and job.cfg.get("english")) or (
+        stage == "translate" and job.cfg.get("chinese")
+    ):
+        return None, False
     if stage == "translate":
         requested = job.cfg["mt_device"]
         available = present()
     elif stage in ("asr", "check", "recheck"):
         requested = job.cfg["speech_device"]
-        available = speech.present()
-        # Launching ORT and the CUDA convolution kernels costs more
-        # than CPU recognition on a handful of short utterances.
-        if stage != "asr" and requested == "auto":
-            plan = "plan.json" if stage == "check" else "retry-lines.json"
-            available = available and len(read(job.run / plan)) >= 60
+        available = True
     else:
         return None, False
     if requested == "auto":
@@ -173,8 +178,10 @@ def child(stage, job, gpu, device=None):
         XDG_DATA_HOME=str(runtime_home / ".local" / "share"),
     )
     env["LOCALDUB_MT_DEVICE"] = "cpu"
-    if stage in ("asr", "check", "recheck"):
+    if device and stage in ("asr", "check", "recheck"):
         speech.set_env(env, device)
+    if stage in ("tts", "retry"):
+        speech.set_env(env, "cuda")
     if stage == "translate" and device == "cuda":
         env["LOCALDUB_MT_DEVICE"] = "cuda"
         env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
@@ -251,12 +258,15 @@ def orchestrate(job, t0):
             device, can_retry = choose_device(stage, job)
             suffix = f" [{device.upper()}]" if device else ""
             print(f"▶ {label}" + suffix, flush=True)
-            rec = child(stage, job, gpu, device)
-            info["stages"].append(rec)
-            if can_retry and rec.get("error") and not rec.get("input_error"):
-                print(f"  CUDA {label}进程已退出，改用 CPU 继续。", flush=True)
-                rec = child(stage, job, gpu, "cpu")
-                info["stages"].append(rec)
+
+            def execute(dev):
+                result = child(stage, job, gpu, dev)
+                info["stages"].append(result)
+                return 2 if result.get("input_error") else result["returncode"]
+
+            if speech.run_device(device, can_retry, execute) == 130:
+                raise KeyboardInterrupt
+            rec = info["stages"][-1]
             if rec.get("error"):
                 raise DubError(f"{label}失败。{rec['error']}")
             if stage == "check":
@@ -276,7 +286,8 @@ def orchestrate(job, t0):
                 break
         else:
             info["status"] = "complete"
-            print(f"视频 {job.mp4}\n字幕 {job.zh}\n校对 {job.path / 'review.html'}")
+            print(f"视频 {job.mp4}")
+            print(f"可编辑中文字幕 {job.zh}\n校对 {job.path / 'review.html'}")
             if folder := explorer_path(job.path):
                 print(f"在 Windows 资源管理器打开 {folder}")
     except KeyboardInterrupt:

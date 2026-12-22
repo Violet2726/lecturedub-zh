@@ -19,7 +19,8 @@ def make_page(job: Job):
                 "en": row["english"],
                 "zh": row["chinese"],
                 "flags": row["notes"],
-                "spoken": row["qc"].get("transcript", ""),
+                "spoken": row["spoken"],
+                "heard": row["qc"].get("transcript", ""),
                 "speed": row["speed"],
             }
             for row in report["lines"]

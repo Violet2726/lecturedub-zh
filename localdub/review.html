@@ -33,7 +33,7 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 .item .row{margin-bottom:5px;font-size:12px;gap:8px}.item .id{color:var(--accent);font-weight:700;font-variant-numeric:tabular-nums}
 #tabs{gap:3px}#tabs button{border-radius:7px;font-size:13px;padding:5px 9px}.empty{padding:32px 16px;text-align:center;color:var(--muted)}
 #notice{line-height:1.6;padding:10px 18px;background:#fff1d8}#pick{display:none}
-#heard{overflow-wrap:anywhere;margin-top:4px}#saveHint{padding:10px 0 0;color:var(--accent)}[hidden]{display:none!important}
+#heard,#script{overflow-wrap:anywhere;margin-top:4px}#saveHint{padding:10px 0 0;color:var(--accent)}[hidden]{display:none!important}
 @media(max-width:920px){.main{grid-template-columns:1fr;padding:12px 3%;gap:10px}.rail{height:65vh;min-height:380px;position:static}.title{display:none}.brand{font-size:18px}.edit,.controls{padding:14px}#times{flex-basis:100%;text-align:left}video{max-height:none}header{gap:8px;padding-block:10px}}
 @media(max-width:520px){.brand svg{width:24px;height:24px}.brand{gap:4px}.btn{padding:6px 10px}#en,textarea{font-size:15px}#feedback{font-size:12px}.status{font-size:12px}.item{padding:11px 13px}}
 </style>
@@ -58,7 +58,7 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 <div lang="en" id="en" dir="auto"></div>
 <div class="split"><label for="editor" class="small">中文字幕</label><button id="reset" class="link">还原本句</button></div>
 <textarea id="editor" rows="2" spellcheck="false"></textarea>
-<div id="heard" class="small"></div><div id="saveHint" role="status"></div>
+<div id="script" class="small"></div><div id="heard" class="small"></div><div id="saveHint" role="status"></div>
 </div>
 </div>
 <div class="info">本地校对 · 视频中的声音和字幕来自上一次合成。编辑后导出并替换任务目录的 zh.srt，再执行原命令。修改仅保存在当前页面，刷新前请先导出。</div>
@@ -125,7 +125,8 @@ function display(reveal=false){
  $("times").textContent=stamp(r.a)+" – "+stamp(r.b);
  $("feedback").textContent=r.flags.length?r.flags.join(" · "):"时长 "+((r.b-r.a)/1000).toFixed(1)+" 秒";
  $("feedback").className="status"+(r.flags.length?" warn":"");
- $("heard").textContent=r.spoken?"机器回听　"+r.spoken:"";
+ $("script").textContent="合成时朗读稿　"+r.spoken;
+ $("heard").textContent=r.heard?"机器回听　"+r.heard:"";
  $("prev").disabled=idx===0;$("next").disabled=idx===rows.length-1;
  counts();mark(reveal);
 }

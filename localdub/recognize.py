@@ -1,24 +1,24 @@
-"""Parakeet with a mixed-precision CUDA encoder or an INT8 CPU graph. Save every window before decoding the next."""
+"""Offline faster-whisper, with fixed English decoding and word timestamps."""
 
 from __future__ import annotations
 
 import re
 
-from .common import THREADS, MODELS, Job, DubError, digest, progress, read, write
+from .common import Job, DubError, digest, progress, read, write
 from . import speech_backend as speech
 from .subtitles import read_srt, sentences, srt
 
 RATE = 16000
-VERSION = "sherpa-2.0.4-parakeet-v3-acfc2b44-int8-1"
+VERSION = "large-v2-17a1b1d4-int8-timing-v2"
 
 
-def time_ranges(audio):
-    """Place boundaries in local energy minima around 35 seconds apart."""
+def time_ranges(audio, seconds=270):
+    """Place boundaries in local energy minima around 270 seconds apart."""
     import numpy as np
 
     start = 0
-    while len(audio) - start > RATE * 43:
-        a, b = start + 26 * RATE, start + 39 * RATE
+    while len(audio) - start > RATE * (seconds + 70):
+        a, b = start + (seconds - 15) * RATE, start + (seconds + 15) * RATE
         step = RATE // 100
         window = audio[a:b].reshape(-1, step)
         energy = np.mean(window**2, axis=1)
@@ -33,64 +33,67 @@ def time_ranges(audio):
         yield start, len(audio)
 
 
-def tokens_to_words(tokens, starts, ends, offset_ms, upper):
+def _decode(model, pcm, a, b):
+    segments, _ = model.transcribe(
+        pcm,
+        language="en",
+        beam_size=5,
+        temperature=0,
+        word_timestamps=True,
+        condition_on_previous_text=True,
+        vad_filter=False,
+    )
+    lower, upper = round(a * 1000 / RATE), round(b * 1000 / RATE)
     result = []
-    space = True
-    for token, t0, t1 in zip(tokens, starts, ends):
-        token = token.replace("▁", " ")
-        new = token.startswith(" ") or space
-        space = token.endswith(" ")
-        token = token.strip()
-        if not token:
-            continue
-        start = max(0, min(upper - 1, round(1000 * t0) + offset_ms))
-        end = max(start + 1, min(upper, round(1000 * t1) + offset_ms))
-        if result and (not new or not re.search(r"\w", token)):
-            result[-1]["text"] += token
-            result[-1]["end"] = max(result[-1]["end"], end)
-        else:
-            result.append(dict(text=token, start=start, end=end))
+    for segment in segments:
+        if segment.text.strip() and not segment.words:
+            raise DubError("Whisper 没有为文本返回词级时间，请检查音频或提供英文字幕。")
+        for word in segment.words or []:
+            text = word.word.strip()
+            if not text:
+                continue
+            start = max(lower, min(upper - 1, lower + round(word.start * 1000)))
+            end = min(upper, max(start + 1, lower + round(word.end * 1000)))
+            if result and (
+                not re.search(r"\w", text)
+                or (text.startswith(("-", ".")) and not word.word.startswith(" "))
+            ):
+                result[-1]["text"] += text
+                result[-1]["end"] = max(result[-1]["end"], end)
+            else:
+                result.append(dict(text=text, start=start, end=end))
     return result
 
 
-def _model():
-    sherpa_onnx = speech.load_sherpa()
-    cuda = speech.device() == "cuda"
+def trim_word_pauses(audio, words):
+    """Recover a long silence attributed to a word before sentence grouping."""
+    import numpy as np
 
-    path = MODELS / "parakeet"
-    model = sherpa_onnx.OfflineRecognizer.from_transducer(
-        encoder=str(speech.GRAPHS / "enc.onnx" if cuda else path / "encoder.int8.onnx"),
-        decoder=str(path / "decoder.int8.onnx"),
-        joiner=str(path / "joiner.int8.onnx"),
-        tokens=str(path / "tokens.txt"),
-        sample_rate=RATE,
-        feature_dim=128,
-        model_type="nemo_transducer",
-        num_threads=2 if cuda else THREADS,
-        decoding_method="greedy_search",
-        provider=speech.device(),
-        debug=False,
-    )
-
-    speech.check_provider()
-    return model
-
-
-def _decode(model, pcm, a, b):
-    stream = model.create_stream()
-    stream.accept_waveform(RATE, pcm)
-    model.decode_stream(stream)
-    result = stream.result
-    tokens, starts, durations = result.tokens, result.timestamps, result.durations
-    if result.text and (not tokens or len(tokens) != len(starts)):
-        raise DubError("Parakeet 未返回有效时间戳。")
-    ends = [t + (durations[n] if n < len(durations) else 0.14) for n, t in enumerate(starts)]
-    words = tokens_to_words(
-        tokens, starts, ends, round(a * 1000 / RATE) - 240, round(b * 1000 / RATE)
-    )
-    if words and not re.search(r"\w", words[0]["text"]):
-        words = words[1:]
-    return words
+    step = RATE // 100
+    for word in words:
+        if word["end"] - word["start"] < 850:
+            continue
+        a, b = word["start"] * 16, word["end"] * 16
+        x = audio[a:b]
+        if len(x) < step * 80:
+            continue
+        rms = np.sqrt(np.mean(x[: len(x) // step * step].reshape(-1, step) ** 2, axis=1))
+        level = float(
+            max(np.percentile(rms[:45], 90), np.percentile(rms[-45:], 90), np.percentile(rms, 95))
+        )
+        if level < 0.001:
+            continue
+        quiet = rms < max(0.00025, min(0.007, level * 0.055))
+        # Ignore very short clicks during a demonstration pause.
+        quiet = np.convolve(quiet.astype("int32"), np.ones(7, dtype="int32"), "same") >= 6
+        spans = np.flatnonzero(np.diff(np.r_[0, quiet, 0])).reshape(-1, 2)
+        onset = word["start"]
+        for left, right in spans:
+            if left <= 3 and right - left >= 50 and len(rms) - right >= 7:
+                word["start"] = min(word["end"] - 1, word["start"] + int(right) * 10 - 50)
+            elif left >= 10 and right - left >= 40:
+                word["end"] = min(word["end"], onset + int(left) * 10 + 40)
+                break
 
 
 def _recognize(job, key):
@@ -112,30 +115,50 @@ def _recognize(job, key):
             chunk = []
             if np.max(np.abs(part), initial=0) > 0.0004:
                 if model is None:
-                    model = _model()
-                pad = int(RATE * 0.24)
-                pcm = np.pad(part, (pad, pad))
-                pcm *= min(10, 0.90 / max(0.01, float(np.max(np.abs(pcm)))))
-                chunk = _decode(model, pcm, a, b)
+                    model = speech.model()
+                chunk = _decode(model, part, a, b)
             info = {"key": cut, "words": chunk}
             write(tag, info)
             count += 1
         words.extend(info["words"])
         progress("识别块", idx + 1, len(intervals))
+    trim_word_pauses(audio, words)
     return words, count
 
 
 def asr(job: Job):
-    key = digest(VERSION, read(job.cache / "separate.json")["speech16"])
+    from .subtitles import accept_track
+
     tag = job.cache / "asr.json"
     old = read(tag, {})
+    if supplied := job.cfg.get("english") or old.get("imported"):
+        previous = old.get("imported", old.get("original"))
+        cues = accept_track(job, job.en, supplied, previous)
+        # Keep the selection transcript frozen. Text edits must not change the voice.
+        write(
+            tag,
+            dict(
+                backend="subtitles",
+                imported=supplied,
+                original=old.get("original", supplied),
+                words=[],
+            ),
+        )
+        return dict(
+            summary=f"使用本地英文字幕 {len(cues)} 条，跳过识别",
+            total=len(cues),
+            generated=0,
+            cached=previous == supplied,
+        )
+    raw = digest(VERSION, read(job.cache / "separate.json")["speech16"])
+    key = digest(raw, "pause-aware-segmentation-v2")
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
         return dict(summary=f"已复用英文字幕 {len(cues)} 条", cached=True, total=len(cues))
     if old.get("key") == key and old.get("words"):
         words, count = old["words"], 0
     else:
-        words, count = _recognize(job, key)
+        words, count = _recognize(job, raw)
     cues = sentences(words, job.duration)
     data = srt(cues)
     write(
@@ -150,7 +173,7 @@ def asr(job: Job):
     if not job.en.exists():
         job.save_user_file(job.en, data)
     else:
-        read_srt(job.en, job.duration)
+        cues = read_srt(job.en, job.duration)
     return dict(
         summary=f"{len(words)} 词，{len(cues)} 条字幕，新识别 {count} 块",
         words=len(words),

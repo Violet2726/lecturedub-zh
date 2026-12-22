@@ -12,7 +12,7 @@ from localdub.render import align, fit, mux, shorten_pauses
 from localdub.separate import extract, separate
 from localdub.subtitles import Cue, srt
 from localdub.synthesize import make_plan, wav, available
-from scripts.verify import verify
+from scripts.verify import mix_sync, verify
 
 
 class Media(unittest.TestCase):
@@ -69,6 +69,7 @@ class Media(unittest.TestCase):
                     output=folder,
                     run=folder,
                     media=settings,
+                    subtitles="bilingual",
                     no_separate=True,
                     keep_original=False,
                     bg_db=-4,
@@ -76,11 +77,12 @@ class Media(unittest.TestCase):
             )
             c = Cue(100, job.duration - 50, "转码测试。")
             job.zh.write_text(srt([c]))
+            job.en.write_text(srt([Cue(c.start, c.end, "Encoding test.")]))
             write(job.run / "selected.json", [c.json()])
             write(job.cache / "separate.json", {"key": "test"})
             sf.write(
                 job.cache / "mandarin.wav",
-                np.sin(2 * np.pi * 380 * np.arange(job.duration * 24) / SR) * 0.1,
+                np.sin(2 * np.pi * 380 * np.arange(job.duration * (SR // 1000)) / SR) * 0.1,
                 SR,
             )
             result = mux(job)
@@ -88,6 +90,17 @@ class Media(unittest.TestCase):
             self.assertIn(result["backend"], ("nvdec+nvenc", "nvenc", "libx264"))
             self.assertEqual(result["media"]["codec"], "h264")
             ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-")
+
+    def test_detect_real_mix_delay(self):
+        rng = np.random.default_rng(45)
+        source = np.zeros(4 * SR, dtype="float32")
+        source[SR : 3 * SR] = rng.normal(0, 0.05, 2 * SR)
+        delay = SR // 10
+        late = np.pad(source[:-delay], (delay, 0))
+        stereo = np.repeat(late, 2)
+        result = mix_sync(source, stereo, [{"start": 1000, "speech_end": 3000}])
+        self.assertAlmostEqual(result["offset_ms"]["p50"], 100.0, places=2)
+        self.assertGreater(result["normalized_correlation"]["min"], 0.999)
 
     def test_mux_and_repair(self):
         (ROOT / "work" / "tmp").mkdir(exist_ok=True, parents=True)
@@ -117,9 +130,9 @@ class Media(unittest.TestCase):
                 output=str(root),
                 run=str(root),
                 media=source_info(src),
+                subtitles="bilingual",
                 no_separate=True,
                 keep_original=True,
-                voice="xvector",
                 bg_db=-6,
             )
         )
@@ -127,14 +140,18 @@ class Media(unittest.TestCase):
         self.assertTrue(extract(job)["cached"])
         self.assertFalse(separate(job)["cached"])
         self.assertTrue(separate(job)["cached"])
-        write(job.cache / "reference.json", {"file": {"sha256": "test"}, "text": ""})
+        write(job.cache / "reference.json", {"file": {"sha256": "test"}})
         job.cache_dir("tts")
         job.en.write_text(srt([Cue(200, 2200, "Test one."), Cue(2300, 4800, "Test two.")]))
         job.zh.write_text(srt([Cue(200, 2200, "第一条。"), Cue(2300, 4800, "第二条。")]))
         rows = make_plan(job)
         for i, row in enumerate(rows):
             p = wav(job, row)
-            x = np.sin(2 * np.pi * (380 + 100 * i) * np.arange(3 * SR) / SR) * 0.23
+            # A steady tone is periodic, so a shift by any whole number of
+            # cycles is indistinguishable. Sweep both pitch and amplitude.
+            sec = np.arange(3 * SR) / SR
+            phase = 2 * np.pi * ((275 + 100 * i) * sec + 38 * sec**2)
+            x = (np.sin(phase) * (0.18 + 0.06 * np.sin(11 * sec))).astype("float32")
             sf.write(p, x, SR)
             write(p.with_suffix(".json"), dict(audio=record(p), ms=3000, key=row["key"]))
         write(job.run / "selected.json", rows)
@@ -143,22 +160,38 @@ class Media(unittest.TestCase):
         aligned = next((job.cache / "aligned").glob("*.wav"))
         aligned.write_bytes(b"broken")
         self.assertEqual(align(job)["generated"], 1)
+        result = mux(job)
+        self.assertFalse(result["cached"])
+        self.assertEqual(result["max_lines"], 2)
+        self.assertEqual(result["unpaired"], [])
+        self.assertTrue(result["copied_original"])
+        self.assertTrue(mux(job)["cached"])
+        checks = verify(job)
+        self.assertTrue(checks["original_audio_identical"])
+        self.assertFalse(checks["video_payload_identical"])
+        self.assertEqual(checks["voiced_lines"], 2)
+        for lang in ("zh", "en"):
+            self.assertEqual(checks["captions"]["pixels"][lang]["checked"], 2)
+        tracks = probe(job.mp4)["streams"]
+        self.assertEqual([s["codec_type"] for s in tracks], ["video", "audio", "audio"])
+        self.assertEqual([s["tags"]["language"] for s in tracks[1:]], ["zho", "eng"])
+        self.assertEqual(tracks[0]["codec_name"], "h264")
+        with sf.SoundFile(job.cache / "mandarin.wav") as prepared:
+            self.assertEqual(len(prepared), 5 * SR)
+        zh_audio = record(job.cache / "mandarin.wav")
+        job.en.write_text(job.en.read_text().replace("Test one.", "First sample."))
+        self.assertFalse(mux(job)["cached"])
+        self.assertEqual(zh_audio, record(job.cache / "mandarin.wav"))
+        self.assertTrue(mux(job)["cached"])
+        job.mp4.write_bytes(b"broken")
+        self.assertFalse(mux(job)["cached"])
+        job.cfg["subtitles"] = "existing"
         self.assertFalse(mux(job)["cached"])
         self.assertTrue(mux(job)["cached"])
         checks = verify(job)
         self.assertTrue(checks["video_payload_identical"])
-        self.assertTrue(checks["subtitles_match"])
-        self.assertEqual(checks["voiced_lines"], 2)
-        streams = probe(job.mp4)["streams"]
-        self.assertEqual(
-            [s["codec_type"] for s in streams], ["video", "audio", "audio", "subtitle"]
-        )
-        self.assertEqual([s["tags"]["language"] for s in streams[1:]], ["zho", "eng", "zho"])
-        with sf.SoundFile(job.cache / "mandarin.wav") as prepared:
-            self.assertEqual(len(prepared), 5 * SR)
-        external = ff("-i", job.mp4, "-map", "0:s:0", "-f", "srt", "pipe:1").decode()
-        self.assertIn("第一条", external)
-        self.assertIn("第二条", external)
+        self.assertEqual(checks["subtitle_tracks"], 0)
+        self.assertIsNone(checks["captions"])
         job.cfg["no_separate"] = False
         job.cfg["keep_original"] = False
         sf.write(job.music, np.zeros((44100 * 5, 2)), 44100)

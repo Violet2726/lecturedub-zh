@@ -4,6 +4,9 @@ import unittest
 from unittest.mock import MagicMock
 from localdub.translate import (
     _dictation,
+    _numeral,
+    _render_math,
+    _powers,
     _infer,
     _reflow,
     _source_text,
@@ -16,6 +19,24 @@ from localdub.synthesize import spoken
 
 
 class LocalTranslation(unittest.TestCase):
+    def test_exponent_values_survive_translation(self):
+        text = "It will be two to the power four hundred."
+        self.assertEqual(_source_text(text), "It will be 2^400.")
+        self.assertEqual(_powers(text), {"2^400": "二的四百次方"})
+        self.assertIn("幂次需核对", warnings(text, "它等于二的四次方。"))
+        self.assertNotIn("幂次需核对", warnings(text, "结果是二的四百次方。"))
+        self.assertEqual(_render_math(text, "结果是 2 ^ 400。"), "结果是 二的四百次方。")
+        self.assertEqual(
+            _powers("2 to the 2000 plus two to the four hundred."),
+            {"2^2000": "二的两千次方", "2^400": "二的四百次方"},
+        )
+        self.assertEqual(_powers("negative one to the zeroth power"), {"(-1)^0": "负一的零次方"})
+        self.assertEqual(_powers("Go to the second floor."), {})
+        self.assertEqual(_numeral(111), "一百一十一")
+        self.assertEqual(_numeral(30), "三十")
+        self.assertEqual(_numeral(2004), "二千零四")
+        self.assertEqual(_numeral(11), "十一")
+
     def test_reflow_preserves_complete_text(self):
         lines = [Cue(0, 3200, "First, wash the fruit."), Cue(3300, 6500, "Then slice it.")]
         anchors = ["首先把水果洗净，", "然后再把它切成片。"]
@@ -40,6 +61,15 @@ class LocalTranslation(unittest.TestCase):
             self.assertIsNone(_reflow(lines, anchors, text))
         self.assertEqual(_reflow(lines, anchors, "".join(anchors)), anchors)
 
+    def test_file_extension_and_spoken_relations(self):
+        self.assertIn("文件名需核对", warnings("It ends in .py.", "文件扩展名为 py。"))
+        self.assertNotIn("文件名需核对", warnings("It ends in.py.", "文件扩展名为 .py。"))
+        self.assertIn("文件名需核对", warnings("Edit main.cpp.", "修改 main.c。"))
+        self.assertIn("比较符号需核对", warnings("x is less than or equal to 3.", "x 小于 3。"))
+        self.assertNotIn("比较符号需核对", warnings("x is greater than or equal to 1.", "x ≥ 1。"))
+        self.assertEqual(_source_text("Transform 0s and 1s."), "Transform 0 and 1.")
+        self.assertIn("10s", _source_text("The delay is 10s."))
+
     def test_glossary_scope(self):
         regular = suggest_terms([Cue(0, 2000, "The function of a bicycle is transportation.")])
         self.assertNotIn("function", regular)
@@ -52,6 +82,9 @@ class LocalTranslation(unittest.TestCase):
             "Sum，左括号，引号，sample，右引号，右括号。",
         )
         self.assertIsNone(_dictation("We should close the book.", technical))
+        self.assertEqual(_dictation("Print, open parenthesis,", technical), "print，左括号，")
+        self.assertEqual(_dictation("quote, hello, world,", technical), "引号，hello，world，")
+        self.assertIsNone(_dictation("Quote, please.", technical))
 
     def test_prompt_echo_is_rejected(self):
         for text in ["〖待翻译文本〗猜猜看", "【背景信息】不应出现", "<s2>错</s2>"]:
@@ -79,6 +112,6 @@ class LocalTranslation(unittest.TestCase):
 
     def test_speech_normalization(self):
         self.assertEqual(spoken("运行demo.py。"), "运行 demo 点 P Y。")
-        self.assertIn("百分之12.5", spoken("增加12.5%。"))
+        self.assertIn("百分之十二点五", spoken("增加12.5%。"))
         self.assertIn("V S Code", spoken("用VS Code写。"))
-        self.assertIn("C S 60", spoken("打开CS60。"))
+        self.assertIn("C S 六十", spoken("打开CS60。"))

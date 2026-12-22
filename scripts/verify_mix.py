@@ -24,7 +24,7 @@ from localdub.subtitles import read_srt
 
 def check(folder):
     import numpy as np
-    from localdub.quality import compare, _recognizer
+    from localdub.quality import compare, transcribe
 
     start = time.monotonic()
     report = read(folder / "review.json")
@@ -55,14 +55,11 @@ def check(folder):
         ),
         dtype="<f4",
     )
-    recognizer = _recognizer()
+    recognizer = speech_backend.model()
     result = []
     for i, line in enumerate(rows, 1):
         first, last = line["start"] * 16, line["speech_end"] * 16
-        stream = recognizer.create_stream()
-        stream.accept_waveform(16000, np.pad(pcm[first:last], (2560, 3200)))
-        recognizer.decode_stream(stream)
-        info = compare(line["spoken"], stream.result.text)
+        info = compare(line["spoken"], transcribe(recognizer, pcm[first:last]))
         result.append(dict(index=i, text=line["spoken"], **info))
         if i % 20 == 0 or i == len(rows):
             print("成片回听", i, "/", len(rows), flush=True)
@@ -70,7 +67,7 @@ def check(folder):
     edits = sum(v["edits"] for v in result)
     data = dict(
         device=speech_backend.device(),
-        model="SenseVoice",
+        model="faster-whisper-large-v2",
         audio="MP4 first AAC",
         video_sha256=sha(path),
         total=len(rows),
@@ -96,7 +93,11 @@ def main():
     folder = args.job.resolve()
     if args.worker:
         verify_offline()
-        check(folder)
+        try:
+            check(folder)
+        except DubError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         return 0
     local_environment()
     deny_ip()
@@ -107,23 +108,21 @@ def main():
             raise DubError("另一任务正在使用本项目，请等它结束。") from exc
         if not (folder / "review.json").is_file():
             raise DubError("找不到 review.json，请指定成片目录。")
-        order = [args.device]
-        if args.device == "auto":
-            order = ["cpu"]
-            if speech_backend.present() and len(read(folder / "review.json")["lines"]) >= 60:
-                order.insert(0, "cuda")
-        for dev in order:
+
+        def execute(dev):
+            print(f"成片回听 [{dev.upper()}]", flush=True)
             env = dict(os.environ, HOME=str(ROOT / "work/runtime-home"))
             speech_backend.set_env(env, dev)
-            rc = subprocess.call(
+            return subprocess.call(
                 [sys.executable, str(Path(__file__).resolve()), str(folder), "--worker"],
                 cwd=ROOT,
                 pass_fds=(lock.fileno(),),
                 env=env,
             )
-            if rc == 0 or rc == 130:
-                return rc
-        return 1
+
+        auto = args.device == "auto"
+        rc = speech_backend.run_device("cuda" if auto else args.device, auto, execute)
+        return rc if rc >= 0 else 1
 
 
 if __name__ == "__main__":

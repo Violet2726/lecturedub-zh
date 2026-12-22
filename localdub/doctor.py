@@ -1,7 +1,8 @@
 """Offline post-installation checks. A separate invocation, never part of the controller."""
 
-from . import speech_backend, mt_backend
-from .common import TOOLS, command
+from . import mt_backend
+from .common import TOOLS, DubError, command, sha
+from .captions import Face
 from .gpu import Gpu
 from .offline import deny_ip, local_environment
 
@@ -13,17 +14,26 @@ def main():
     version = command([TOOLS / "ffmpeg", "-version"]).decode().splitlines()[0]
     print(version)
     command([TOOLS / "ffprobe", "-version"])
-    print(command(["sox", "--version"]).decode().strip())
+    from .voxcpm import LIBRARY
+
+    if sha(LIBRARY) != "0a583920df313f703ed151563f2a7f24559aef27e61698eabd34fb18514a7326":
+        raise SystemExit("audio.cpp 运行库校验失败。请运行 ./install.sh 恢复。")
+    print("audio.cpp CUDA 运行库校验通过。")
     filters = command([TOOLS / "ffmpeg", "-hide_banner", "-filters"])
-    if b"rubberband" not in filters:
-        raise SystemExit("FFmpeg 缺少 rubberband 滤镜。")
-    if speech_backend.GRAPHS.exists():
-        if not speech_backend.present(full=True):
-            raise SystemExit("语音 GPU 组件校验未通过，请重新执行 ./install.sh。")
-        print("Parakeet、SenseVoice 混合精度图与 GPU 运行库校验通过。")
-    else:
-        print("未安装 GPU 语音组件，使用 CPU INT8。")
+    if b" atempo " not in filters:
+        raise SystemExit("FFmpeg 缺少 atempo 滤镜。")
+    if b" ass " not in filters:
+        raise SystemExit("FFmpeg 缺少双语字幕所需的 libass。请恢复项目内的 FFmpeg。")
+    try:
+        print("双语字幕字体", Face("zh").family, "/", Face("en").family)
+    except DubError as exc:
+        raise SystemExit(f"双语字幕暂不可用。{exc}") from exc
     print("翻译加速库", "已安装" if mt_backend.present() else "未安装，使用 CPU")
+    import ctranslate2
+
+    if "int8_float16" not in ctranslate2.get_supported_compute_types("cuda"):
+        raise SystemExit("CTranslate2 无法使用 CUDA INT8。")
+    print("Whisper large-v2 支持 CUDA INT8。")
     import torch
 
     if not torch.cuda.is_available():
