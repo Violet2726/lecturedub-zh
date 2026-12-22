@@ -24,14 +24,25 @@ from .common import (
 from .subtitles import read_srt
 from .translate import units
 
-VERSION = "qwen3-0.6b-5d839924-faster054-v1"
+VERSION = "qwen3-0.6b-5d839924-faster054-v2"
 
 
 def spoken(text):
     """Make punctuation and common code constructs pronounceable, leaving SRT intact."""
     text = re.sub(r"[「」『』“”\"《》]", "", text)
     text = re.sub(r"([A-Za-z0-9])\.(?=[A-Za-z])", r"\1 点 ", text)
-    text = re.sub(r"\b([A-Z]{2,4})(?=\s+[A-Z][a-z])", lambda m: " ".join(m.group(1)), text)
+    text = re.sub(
+        r"(?i)(?<=点 )([a-z]{2,3})(?![a-z])",
+        lambda m: " ".join(m[1].upper())
+        if m[1].lower() in {"py", "js", "ts", "sh", "rb", "php", "cpp", "css"}
+        else m[1],
+        text,
+    )
+    text = re.sub(
+        r"(?<![A-Za-z])([A-Z]{2,4})(?=\s+[A-Z][a-z]|\d)", lambda m: " ".join(m[1]) + " ", text
+    )
+    text = re.sub(r"(?<![\d.])(\d+(?:\.\d+)?)\s*[%％]", r"百分之\1", text)
+    text = re.sub(r"(?<=[\u3400-\u9fff])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\u3400-\u9fff])", " ", text)
     text = re.sub(r"[（(][）)]", "，左右括号，", text)
     text = re.sub(r"[（(）)【】]", "，", text)
     text = re.sub(r"\s+", " ", text).strip(" ，,；;：:…—")
