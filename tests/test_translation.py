@@ -2,7 +2,7 @@
 
 import unittest
 from unittest.mock import MagicMock
-from localdub.translate import (
+from lecturedub_zh.translate import (
     _dictation,
     _numeral,
     _render_math,
@@ -14,8 +14,8 @@ from localdub.translate import (
     terms_for,
     warnings,
 )
-from localdub.subtitles import Cue
-from localdub.synthesize import spoken
+from lecturedub_zh.subtitles import Cue
+from lecturedub_zh.synthesize import spoken
 
 
 class LocalTranslation(unittest.TestCase):

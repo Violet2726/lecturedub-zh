@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub.common import ROOT, DubError, THREADS, atomic, ff, probe, sha
-from localdub.offline import deny_ip, local_environment
+from lecturedub_zh.common import ROOT, DubError, THREADS, atomic, ff, probe, sha
+from lecturedub_zh.offline import deny_ip, local_environment
 
 BASE = "https://cdn.cs50.net/python/2022/x/lectures/0/"
 VIDEO = BASE + "lecture0-720p.mp4"

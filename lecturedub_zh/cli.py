@@ -177,16 +177,16 @@ def child(stage, job, gpu, device=None):
         XDG_CONFIG_HOME=str(runtime_home / ".config"),
         XDG_DATA_HOME=str(runtime_home / ".local" / "share"),
     )
-    env["LOCALDUB_MT_DEVICE"] = "cpu"
+    env["LECTUREDUB_ZH_MT_DEVICE"] = "cpu"
     if device and stage in ("asr", "check", "recheck"):
         speech.set_env(env, device)
     if stage in ("tts", "retry"):
         speech.set_env(env, "cuda")
     if stage == "translate" and device == "cuda":
-        env["LOCALDUB_MT_DEVICE"] = "cuda"
+        env["LECTUREDUB_ZH_MT_DEVICE"] = "cuda"
         env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
     proc = subprocess.Popen(
-        [sys.executable, "-m", "localdub.worker", stage, str(job.run / "config.json")],
+        [sys.executable, "-m", "lecturedub_zh.worker", stage, str(job.run / "config.json")],
         cwd=ROOT,
         env=env,
         start_new_session=True,

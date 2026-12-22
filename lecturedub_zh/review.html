@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>字幕校对 · LocalDub</title>
+<title>字幕校对 · LectureDub-ZH</title>
 <style>
 :root{--ink:#172b32;--muted:#62727b;--accent:#096d60;--soft:#e4f4ee;--border:#d7e0de;--amber:#914814;--paper:#fff;--bg:#f4f6f5}
 *{box-sizing:border-box}body{margin:0;font:15px/1.55 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
@@ -40,7 +40,7 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 </head>
 <body>
 <header>
-<div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#096d60"/><path d="M8 18v5m6-12v18m6-14v10m6-16v22m6-14v6" fill="none" stroke="#e9fff6" stroke-width="3" stroke-linecap="round"/></svg>LocalDub</div>
+<div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#096d60"/><path d="M8 18v5m6-12v18m6-14v10m6-16v22m6-14v6" fill="none" stroke="#e9fff6" stroke-width="3" stroke-linecap="round"/></svg>LectureDub-ZH</div>
 <span class="title">字幕校对</span><span id="name"></span>
 <button id="export" class="btn primary right">导出 SRT</button>
 </header>
@@ -72,7 +72,7 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 <div id="list"></div>
 </section>
 </main>
-<script type="application/json" id="payload">/*LOCALDUB_DATA*/</script>
+<script type="application/json" id="payload">/*LECTUREDUB_ZH_DATA*/</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -80,7 +80,7 @@ const data=JSON.parse($("payload").textContent),rows=data.rows,edits=rows.map(r=
 let idx=0,filter="all",stopAt=null,dirty=false,url="";
 const v=$("video"),el=$("editor");
 const pad=(n,l=2)=>String(n).padStart(l,"0");
-/*LOCALDUB_FORMAT*/
+/*LECTUREDUB_ZH_FORMAT*/
 const stamp = subtitleStamp;
 const changed=i=>edits[i]!==rows[i].zh;
 const clipText=i=>edits[i].replace(/\r?\n/g," ").trim();

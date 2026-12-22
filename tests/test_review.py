@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from localdub.common import ROOT, Job, write
-from localdub.review import make_page
+from lecturedub_zh.common import ROOT, Job, write
+from lecturedub_zh.review import make_page
 
 
 class ReviewPage(unittest.TestCase):
@@ -37,7 +37,7 @@ class ReviewPage(unittest.TestCase):
             )
             make_page(job)
             data = (folder / "review.html").read_text()
-            self.assertNotIn("/*LOCALDUB_", data)
+            self.assertNotIn("/*LECTUREDUB_ZH_", data)
             self.assertNotIn(text, data)
             self.assertIn("function buildSrt", data)
             self.assertIn('src="dubbed.mp4"', data)

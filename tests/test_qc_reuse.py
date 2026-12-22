@@ -1,8 +1,8 @@
 import tempfile
 import unittest
 from unittest.mock import patch
-from localdub.common import ROOT, Job
-from localdub import quality
+from lecturedub_zh.common import ROOT, Job
+from lecturedub_zh import quality
 
 
 class AutoAssessmentReuse(unittest.TestCase):
@@ -60,7 +60,7 @@ class AutoAssessmentReuse(unittest.TestCase):
 
 class StableVoice(unittest.TestCase):
     def test_same_voice_on_retry(self):
-        from localdub.common import read, write
+        from lecturedub_zh.common import read, write
 
         (ROOT / "work/tmp").mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as tmp:
@@ -85,7 +85,7 @@ class StableVoice(unittest.TestCase):
             )
 
     def test_retry_uses_acoustic_difference_as_a_tiebreaker(self):
-        from localdub.reference import median_pitch
+        from lecturedub_zh.reference import median_pitch
         import numpy as np
 
         for hz in [90, 125, 180, 220, 305]:
@@ -107,8 +107,8 @@ class StableVoice(unittest.TestCase):
 
     def test_safe_retry_and_finite_audio(self):
         import numpy as np
-        from localdub.synthesize import _speak, trim, SR
-        from localdub.common import DubError
+        from lecturedub_zh.synthesize import _speak, trim, SR
+        from lecturedub_zh.common import DubError
         from unittest.mock import Mock
 
         model = Mock()

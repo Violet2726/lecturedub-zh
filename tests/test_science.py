@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from localdub.common import DubError, Job, write
-from localdub.language import parse_glossary, reading_notes, spoken
-from localdub.quality import compare
-from localdub.subtitles import Cue, srt
-from localdub.synthesize import make_plan
-from localdub.translate import (
+from lecturedub_zh.common import DubError, Job, write
+from lecturedub_zh.language import parse_glossary, reading_notes, spoken
+from lecturedub_zh.quality import compare
+from lecturedub_zh.subtitles import Cue, srt
+from lecturedub_zh.synthesize import make_plan
+from lecturedub_zh.translate import (
     _context,
     _fraction_hints,
     _infer,

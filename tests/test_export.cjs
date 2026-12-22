@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const {subtitleStamp, buildSrt} = require("../localdub/srt_export.js");
+const {subtitleStamp, buildSrt} = require("../lecturedub_zh/srt_export.js");
 assert.equal(subtitleStamp(61020, true), "00:01:01,020");
 assert.equal(subtitleStamp(3600123, true), "01:00:00,123");
 assert.equal(subtitleStamp(30030), "00:30");

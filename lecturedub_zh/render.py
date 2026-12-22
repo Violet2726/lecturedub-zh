@@ -352,7 +352,7 @@ def _encode(job, tmp, backend, directory, burn):
         "-metadata:s:a:0",
         "handler_name=中文 · AI 配音",
         "-metadata",
-        "comment=AI-generated Mandarin dub / LocalDub",
+        "comment=AI-generated Mandarin dub / LectureDub-ZH",
     ]
     if job.info.get("copyright"):
         args += ["-metadata", "copyright=" + job.info["copyright"]]

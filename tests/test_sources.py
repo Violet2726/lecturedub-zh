@@ -5,10 +5,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from localdub.common import DubError, Job, read
-from localdub.recognize import asr
-from localdub.subtitles import Cue, import_subtitles, join_phrases, supplied_tracks, read_srt, srt
-from localdub.translate import translate
+from lecturedub_zh.common import DubError, Job, read
+from lecturedub_zh.recognize import asr
+from lecturedub_zh.subtitles import (
+    Cue,
+    import_subtitles,
+    join_phrases,
+    supplied_tracks,
+    read_srt,
+    srt,
+)
+from lecturedub_zh.translate import translate
 
 
 class TranscriptTest(unittest.TestCase):
@@ -52,7 +59,7 @@ and y &gt; 0.
             p = Path(tmp) / "lecture.mkv"
             meta = {"duration": 2000, "english_stream": 2}
             data = srt([Cue(0, 2000, "One.")])
-            with patch("localdub.common.ff", return_value=data.encode()) as ff:
+            with patch("lecturedub_zh.common.ff", return_value=data.encode()) as ff:
                 self.assertEqual(supplied_tracks(p, meta, None, None)["english"][0]["text"], "One.")
                 p.with_suffix(".en.srt").write_text(data.replace("One", "Two"))
                 self.assertEqual(supplied_tracks(p, meta, None, None)["english"][0]["text"], "Two.")
@@ -83,8 +90,8 @@ and y &gt; 0.
             )
             job = Job(cfg)
             with (
-                patch("localdub.recognize._recognize", side_effect=AssertionError),
-                patch("localdub.translate._engine", side_effect=AssertionError),
+                patch("lecturedub_zh.recognize._recognize", side_effect=AssertionError),
+                patch("lecturedub_zh.translate._engine", side_effect=AssertionError),
             ):
                 self.assertEqual(asr(job)["generated"], 0)
                 self.assertEqual(translate(job)["generated"], 0)

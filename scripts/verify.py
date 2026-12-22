@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub.common import (
+from lecturedub_zh.common import (
     ROOT,
     TOOLS,
     command,
@@ -30,9 +30,9 @@ from localdub.common import (
     sha,
     write,
 )
-from localdub.offline import local_environment, deny_ip
-from localdub.subtitles import parse_time, read_srt
-from localdub.captions import compose, prepare_files, ass
+from lecturedub_zh.offline import local_environment, deny_ip
+from lecturedub_zh.subtitles import parse_time, read_srt
+from lecturedub_zh.captions import compose, prepare_files, ass
 
 
 def official_cues(example):

@@ -16,15 +16,15 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub import speech_backend
-from localdub.common import ROOT, DubError, ff, read, sha, write
-from localdub.offline import local_environment, deny_ip, verify_offline
-from localdub.subtitles import read_srt
+from lecturedub_zh import speech_backend
+from lecturedub_zh.common import ROOT, DubError, ff, read, sha, write
+from lecturedub_zh.offline import local_environment, deny_ip, verify_offline
+from lecturedub_zh.subtitles import read_srt
 
 
 def check(folder):
     import numpy as np
-    from localdub.quality import compare, transcribe
+    from lecturedub_zh.quality import compare, transcribe
 
     start = time.monotonic()
     report = read(folder / "review.json")

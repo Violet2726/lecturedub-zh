@@ -11,7 +11,7 @@
 *.egg-info/
 __pycache__/
 *.py[cod]
-*.localdub/
+*.lecturedub_zh/
 *.log
 .coverage*
 .pytest_cache/

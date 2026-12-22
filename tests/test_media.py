@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from localdub.common import ROOT, Job, SR, ff, probe, record, source_info, write
-from localdub.render import align, fit, mux, shorten_pauses
-from localdub.separate import extract, separate
-from localdub.subtitles import Cue, srt
-from localdub.synthesize import make_plan, wav, available
+from lecturedub_zh.common import ROOT, Job, SR, ff, probe, record, source_info, write
+from lecturedub_zh.render import align, fit, mux, shorten_pauses
+from lecturedub_zh.separate import extract, separate
+from lecturedub_zh.subtitles import Cue, srt
+from lecturedub_zh.synthesize import make_plan, wav, available
 from scripts.verify import mix_sync, verify
 
 

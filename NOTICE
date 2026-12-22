@@ -1,7 +1,7 @@
-LocalDub
-Copyright 2026 LocalDub contributors
+LectureDub-ZH
+Copyright 2026 LectureDub-ZH contributors
 
-LocalDub source code is available under the Apache License, Version 2.0.
+LectureDub-ZH source code is available under the Apache License, Version 2.0.
 No model weights, reference voices, fonts, media files, FFmpeg builds,
 CUDA runtimes or other third-party binaries are included in the source release.
 These components have separate terms. See MODELS.md.

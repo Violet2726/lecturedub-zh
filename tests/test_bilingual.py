@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from localdub.captions import (
+from lecturedub_zh.captions import (
     Layout,
     Page,
     apply_layout,
@@ -16,9 +16,9 @@ from localdub.captions import (
     _screen_text,
     _text_bands,
 )
-from localdub.cli import parser
-from localdub.common import DubError
-from localdub.subtitles import Cue
+from lecturedub_zh.cli import parser
+from lecturedub_zh.common import DubError
+from lecturedub_zh.subtitles import Cue
 
 
 class Bilingual(unittest.TestCase):
@@ -117,7 +117,7 @@ class Bilingual(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             job = SimpleNamespace(cache=Path(tmp), cfg={"sha256": "video"}, duration=2300)
             bands = [[[12, 110, 75, 132]], []]
-            with patch("localdub.captions._scan", side_effect=[None, bands]) as scan:
+            with patch("lecturedub_zh.captions._scan", side_effect=[None, bands]) as scan:
                 self.assertEqual(_screen_text(job), bands)
                 self.assertEqual(_screen_text(job), bands)
                 self.assertEqual(scan.call_count, 2)
@@ -142,7 +142,7 @@ class Bilingual(unittest.TestCase):
         self.assertEqual(changed[2], moved[2])
 
     def test_no_page_breaks_inside_common_math_notation(self):
-        from localdub.captions import _options
+        from lecturedub_zh.captions import _options
 
         font = Layout(16 / 9).zh
         for token in ("O(n log n)", "O(log(n))", "x^2000", "1 / 3", "4.2e-8", "e^(2πi/5)"):

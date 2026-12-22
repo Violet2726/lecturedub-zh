@@ -1,4 +1,4 @@
-name: LocalDub checks
+name: LectureDub-ZH checks
 
 on:
   push:
@@ -38,8 +38,8 @@ jobs:
         run: |
           bash -n dub
           bash -n install.sh
-          .venv/bin/ruff check localdub tests scripts main.py
-          .venv/bin/ruff format --check localdub tests scripts main.py
+          .venv/bin/ruff check lecturedub_zh tests scripts main.py
+          .venv/bin/ruff format --check lecturedub_zh tests scripts main.py
           ./dub --help
       - name: Verify offline behavior, cache recovery and real media
         run: |

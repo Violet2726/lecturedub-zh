@@ -39,7 +39,7 @@ def main():
             if os.getppid() != parent:
                 return 130
         verify_offline()
-        module = importlib.import_module("." + MODULES[stage], "localdub")
+        module = importlib.import_module("." + MODULES[stage], "lecturedub_zh")
         data = getattr(module, stage)(job)
         if stage == "mux":
             from .review import make_page

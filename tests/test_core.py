@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from localdub.common import ROOT, DubError, Job, atomic, record, valid, write
-from localdub.subtitles import clean_english, Cue, compact, parse_srt, read_srt, sentences, srt
-from localdub.recognize import time_ranges, _decode
-from localdub.translate import _merge, _parse_group, _sentence_groups, terms_for, translate
-from localdub.synthesize import make_plan, pieces, spoken
-from localdub.quality import compare
+from lecturedub_zh.common import ROOT, DubError, Job, atomic, record, valid, write
+from lecturedub_zh.subtitles import clean_english, Cue, compact, parse_srt, read_srt, sentences, srt
+from lecturedub_zh.recognize import time_ranges, _decode
+from lecturedub_zh.translate import _merge, _parse_group, _sentence_groups, terms_for, translate
+from lecturedub_zh.synthesize import make_plan, pieces, spoken
+from lecturedub_zh.quality import compare
 
 
 class Subtitles(unittest.TestCase):
@@ -212,8 +212,8 @@ class Reuse(unittest.TestCase):
             return {"text": text + "译文", "notes": []}
 
         with (
-            mock.patch("localdub.translate._engine", return_value=object()),
-            mock.patch("localdub.translate._infer", side_effect=fake),
+            mock.patch("lecturedub_zh.translate._engine", return_value=object()),
+            mock.patch("lecturedub_zh.translate._infer", side_effect=fake),
         ):
             fail = True
             with self.assertRaises(RuntimeError):
@@ -235,9 +235,9 @@ class Reuse(unittest.TestCase):
 
     def test_offline_inheritance(self):
         code = (
-            "from localdub.offline import deny_ip; deny_ip(); import subprocess,sys; "
+            "from lecturedub_zh.offline import deny_ip; deny_ip(); import subprocess,sys; "
             "subprocess.check_call([sys.executable, '-c', "
-            "'from localdub.offline import verify_offline; verify_offline()'])"
+            "'from lecturedub_zh.offline import verify_offline; verify_offline()'])"
         )
         subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True)
 
@@ -249,7 +249,7 @@ if __name__ == "__main__":
 class PauseTiming(unittest.TestCase):
     def test_trim_token_pause(self):
         import numpy as np
-        from localdub.recognize import trim_word_pauses
+        from lecturedub_zh.recognize import trim_word_pauses
 
         sr = 16000
         speech = np.zeros(sr * 12, dtype="float32")
@@ -272,7 +272,7 @@ class PauseTiming(unittest.TestCase):
 
     def test_quiet_audio_does_not_invent_a_boundary(self):
         import numpy as np
-        from localdub.recognize import trim_word_pauses
+        from lecturedub_zh.recognize import trim_word_pauses
 
         for amplitude in (0.0, 0.01, 0.3):
             words = [dict(text="Example.", start=0, end=1300)]

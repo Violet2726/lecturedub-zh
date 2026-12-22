@@ -26,10 +26,10 @@
 
 ## 运行时与分发
 
-- [Apache-2.0](LICENSE) 适用于 LocalDub 自有源码。源码发布包只提供下载清单、校验值和安装逻辑，不打包第三方运行库、模型、字体、输入素材、声纹或成片。模型卡、社区导出和加速库可能采用不同条款，请使用各自的来源链接核对。
+- [Apache-2.0](LICENSE) 适用于 LectureDub-ZH 自有源码。源码发布包只提供下载清单、校验值和安装逻辑，不打包第三方运行库、模型、字体、输入素材、声纹或成片。模型卡、社区导出和加速库可能采用不同条款，请使用各自的来源链接核对。
 - PyTorch、torchaudio、[CUDA](https://docs.nvidia.com/cuda/eula/index.html) 和 cuDNN 由项目单独安装。NVIDIA 组件受其许可约束。请勿直接分发本机虚拟环境、下载缓存或权重目录。
 - 使用 `scripts/sample.py --download` 时才获取 [Harvard CS50P](https://cs50.harvard.edu/python/weeks/0/) 课程片段，讲者 David J. Malan。课程[许可页](https://cs50.harvard.edu/python/license/)指定 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。测试使用裁切、分离、翻译、AI 中文配音和中英字幕改编。不得据此主张讲者本人录制、授权代言或同意其他用途。
 - 软件许可与素材、声音和肖像的使用权限相互独立。公开成片前请确认相应授权并标明 AI 配音。
 - 另用 [Wikimedia Sverige 的英文教程](https://commons.wikimedia.org/wiki/File:Create_a_Wikipedia_article_using_Visual_Editor.webm)检查不同讲者和操作停顿。署名 Josefine Hellroth Larsson / Wikimedia Sverige，原作 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。未将测试视频随代码分发。
-- `localdub/mt_backend.py` 保留支持本机 AVX2 的 llama.cpp 主库，从另一个固定 wheel 仅通过 ggml API 注册 CUDA 后端。未把有额外 CPU 指令要求的另一整套 Python 库放进导入路径。本次搭配通过实测。更换 llama.cpp 或 ggml 单个组件不保证接口兼容，请按锁文件成套安装。
+- `lecturedub_zh/mt_backend.py` 保留支持本机 AVX2 的 llama.cpp 主库，从另一个固定 wheel 仅通过 ggml API 注册 CUDA 后端。未把有额外 CPU 指令要求的另一整套 Python 库放进导入路径。本次搭配通过实测。更换 llama.cpp 或 ggml 单个组件不保证接口兼容，请按锁文件成套安装。
 - 所有环境、运行库和工作文件都在项目目录内。上面的许可说明用于识别来源，使用者应按实际版本和用途核对相应条款。

@@ -104,7 +104,7 @@ class Face:
         from PIL import ImageFont
 
         zh = lang == "zh"
-        env = "LOCALDUB_" + lang.upper() + "_FONT"
+        env = "LECTUREDUB_ZH_" + lang.upper() + "_FONT"
         candidates = (
             [
                 (WINDOWS / "msyhbd.ttc", 0),

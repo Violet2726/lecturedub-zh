@@ -11,7 +11,7 @@ from .common import MODELS, THREADS
 
 
 def set_env(env, device):
-    env["LOCALDUB_SPEECH_DEVICE"] = device
+    env["LECTUREDUB_ZH_SPEECH_DEVICE"] = device
     if device == "cuda":
         site = Path(sysconfig.get_path("purelib"))
         cuda = [str(p) for p in sorted((site / "nvidia").glob("*/lib"))]
@@ -19,7 +19,7 @@ def set_env(env, device):
 
 
 def device():
-    return os.environ.get("LOCALDUB_SPEECH_DEVICE", "cpu")
+    return os.environ.get("LECTUREDUB_ZH_SPEECH_DEVICE", "cpu")
 
 
 def model():

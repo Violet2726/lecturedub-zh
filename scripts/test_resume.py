@@ -13,8 +13,8 @@ import argparse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub.common import ROOT, sha, read, write, write_text
-from localdub.subtitles import read_srt, Cue, srt
+from lecturedub_zh.common import ROOT, sha, read, write, write_text
+from lecturedub_zh.subtitles import read_srt, Cue, srt
 
 
 def main():

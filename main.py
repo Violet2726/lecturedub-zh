@@ -1,4 +1,4 @@
-from localdub.cli import main
+from lecturedub_zh.cli import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -29,8 +29,8 @@ def make_page(job: Job):
     encoded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     template = Path(__file__).with_name("review.html").read_text(encoding="utf-8")
     formatter = Path(__file__).with_name("srt_export.js").read_text(encoding="utf-8")
-    content = template.replace("/*LOCALDUB_FORMAT*/", formatter).replace(
-        "/*LOCALDUB_DATA*/", encoded
+    content = template.replace("/*LECTUREDUB_ZH_FORMAT*/", formatter).replace(
+        "/*LECTUREDUB_ZH_DATA*/", encoded
     )
     dest = job.path / "review.html"
     if not dest.exists() or dest.read_bytes() != content.encode():

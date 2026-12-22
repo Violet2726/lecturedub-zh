@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from localdub.common import ROOT, DubError, ff, record, source_info
-from localdub.inputs import import_pair, track_files, track_input
+from lecturedub_zh.common import ROOT, DubError, ff, record, source_info
+from lecturedub_zh.inputs import import_pair, track_files, track_input
 
 
 class LocalPair(unittest.TestCase):

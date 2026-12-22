@@ -458,7 +458,7 @@ def _prompt(source, terms, variant, budget):
 def _engine():
     from llama_cpp import Llama
 
-    cuda = os.environ.get("LOCALDUB_MT_DEVICE") == "cuda"
+    cuda = os.environ.get("LECTUREDUB_ZH_MT_DEVICE") == "cuda"
     if cuda:
         from .mt_backend import register_cuda
 

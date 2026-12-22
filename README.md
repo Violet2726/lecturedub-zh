@@ -1,4 +1,4 @@
-# LocalDub
+# LectureDub-ZH · 英文讲解视频中文配音
 
 把英文计算机、数学等单人讲解视频转成普通话配音视频。默认在画面底部显示中英双语字幕，中文在上、英文在下。保留背景音，可选保留英文原声。
 
@@ -11,7 +11,7 @@
 在 WSL 里进入项目目录，传入一个本地文件。
 
 ```bash
-cd ~/projects/localdub
+cd ~/projects/lecturedub-zh
 ./dub "/mnt/d/Videos/talk.mp4"
 ```
 
@@ -37,14 +37,14 @@ cd ~/projects/localdub
 
 ### Windows
 
-项目位于默认发行版的 `~/projects/localdub` 时，可把本地视频拖到 `LocalDub.cmd`。在 PowerShell 中也可用以下命令。第二条适用于已带字幕的片源。
+项目位于默认发行版的 `~/projects/lecturedub-zh` 时，可把本地视频拖到 `LectureDub-ZH.cmd`。在 PowerShell 中也可用以下命令。第二条适用于已带字幕的片源。
 
 ```powershell
-.\LocalDub.cmd 'D:\Videos\talk.mp4'
-.\LocalDub.cmd 'D:\Videos\课程目录' --existing
+.\LectureDub-ZH.cmd 'D:\Videos\talk.mp4'
+.\LectureDub-ZH.cmd 'D:\Videos\课程目录' --existing
 ```
 
-若项目不在默认位置，可在 PowerShell 设置 `$env:LOCALDUB_DISTRO` 和 `$env:LOCALDUB_WSL_DIR`。路径填写 WSL 内的项目目录。要使用全部选项，可直接执行 `wsl.exe --cd '~/projects/localdub' --exec ./dub 'D:\Videos\talk.mp4' --keep-original`。
+若项目不在默认位置，可在 PowerShell 设置 `$env:LECTUREDUB_ZH_DISTRO` 和 `$env:LECTUREDUB_ZH_WSL_DIR`。路径填写 WSL 内的项目目录。要使用全部选项，可直接执行 `wsl.exe --cd '~/projects/lecturedub-zh' --exec ./dub 'D:\Videos\talk.mp4' --keep-original`。
 
 ## 首次安装
 
@@ -58,8 +58,8 @@ cd ~/projects/localdub
 
 - 首次安装联网。`./install.sh --cn` 优先使用国内镜像。大文件中断后可重跑，安装器按长度和 SHA-256 核对下载。版本、哈希与来源见 [依赖锁](requirements.lock) 和 [资源清单](assets.lock.json)。
 - 默认资源清单约 12.11 GB（十进制），其中模型与配套文件约 6.53 GB，其余包含 PyTorch、CUDA 和媒体工具，另计 `requirements.lock` 的组件及可选字体。安装器只在项目目录中创建 `.venv`、`.tools`、`models`、`vendor` 和 `work`。不安装驱动，不要求 sudo。
-- 默认使用本机已有的中文和英文字体。缺少 Windows 字体时安装器会获取约 17 MB 的 Noto Sans CJK SC。可用 `LOCALDUB_ZH_FONT` 和 `LOCALDUB_EN_FONT` 指向自己有权使用的字体文件。
-- 默认安装翻译用的 CUDA 后端。若要节省下载量，首次安装可设置 `LOCALDUB_CPU_MT=1`，让翻译用 CPU。分离和配音需要 CUDA。
+- 默认使用本机已有的中文和英文字体。缺少 Windows 字体时安装器会获取约 17 MB 的 Noto Sans CJK SC。可用 `LECTUREDUB_ZH_ZH_FONT` 和 `LECTUREDUB_ZH_EN_FONT` 指向自己有权使用的字体文件。
+- 默认安装翻译用的 CUDA 后端。若要节省下载量，首次安装可设置 `LECTUREDUB_ZH_CPU_MT=1`，让翻译用 CPU。分离和配音需要 CUDA。
 - 离线校验用 `./install.sh --verify`。生成时，控制器通过 libseccomp 限制本进程及其子进程新建 IPv4/IPv6 套接字。每个模型在独立进程中加载，退出后再运行下一阶段。整个项目同时只处理一个任务。
 
 ## 使用已有字幕

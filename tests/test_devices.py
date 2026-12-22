@@ -4,15 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
 import signal
-from localdub.cli import choose_device
-from localdub.speech_backend import set_env, run_device
+from lecturedub_zh.cli import choose_device
+from lecturedub_zh.speech_backend import set_env, run_device
 
 
 class ResourcePolicy(unittest.TestCase):
     def setUp(self):
         self.job = SimpleNamespace(cfg={"speech_device": "auto", "mt_device": "auto"})
 
-    @patch("localdub.cli.present", return_value=True)
+    @patch("lecturedub_zh.cli.present", return_value=True)
     def test_gpu_preferred(self, _):
         for stage in ("asr", "translate", "check", "recheck"):
             self.assertEqual(choose_device(stage, self.job), ("cuda", True))
@@ -20,7 +20,7 @@ class ResourcePolicy(unittest.TestCase):
         self.assertEqual(choose_device("recheck", self.job), ("cuda", False))
         self.assertEqual(choose_device("translate", self.job), ("cpu", False))
 
-    @patch("localdub.cli.present", return_value=False)
+    @patch("lecturedub_zh.cli.present", return_value=False)
     def test_without_optional_translation_library(self, _):
         self.assertEqual(choose_device("translate", self.job), ("cpu", False))
         self.assertEqual(choose_device("asr", self.job), ("cuda", True))
@@ -57,7 +57,7 @@ class ResourcePolicy(unittest.TestCase):
 
     def test_interrupt_during_native_audio_is_observed_and_handler_restored(self):
         import numpy as np
-        from localdub.voxcpm import VoxCPM
+        from lecturedub_zh.voxcpm import VoxCPM
 
         lib = Mock()
 
@@ -70,7 +70,7 @@ class ResourcePolicy(unittest.TestCase):
         previous = signal.getsignal(signal.SIGINT)
         with (
             patch("soundfile.read", return_value=(np.ones(16000, dtype=np.float32), 16000)),
-            patch("localdub.voxcpm._library", return_value=lib),
+            patch("lecturedub_zh.voxcpm._library", return_value=lib),
             self.assertRaises(KeyboardInterrupt),
             VoxCPM("reference.wav") as voice,
         ):
