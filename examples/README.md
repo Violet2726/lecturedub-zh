@@ -11,6 +11,14 @@
 
 [官方英文字幕](https://cdn.cs50.net/python/2022/x/lectures/0/lang/en/lecture0.srt) 仅用于选段、比对和评估。推理时的英文来自视频音轨。两段互不重叠，均未拼接或循环。
 
+## 播放与区分版本
+
+- [1 分钟自动版](one-minute/dubbed.mp4) 和 [中文字幕](one-minute/zh.srt)。
+- [10 分钟自动版](ten-minutes/dubbed.mp4) 和 [中文字幕](ten-minutes/zh.srt)。
+- [10 分钟校订演示](ten-minutes-reviewed/dubbed.mp4) 和 [校订字幕](ten-minutes-reviewed/zh.srt)。沿用同一段原片和自动生成的时间码。另存任务副本后修改中文人名、术语、断句和部分表达，再由本机工具合成有变动的句子。修改清单见 [逐条对照](ten-minutes-reviewed/changes.tsv)。此版只用来示范编辑，不用于自动翻译的评分或首次运行耗时。
+
+播放器可选择内嵌的简体中文轨道，也可加载同目录的 zh.srt。用浏览器打开同目录 review.html 可查看中英对照和机器回听提示。上述所有样例均沿用本页开头所列的署名和许可。
+
 ## 重新准备素材
 
 已有 `examples/*.mp4` 时无需执行。以下辅助命令会联网，按字节区间获取原片中所需的部分，再用本地 FFmpeg 裁切。
