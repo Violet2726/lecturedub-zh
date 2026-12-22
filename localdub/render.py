@@ -25,7 +25,7 @@ from .subtitles import Cue, read_srt, srt
 from .synthesize import metadata, wav
 from .translate import warnings
 
-FIT = "rubberband-v1"
+FIT = "rubberband-pauses-v2"
 MUX = "aac48-v2"
 
 
@@ -74,6 +74,55 @@ def _level(x):
     return x
 
 
+def shorten_pauses(x, samples):
+    """Shorten only the middle of sustained near-silence, before changing tempo.
+
+    The speech on either side stays intact. Keep ordinary breaths and pauses, and
+    only remove extra silence from shorter pauses when the cue needs speedup.
+    """
+    import numpy as np
+
+    step = SR // 100
+    if len(x) < step * 40:
+        return x
+    frames = x[: len(x) // step * step].reshape(-1, step)
+    rms = np.sqrt((frames**2).mean(axis=1))
+    threshold = max(0.00025, min(0.010, float(rms.max()) * 0.027))
+    quiet = (rms < threshold) & (np.max(np.abs(frames), axis=1) < threshold * 5)
+    spans = np.flatnonzero(np.diff(np.r_[0, quiet, 0])).reshape(-1, 2)
+    ranges = []
+    excess = len(x) - samples
+    for a, b in sorted(spans, key=lambda ab: int(ab[0] - ab[1])):
+        duration = (b - a) * step
+        if a == 0 or b == len(quiet):
+            continue
+        if duration >= SR * 0.90:
+            target = int(SR * 0.36)
+        elif excess > samples * 0.35 and duration >= SR * 0.23:
+            target = int(SR * 0.17)
+        elif excess > samples * 0.10 and duration >= SR * 0.52:
+            target = int(SR * 0.28)
+        else:
+            continue
+        # Crossfade in the silence, well beyond the bordering phonemes.
+        removed = duration - target
+        start = int(a * step + target // 2)
+        ranges.append((start, start + removed))
+        excess -= removed
+    if not ranges:
+        return x
+    pos = 0
+    chunks = []
+    width = SR // 125
+    fade = np.linspace(0, 1, width, endpoint=True, dtype="float32")
+    for a, b in sorted(ranges):
+        chunks.append(x[pos : a - width])
+        chunks.append(x[a - width : a] * (1 - fade) + x[b - width : b] * fade)
+        pos = b
+    chunks.append(x[pos:])
+    return np.concatenate(chunks)
+
+
 def fit(x, samples):
     """Ensure the end never overlaps the next line. Never chop off a word."""
     if samples < int(SR * 0.15):
@@ -111,12 +160,15 @@ def _line(job, item, next_start):
     raw, rate = sf.read(wav(job, item), dtype="float32")
     if rate != SR or raw.ndim != 1:
         raise DubError("配音音频格式不匹配。")
-    y, ratio = fit(raw, round(budget * SR / 1000))
+    samples = round(budget * SR / 1000)
+    prepared = shorten_pauses(raw, samples)
+    y, ratio = fit(prepared, samples)
     with atomic(out) as tmp:
         sf.write(tmp, y, SR, subtype="PCM_16")
     info = dict(
         key=key,
         raw_ms=meta["ms"],
+        pause_removed_ms=round((len(raw) - len(prepared)) * 1000 / SR),
         fitted_ms=round(len(y) * 1000 / SR),
         samples=len(y),
         speed=ratio,
@@ -171,6 +223,7 @@ def _annotations(item, info, english):
         raw_key=item["key"],
         **{k: info[k] for k in ("raw_ms", "fitted_ms", "speed")},
         speech_end=item["start"] + info["fitted_ms"],
+        pause_removed_ms=info["pause_removed_ms"],
         qc=qc,
         notes=notes,
     )
@@ -209,6 +262,9 @@ def align(job: Job):
         summary=f"新对齐 {len(generated)}/{len(items)} 条，建议复核 {len(flags)} 条",
         generated=len(generated),
         generated_lines=generated,
+        shortened_pauses={
+            r["index"]: r["pause_removed_ms"] for r in report if r["pause_removed_ms"]
+        },
         review=flags,
         total=len(items),
         cached=not generated,

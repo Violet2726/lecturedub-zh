@@ -31,6 +31,7 @@ def spoken(text):
     """Make punctuation and common code constructs pronounceable, leaving SRT intact."""
     text = re.sub(r"[「」『』“”\"《》]", "", text)
     text = re.sub(r"([A-Za-z0-9])\.(?=[A-Za-z])", r"\1 点 ", text)
+    text = re.sub(r"(?i)(?<![A-Za-z0-9.])\.(?=(?:py|js|ts|sh|css|php)(?![a-z]))", "点 ", text)
     text = re.sub(
         r"(?i)(?<=点 )([a-z]{2,3})(?![a-z])",
         lambda m: " ".join(m[1].upper())

@@ -65,6 +65,14 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(result["text"], "可行。")
         self.assertEqual(model.create_chat_completion.call_count, 2)
 
+    def test_commands_and_sentence_ends(self):
+        self.assertNotIn("句末可能不完整", warnings("Its behavior.", "它的行为。"))
+        self.assertIn("句末可能不完整", warnings("It becomes better.", "它会变得。"))
+        self.assertIn("文件名需核对", warnings("Open main.js.", "打开文件。"))
+        self.assertEqual(_source_text("I typed out node of app.js."), "I entered “node app.js”.")
+        self.assertEqual(_source_text("I was typing in English."), "I was typing in English.")
+        self.assertIn("点 P Y", spoken("文件以.py结尾。"))
+
     def test_speech_normalization(self):
         self.assertEqual(spoken("运行demo.py。"), "运行 demo 点 P Y。")
         self.assertIn("百分之12.5", spoken("增加12.5%。"))

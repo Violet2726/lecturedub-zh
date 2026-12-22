@@ -9,7 +9,7 @@ import re
 from .common import THREADS, MODELS, DubError, Job, digest, progress, read, write
 from .subtitles import Cue, compact, read_srt, srt
 
-VERSION = "hy-mt3-02969629-q4-v6"
+VERSION = "hy-mt3-02969629-q4-v7"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -86,7 +86,12 @@ def warnings(en, zh):
         r"[【〖](?:背景信息|翻译任务|待翻译文本)[】〗]|翻译结果|<｜hy_|</?s\d+>", zh
     ):
         issues.append("重复或多余解释")
-    if re.search(r"(?:而|为|变得|因此|以及|以及其)[。…]+$", zh):
+    identifiers = set(
+        re.findall(r"\b[\w-]+\.(?:py|js|ts|rb|pl|php|csv|txt|sh|json|html)\b", en.lower())
+    )
+    if any(x not in zh.lower() for x in identifiers):
+        issues.append("文件名需核对")
+    if re.search(r"(?:而|因为|分为|翻译为|变得|因此|以及|以及其)[。…]+$", zh):
         issues.append("句末可能不完整")
     digits = set(re.findall(r"\d+(?:\.\d+)?", en.replace(",", "")))
     if digits - set(re.findall(r"\d+(?:\.\d+)?", zh.replace(",", ""))) and not re.search(
@@ -114,6 +119,9 @@ def _source_text(source):
         source,
     )
     source = re.sub(r"(?i)\b(you|we),\s+the\s+([a-z]+),\s+to\b", r"\1 as a \2 to", source)
+    # "Typed out" describes entering text, while "printed out" is output.
+    source = re.sub(r"(?i)\btyped out\s+(?=\S)", "entered ", source)
+    source = re.sub(r"(?i)\btyping out\s+(?=\S)", "entering ", source)
     # Render a spoken command as an unambiguous program + filename.
     source = re.sub(
         r"(?i)\b(python3?|node|ruby|bash|perl|php)(?: again)? of ([\w.-]+\.(?:py|js|ts|rb|sh|pl|php))\b",

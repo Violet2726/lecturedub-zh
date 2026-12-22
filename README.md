@@ -96,7 +96,7 @@ cd /home/violet/projects/localdub
 | 翻译 | Tencent Hy-MT3 1.8B Q4_K_M，llama.cpp | 优先 GPU。将跨字幕分句的原句按标签一起翻译，核对标签数量、顺序和非空内容，必要时逐句重译。 |
 | 配音 | Qwen3-TTS 12Hz 0.6B Base，faster-qwen3-tts | GPU，BF16、单句串行、静态缓存、每次解码 48 帧并保留上下文。 |
 | 回听 | SenseVoice（WSYue-ASR 导出） | 大批量用 GPU 混合精度，小批量用 CPU INT8。根据中文读音差异标出可疑条目。疑难句在新的 TTS 进程重读，再用独立进程复核。 |
-| 合成 | FFmpeg Rubber Band、AAC、mov_text | 保持音高调整句长，按绝对采样位置混音。兼容时复制视频流。需要转码时按顺序尝试 NVDEC 与 NVENC、仅 NVENC、软件 H.264。 |
+| 合成 | FFmpeg Rubber Band、AAC、mov_text | 先缩短过长的低能量停顿，保留边缘语音并淡化接缝，再保持音高调整句长，按绝对采样位置混音。兼容时复制视频流。需要转码时按顺序尝试 NVDEC 与 NVENC、仅 NVENC、软件 H.264。 |
 
 不限制系统或其他任务。程序自身以 nice +5 运行，常用音频运算按机器资源最多使用 4 个线程，CPU 识别、翻译或软件编码最多 6 个工作线程。GPU 库还会自行创建辅助线程。
 

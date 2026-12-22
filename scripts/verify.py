@@ -189,9 +189,15 @@ def mix_sync(timeline, pcm, lines):
     for row in lines:
         start = row["start"] * (SR // 1000)
         end = min(row["speech_end"] * (SR // 1000), len(timeline))
-        # Center a bounded excerpt in the spoken interval.
-        center = (start + end) // 2
-        start, end = max(start, center - SR), min(end, center + SR)
+        # Select up to two seconds of actual speech. The middle of a
+        # sentence might be a pause, which would make the lag ambiguous.
+        if end - start > 2 * SR:
+            step = SR // 100
+            span = timeline[start : start + ((end - start) // step) * step]
+            energies = (span.reshape(-1, step) ** 2).sum(axis=1)
+            index = int(np.argmax(np.convolve(energies, np.ones(200), mode="valid")))
+            start += index * step
+            end = start + 2 * SR
         ref = timeline[start:end]
         search = mono[start : end + 2 * margin]
         cc = correlate(search, ref, mode="valid", method="fft")

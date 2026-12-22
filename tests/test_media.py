@@ -8,7 +8,7 @@ import numpy as np
 import soundfile as sf
 
 from localdub.common import ROOT, Job, SR, ff, probe, record, source_info, write
-from localdub.render import align, fit, mux
+from localdub.render import align, fit, mux, shorten_pauses
 from localdub.separate import extract, separate
 from localdub.subtitles import Cue, srt
 from localdub.synthesize import make_plan, wav, available
@@ -16,6 +16,21 @@ from scripts.verify import verify
 
 
 class Media(unittest.TestCase):
+    def test_excess_pause(self):
+        t = np.arange(SR, dtype="float32") / SR
+        first = 0.15 * np.cos(2 * np.pi * 240 * t)
+        last = 0.12 * np.cos(2 * np.pi * 380 * t)
+        track = np.concatenate([first, np.zeros(SR * 5, dtype="float32"), last])
+        y = shorten_pauses(track, SR * 3)
+        self.assertAlmostEqual(len(y) / SR, 2.36, places=2)
+        np.testing.assert_array_equal(first, y[:SR])
+        np.testing.assert_array_equal(last, y[-SR:])
+        self.assertTrue(np.all(y[SR:-SR] == 0))
+        short = np.concatenate([first, np.zeros(SR // 4, dtype="float32"), last])
+        np.testing.assert_array_equal(shorten_pauses(short, 3 * SR), short)
+        quiet_speech = np.concatenate([first, first * 0.08, last])
+        np.testing.assert_array_equal(shorten_pauses(quiet_speech, 2 * SR), quiet_speech)
+
     def test_pitch(self):
         for length in (1.0, 2.0, 3.8):
             x = np.sin(2 * np.pi * 260 * np.arange(int(length * SR)) / SR).astype("float32") * 0.20
