@@ -1,0 +1,122 @@
+"""Installer only. Network access is forbidden by the separate inference entrypoint."""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = json.loads((ROOT/"assets.lock.json").read_text())
+
+
+def ok(path, entry):
+    if not path.is_file() or path.stat().st_size != entry["size"]:
+        return False
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() == entry["sha256"]
+
+
+def fetch(entry, cn=False, verify=False):
+    path = ROOT / entry["path"]
+    if not path.resolve().is_relative_to(ROOT):
+        raise RuntimeError(f"下载路径越界 {path}")
+    if ok(path, entry):
+        print("已校验", entry["path"], flush=True)
+        return path
+    if verify:
+        raise RuntimeError(f"缺失或校验错误 {path}")
+    path.parent.mkdir(exist_ok=True, parents=True)
+    partial = path.with_name(path.name+".part")
+    urls = [entry["url"]]
+    if "mirror" in entry:
+        urls.append(entry["mirror"])
+    if cn:
+        urls.reverse()
+    for i in range(16):
+        if partial.exists() and partial.stat().st_size >= entry["size"]:
+            if ok(partial, entry):
+                os.replace(partial, path)
+                print("下载已校验", entry["path"], flush=True)
+                return path
+            partial.unlink()
+            print("校验不符，重新下载", entry["path"], flush=True)
+        percent = (partial.stat().st_size if partial.exists() else 0)*100/entry["size"]
+        print(f"下载 {entry['path']} ({percent:.1f}%)", flush=True)
+        url = urls[(i//2) % len(urls)]
+        status = subprocess.run([
+            "curl", "-q", "--http1.1", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+            "--connect-timeout", "20", "--speed-limit", "12000", "--speed-time", "60",
+            "-C", "-", "-o", str(partial), url,
+        ]).returncode
+        if status == 33:  # server does not implement Range
+            partial.unlink(missing_ok=True)
+        if status:
+            time.sleep(min(12, 1+i))
+    if ok(partial, entry):
+        os.replace(partial, path)
+        return path
+    raise RuntimeError(f"多次下载失败，运行安装命令可继续。{path}")
+
+
+def unpack_ffmpeg():
+    path = ROOT/"vendor"/"ffmpeg.tar.xz"
+    dest = ROOT/".tools"
+    (dest/"bin").mkdir(exist_ok=True, parents=True)
+    names = {"ffmpeg", "ffprobe", "LICENSE.txt"}
+    with tarfile.open(path, "r:xz") as archive:
+        for member in archive:
+            name = Path(member.name).name
+            if name not in names or not member.isfile():
+                continue
+            out = dest/name if name=="LICENSE.txt" else dest/"bin"/name
+            with archive.extractfile(member) as f, tempfile.NamedTemporaryFile(
+                    dir=out.parent, delete=False) as g:
+                shutil.copyfileobj(f, g)
+            os.chmod(g.name, 0o644 if name=="LICENSE.txt" else 0o755)
+            os.replace(g.name, out)
+            names.remove(name)
+    if names:
+        raise RuntimeError("FFmpeg 压缩包内容不完整。")
+
+
+def install(cn):
+    uv = ROOT/".venv"/"bin"/"uv"
+    wheels = [str(ROOT/e["path"]) for e in ASSETS if e["group"] in ("tools", "cuda")
+              and e["path"].endswith(".whl")]
+    cmd = [str(uv), "pip", "install", "--python", sys.executable, "--no-deps",
+           "-r", str(ROOT/"requirements.lock"), *wheels]
+    if cn:
+        cmd.extend(["--default-index", "https://pypi.tuna.tsinghua.edu.cn/simple"])
+    subprocess.run(cmd, check=True)
+    subprocess.run([str(uv), "pip", "check", "--python", sys.executable], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="下载并 SHA-256 校验固定版本的依赖及模型")
+    parser.add_argument("--cn", action="store_true", help="优先使用国内镜像")
+    parser.add_argument("--verify", action="store_true", help="只检查已下载的文件，不联网")
+    parser.add_argument("--install", action="store_true", help="解压 FFmpeg 并安装 Python 依赖")
+    parser.add_argument("--groups", nargs="+", default=["tools", "cuda", "models"],
+                        choices=["tools", "cuda", "models", "evaluation"])
+    args = parser.parse_args()
+    if args.install and (args.verify or not {"tools", "cuda"}.issubset(args.groups)):
+        parser.error("安装需要 tools 和 cuda，不能与 --verify 同时使用")
+    entries = [e for e in ASSETS if e["group"] in args.groups]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda e: fetch(e, args.cn, args.verify), entries))
+    if args.install:
+        unpack_ffmpeg()
+        install(args.cn)
+
+
+if __name__ == "__main__":
+    main()

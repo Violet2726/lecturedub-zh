@@ -1,0 +1,78 @@
+"""Deterministic tests with generated tones. No model weights or network required."""
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from localdub.common import ROOT, Job, SR, ff, probe, record, source_info, write
+from localdub.render import align, fit, mux
+from localdub.separate import extract, separate
+from localdub.subtitles import Cue, srt
+from localdub.synthesize import make_plan, wav, available
+
+
+class Media(unittest.TestCase):
+    def test_pitch(self):
+        for length in (1., 2., 3.8):
+            x = np.sin(2*np.pi*260*np.arange(int(length*SR))/SR).astype("float32")*.20
+            y, _ = fit(x, 2*SR)
+            self.assertLessEqual(len(y), SR*2)
+            peak = np.argmax(np.abs(np.fft.rfft(y)))*SR/len(y)
+            self.assertLess(abs(peak-260), 2.)
+
+    def test_mux_and_repair(self):
+        (ROOT/"work"/"tmp").mkdir(exist_ok=True, parents=True)
+        tmp = tempfile.TemporaryDirectory(dir=ROOT/"work"/"tmp", prefix="中文 空格 ")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        src = root/"片 段.mp4"
+        ff("-f", "lavfi", "-i", "color=size=320x180:rate=25:duration=5",
+           "-f", "lavfi", "-i", "sine=frequency=270:duration=5",
+           "-c:v", "libx264", "-c:a", "aac", src)
+        job = Job(dict(input=str(src), sha256=record(src)["sha256"], output=str(root),
+                       run=str(root), media=source_info(src), no_separate=True, keep_original=True,
+                       voice="xvector", bg_db=-6))
+        self.assertFalse(extract(job)["cached"])
+        self.assertTrue(extract(job)["cached"])
+        self.assertFalse(separate(job)["cached"])
+        self.assertTrue(separate(job)["cached"])
+        write(job.cache/"reference.json", {"file": {"sha256": "test"}, "text": ""})
+        job.cache_dir("tts")
+        job.en.write_text(srt([Cue(200, 2200, "Test one."), Cue(2300, 4800, "Test two.")]))
+        job.zh.write_text(srt([Cue(200, 2200, "第一条。"), Cue(2300, 4800, "第二条。")]))
+        rows = make_plan(job)
+        for i, row in enumerate(rows):
+            p = wav(job, row)
+            x = np.sin(2*np.pi*(380+100*i)*np.arange(3*SR)/SR)*.23
+            sf.write(p, x, SR)
+            write(p.with_suffix(".json"), dict(audio=record(p), ms=3000, key=row["key"]))
+        write(job.run/"selected.json", rows)
+        self.assertEqual(align(job)["generated"], 2)
+        self.assertTrue(align(job)["cached"])
+        aligned = next((job.cache/"aligned").glob("*.wav"))
+        aligned.write_bytes(b"broken")
+        self.assertEqual(align(job)["generated"], 1)
+        self.assertFalse(mux(job)["cached"])
+        self.assertTrue(mux(job)["cached"])
+        streams = probe(job.mp4)["streams"]
+        self.assertEqual([s["codec_type"] for s in streams], ["video", "audio", "audio", "subtitle"])
+        self.assertEqual([s["tags"]["language"] for s in streams[1:]], ["zho", "eng", "zho"])
+        self.assertEqual(len(sf.SoundFile(job.cache/"mandarin.wav")), 5*SR)
+        external = ff("-i", job.mp4, "-map", "0:s:0", "-f", "srt", "pipe:1").decode()
+        self.assertIn("第一条", external)
+        self.assertIn("第二条", external)
+        job.cfg["no_separate"] = False
+        job.cfg["keep_original"] = False
+        sf.write(job.music, np.zeros((44100*5, 2)), 44100)
+        job.cfg["bg_db"] = -4
+        self.assertFalse(mux(job)["cached"])
+        ff("-i", job.mp4, "-map", "0:v", "-map", "0:a", "-f", "null", "-")
+        self.assertTrue(available(job, rows[0]))
+        wav(job, rows[0]).write_bytes(b"broken")
+        self.assertFalse(available(job, rows[0]))
+
+
+if __name__ == "__main__":
+    unittest.main()

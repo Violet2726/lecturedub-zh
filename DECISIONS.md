@@ -18,3 +18,9 @@
 - 已验证离线策略下读取实际视频、调用 ffprobe、NVML、提取原音轨和 --no-separate 干声处理。测试目录 work/dev/dry test，复跑命中两项缓存。开发样片裁点没有对齐帧，实测 59.958 秒，不能算入 60 秒验收；正式测试选帧对齐起点。
 - FFmpeg、llama-cpp-python CPU wheel、Demucs 权重已下载并校验。其他权重和依赖还在下载，详见 work/logs/{fast,qc,small,wheel_download,video-data}.log。对大文件使用 curl 断点下载，上游 SHA-256 校验，慢速时可切换镜像；PyTorch 选择 2.8.0 的 PyPI CUDA 12.8 版。
 - 下一步是自动选取参考、克隆、中文回听检查、按句变速合成、安装脚本和单元/真机验收。尚未完成全链路测试。
+
+## 12:24 — 译配及合成初版
+
+- 新增参考段选择、Qwen3-TTS 逐句缓存、SenseVoice INT8 回听和独立重读流程。回听用拼音编辑距离作为排查提示，不能代替人耳或保证翻译语义。字幕时刻放在绝对采样位置，FFmpeg Rubber Band 保持音高，MP4 默认中文音轨和可切换 mov_text 字幕，另提供外置可改 SRT。
+- 已在禁止 IPv4/IPv6 的进程用 Hy-MT3 1.8B Q4_K_M + llama-cpp-python 0.3.38 CPU 真推理，4 句开发用例每句 0.8–1.1 秒，模型载入约 3 秒。记录不代表成片耗时。13 项测试通过（含模拟中断、单句缓存、SRT 校验、真实 FFmpeg 音轨字幕封装和损坏文件恢复）；测试音 260 Hz 在变速后约 260 Hz。
+- 新增 install.sh、assets.lock.json（各模型与工具的地址和 SHA-256）、requirements.lock、scripts/assets.py。模型约 4.85 GB，CUDA/PyTorch wheel 约 3.91 GB。尚待 GPU 和整段实测；临时材料位于 work/。如中断，在旧下载进程结束后运行 ./install.sh --cn 继续。
