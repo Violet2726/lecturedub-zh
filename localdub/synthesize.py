@@ -46,7 +46,7 @@ def spoken(text):
     text = re.sub(r"(?<=[\u3400-\u9fff])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\u3400-\u9fff])", " ", text)
     text = re.sub(r"[（(][）)]", "，左右括号，", text)
     text = re.sub(r"[（(）)【】]", "，", text)
-    text = re.sub(r"\s+", " ", text).strip(" ，,；;：:…—")
+    text = re.sub(r"\s+", " ", text).strip(" ，,、；;：:…—")
     if text and text[-1] not in ".。？！!?":
         text += "。"
     return text

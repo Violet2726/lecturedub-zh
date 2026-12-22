@@ -73,6 +73,10 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(_source_text("I was typing in English."), "I was typing in English.")
         self.assertIn("点 P Y", spoken("文件以.py结尾。"))
 
+    def test_lists_do_not_double_punctuate(self):
+        self.assertEqual(spoken("先看这个菜单、"), "先看这个菜单。")
+        self.assertEqual(spoken("输入 print、"), "输入 print。")
+
     def test_speech_normalization(self):
         self.assertEqual(spoken("运行demo.py。"), "运行 demo 点 P Y。")
         self.assertIn("百分之12.5", spoken("增加12.5%。"))
