@@ -89,6 +89,11 @@ def unpack_ffmpeg():
 
 
 def install(cn):
+    target = ROOT/".tools"/"sox"
+    target.mkdir(exist_ok=True, parents=True)
+    for entry in ASSETS:
+        if entry["path"].endswith(".deb"):
+            subprocess.run(["dpkg-deb", "-x", str(ROOT/entry["path"]), str(target)], check=True)
     uv = ROOT/".venv"/"bin"/"uv"
     wheels = [str(ROOT/e["path"]) for e in ASSETS if e["group"] in ("tools", "cuda")
               and e["path"].endswith(".whl")]

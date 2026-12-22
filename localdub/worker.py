@@ -1,5 +1,8 @@
 """A worker is dedicated to exactly one stage. Never load other models here."""
+import ctypes
 import importlib
+import os
+import signal
 import sys
 import traceback
 from pathlib import Path
@@ -27,6 +30,13 @@ def main():
     job = Job(read(Path(config)))
     result = job.run / f"{stage}.json"
     try:
+        # Close the worker even when the parent is killed without a chance
+        # to clean up. Holding the inherited lock covers the exit interval.
+        parent = job.cfg.get("controller_pid")
+        if parent:
+            ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG
+            if os.getppid() != parent:
+                return 130
         verify_offline()
         module = importlib.import_module("." + MODULES[stage], "localdub")
         data = getattr(module, stage)(job)

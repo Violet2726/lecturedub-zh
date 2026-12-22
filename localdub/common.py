@@ -102,7 +102,9 @@ def source_info(path: Path) -> dict:
         raise DubError("未能读取视频时长。请用 FFmpeg 重新封装后重试。")
     v0 = float(vid.get("start_time") or 0)
     a0 = float(aud.get("start_time") or 0)
+    tags = meta["format"].get("tags", {})
     return dict(duration=round(length * 1000), video=vid["index"], audio=aud["index"],
+                copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
                 codec=vid["codec_name"], offset=round((a0 - v0) * 1000),
                 width=vid["width"], height=vid["height"])
 

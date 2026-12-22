@@ -17,7 +17,11 @@ def local_environment():
     for key in list(os.environ):
         if key.lower().endswith("_proxy"):
             del os.environ[key]
+    sox = ROOT / ".tools" / "sox" / "usr"
+    libpath = ":".join(filter(None, [str(sox / "lib/x86_64-linux-gnu"),
+                                      os.environ.get("LD_LIBRARY_PATH", "")]))
     os.environ.update({
+        "LD_LIBRARY_PATH": libpath,
         "TMPDIR": str(tmp), "XDG_CACHE_HOME": str(cache),
         "HF_HOME": str(cache / "huggingface"), "TORCH_HOME": str(cache / "torch"),
         "TRITON_CACHE_DIR": str(cache / "triton"), "CUDA_CACHE_PATH": str(cache / "nv"),
@@ -29,7 +33,7 @@ def local_environment():
         "OMP_NUM_THREADS": "4", "MKL_NUM_THREADS": "4", "OPENBLAS_NUM_THREADS": "1",
         "PYTHONUNBUFFERED": "1", "PYTHONNOUSERSITE": "1",
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-        "PATH": f"{ROOT}/.tools/bin:{ROOT}/.venv/bin:" + os.environ.get("PATH", ""),
+        "PATH": f"{ROOT}/.tools/bin:{sox}/bin:{ROOT}/.venv/bin:" + os.environ.get("PATH", ""),
     })
 
 

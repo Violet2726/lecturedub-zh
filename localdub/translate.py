@@ -102,13 +102,19 @@ def _context(cues, i):
     return previous.text[-190:]
 
 
-def _load(cues, glossary, folder):
+def _load(cues, glossary, folder, old=None):
     """Lazy model initialization. An English timeline edit reuses the old translation."""
+    old = old or {}
+    same_shape = (len(old.get("en", [])) == len(cues) == len(old.get("auto", [])))
     engine = None
     generated = 0
     rows = []
     for idx, cue in enumerate(cues):
         terms = terms_for(cue.text, glossary)
+        if (same_shape and cue.text == old["en"][idx]["text"] and
+                terms_for(cue.text, old.get("terms", {})) == terms):
+            rows.append(Cue(cue.start, cue.end, old["auto"][idx]["text"]))
+            continue
         context = _context(cues, idx)
         key = digest(VERSION, cue.text, terms, context)
         tag = folder / (key + ".json")
@@ -155,7 +161,7 @@ def translate(job: Job):
             write(tag, dict(en=sources, auto=[x.json() for x in target], terms=glossary))
         return dict(summary=f"复用可编辑中文字幕 {len(target)} 条", total=len(target),
                     generated=0, cached=True)
-    automatic, n = _load(en, glossary, job.cache_dir("translations"))
+    automatic, n = _load(en, glossary, job.cache_dir("translations"), old)
     final, kept = automatic, 0
     if target:
         final, kept = _merge([Cue(**x) for x in old["auto"]], target, automatic, en, old["en"])

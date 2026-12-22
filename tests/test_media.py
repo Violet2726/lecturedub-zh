@@ -11,6 +11,7 @@ from localdub.render import align, fit, mux
 from localdub.separate import extract, separate
 from localdub.subtitles import Cue, srt
 from localdub.synthesize import make_plan, wav, available
+from scripts.verify import verify
 
 
 class Media(unittest.TestCase):
@@ -56,10 +57,15 @@ class Media(unittest.TestCase):
         self.assertEqual(align(job)["generated"], 1)
         self.assertFalse(mux(job)["cached"])
         self.assertTrue(mux(job)["cached"])
+        checks = verify(job)
+        self.assertTrue(checks["video_payload_identical"])
+        self.assertTrue(checks["subtitles_match"])
+        self.assertEqual(checks["voiced_lines"], 2)
         streams = probe(job.mp4)["streams"]
         self.assertEqual([s["codec_type"] for s in streams], ["video", "audio", "audio", "subtitle"])
         self.assertEqual([s["tags"]["language"] for s in streams[1:]], ["zho", "eng", "zho"])
-        self.assertEqual(len(sf.SoundFile(job.cache/"mandarin.wav")), 5*SR)
+        with sf.SoundFile(job.cache/"mandarin.wav") as prepared:
+            self.assertEqual(len(prepared), 5*SR)
         external = ff("-i", job.mp4, "-map", "0:s:0", "-f", "srt", "pipe:1").decode()
         self.assertIn("第一条", external)
         self.assertIn("第二条", external)

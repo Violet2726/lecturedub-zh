@@ -84,7 +84,7 @@ def finalize_config(args):
     config = {**vars(args), "input": str(src), "output": str(out), "run": str(run),
               "sha256": fingerprint, "media": media, "glossary": glossary,
               "reference": str(args.reference.resolve()) if args.reference else None,
-              "version": __version__}
+              "version": __version__, "controller_pid": os.getpid()}
     write(run / "config.json", config)
     return Job(config)
 
@@ -94,8 +94,13 @@ def child(stage, job, gpu):
     peak = before
     samples = 0
     t0 = time.monotonic()
+    runtime_home = ROOT/"work"/"runtime-home"
+    runtime_home.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(runtime_home), XDG_CONFIG_HOME=str(runtime_home/".config"),
+               XDG_DATA_HOME=str(runtime_home/".local"/"share"))
     proc = subprocess.Popen([sys.executable, "-m", "localdub.worker", stage,
-                             str(job.run / "config.json")], cwd=ROOT, start_new_session=True)
+                             str(job.run / "config.json")], cwd=ROOT, env=env, start_new_session=True,
+                            pass_fds=(job.lock_fd,) if getattr(job, "lock_fd", None) else ())
     try:
         while proc.poll() is None:
             value = gpu.used()
@@ -189,7 +194,9 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise DubError("本项目已在处理视频。为保护 4 GB 显存，请待其结束后再运行。") from exc
-            orchestrate(finalize_config(args), t0)
+            job = finalize_config(args)
+            job.lock_fd = lock.fileno()
+            orchestrate(job, t0)
     except (DubError, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1

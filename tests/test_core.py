@@ -140,6 +140,11 @@ class Reuse(unittest.TestCase):
             self.job.en.write_text(srt(en))
             self.assertEqual(translate(self.job)["generated"], 1)
             self.assertEqual(read_srt(self.job.zh, 10000)[0].text, "第一条手改")
+            en[1] = Cue(3100, 5800, "Two,")
+            self.job.en.write_text(srt(en))
+            self.assertEqual(translate(self.job)["generated"], 1)
+            self.assertEqual(read_srt(self.job.zh, 10000)[1].end, 5800)
+            self.assertEqual(read_srt(self.job.zh, 10000)[2].text, "Four.译文")
 
     def test_offline_inheritance(self):
         code = (

@@ -11,6 +11,7 @@ def main():
     version = command([TOOLS/"ffmpeg", "-version"]).decode().splitlines()[0]
     print(version)
     command([TOOLS/"ffprobe", "-version"])
+    print(command(["sox", "--version"]).decode().strip())
     filters = command([TOOLS/"ffmpeg", "-hide_banner", "-filters"])
     if b"rubberband" not in filters:
         raise SystemExit("FFmpeg 缺少 rubberband 滤镜。")

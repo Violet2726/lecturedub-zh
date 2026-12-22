@@ -24,3 +24,9 @@
 - 新增参考段选择、Qwen3-TTS 逐句缓存、SenseVoice INT8 回听和独立重读流程。回听用拼音编辑距离作为排查提示，不能代替人耳或保证翻译语义。字幕时刻放在绝对采样位置，FFmpeg Rubber Band 保持音高，MP4 默认中文音轨和可切换 mov_text 字幕，另提供外置可改 SRT。
 - 已在禁止 IPv4/IPv6 的进程用 Hy-MT3 1.8B Q4_K_M + llama-cpp-python 0.3.38 CPU 真推理，4 句开发用例每句 0.8–1.1 秒，模型载入约 3 秒。记录不代表成片耗时。13 项测试通过（含模拟中断、单句缓存、SRT 校验、真实 FFmpeg 音轨字幕封装和损坏文件恢复）；测试音 260 Hz 在变速后约 260 Hz。
 - 新增 install.sh、assets.lock.json（各模型与工具的地址和 SHA-256）、requirements.lock、scripts/assets.py。模型约 4.85 GB，CUDA/PyTorch wheel 约 3.91 GB。尚待 GPU 和整段实测；临时材料位于 work/。如中断，在旧下载进程结束后运行 ./install.sh --cn 继续。
+
+## 12:36 — 补充离线检查和候选导出比较
+
+- 18 个自编开发样本×3 种提示词已在本地 Hy-MT3 比较，含否定、数字、短语和术语。估算每秒发音单位均值为 4.67（带上下文口语）、4.79（默认）、4.48（精炼风格）。精炼样本曾把技术“性能”写成“表现”，先选前者，异常句重试。具体输出保存在 work/mt-pilot.json。
+- 加入独立的公开样片下载/裁切脚本和离线验收脚本 scripts/sample.py、scripts/verify.py。后者可完整解码、对比视频包、音轨标记与字幕、计算词错误与时间偏差。可选 3D-Speaker CAM++ 只用于音色相似性对比，不能当成主观评分。运行库 SoX 解包在项目 .tools 内。所有推理子进程继承进程锁，父进程异常退出时通知子进程，避免孤立的 CUDA 模型。
+- 境外源反复出现 TLS 断流。Qwen3-TTS 与 Hy-MT3 已通过权重校验。SenseVoice 续传换到 SHA-256 相同的 ModelScope 镜像，加载实测成功。Parakeet 的另一份 INT8 导出（sherpa-onnx）正在下载，三个公共镜像的 encoder/decoder/joiner 哈希一致。将以实测决定识别后端。

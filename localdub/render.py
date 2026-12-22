@@ -11,7 +11,7 @@ from .synthesize import metadata, wav
 from .translate import warnings
 
 FIT = "rubberband-v1"
-MUX = "aac48-v1"
+MUX = "aac48-v2"
 
 
 def _retime(x, speed):
@@ -198,6 +198,8 @@ def _encode(job, tmp, embedded, copy):
              "-c:s", "mov_text", "-metadata:s:s:0", "language=zho",
              "-metadata:s:s:0", "handler_name=简体中文", "-disposition:s:0", "default",
              "-metadata", "comment=AI-generated Mandarin dub and translation / LocalDub"]
+    if job.info.get("copyright"):
+        args += ["-metadata", "copyright=" + job.info["copyright"]]
     if copy:
         args += ["-c:v", "copy"]
     else:
