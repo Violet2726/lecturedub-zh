@@ -62,10 +62,12 @@ wsl.exe -d Ubuntu-24.04 --cd /home/violet/projects/localdub --exec ./dub 'D:\Vid
 | `--voice icl` | 同时使用英文参考音频和逐字稿，可影响口音和语调。 |
 | `--reference "/path/ref.wav"` | 使用经授权的清晰单人参考录音。推荐 4～8 秒，最多读取开头 12 秒。 |
 | `--reference-text "..."` | 使用自备参考音频和 icl 模式时，填写与实际参考片段一致的英文逐字稿。 |
-| `--glossary glossary.json` | JSON 字符串映射，例如 `{"function": "函数", "argument": "参数"}`。作为译法提示，仍需核对。 |
+| `--glossary glossary.json` | JSON 字符串映射，例如 `{"function": "函数", "argument": "参数"}`。传入时替换内置提示，优先按你的术语表翻译，仍需核对。 |
 | `--no-retry` | 生成回听记录，省去自动重读。 |
 | `--no-check` | 跳过中文回听检查和重读，节省时间。 |
 | `-h` | 查看全部参数。 |
+
+默认有少量英语习语提示。检测到至少三种编程相关表达时，会用项目里的 [编程术语表](localdub/programming.json)。口述的脚本命令会规范成常见写法，朗读时将文件后缀、缩写和百分数改写得更便于发音，原始识别保留在 `en.srt`。想关闭自动术语时，用内容为 `{}` 的 JSON 文件传给 `--glossary`。改过术语表后保留相同选项再运行。
 
 ## 安装与离线检查
 
@@ -100,6 +102,18 @@ cd /home/violet/projects/localdub
 
 同一项目用进程锁限制并发。控制进程不加载模型。上一阶段工作进程退出后才启动下一阶段，避免同时占用显存。采样间隔约 100 毫秒，整卡数据包含桌面和其他程序，可能漏掉更短的峰值。整卡数字包含本机约 134 MiB 驱动预留。PyTorch 步骤另记最大分配和保留显存。
 
+## 排错
+
+| 现象 | 处理 |
+| --- | --- |
+| 未检测到 CUDA | 先在 WSL 终端运行 `nvidia-smi` 和 `./install.sh --verify`。项目不改驱动。 |
+| 其他应用占用显存 | 等有足够空间后重跑相同命令。识别和翻译可以分别传 `--speech-device cpu`、`--mt-device cpu`，配音仍需 GPU。 |
+| 下载中断 | 保留 `.part` 等文件并重试安装，按校验结果续传或切换镜像。 |
+| 报错指向具体字幕 | 按提示更正时间、长度、空行或过长文本后直接重跑。不要覆盖 `.cache`。 |
+| 机器回听认为读错 | 在 `review.html` 或播放器中听该句。标点、同音字、英文缩写都可能影响判定。用适合朗读的文字修正 `zh.srt`，必要时替换参考音频。 |
+| 参考中混入其他人声 | 选择一段授权的单人干声，使用 `--reference`。若只有干净人声且无需背景音，也可以用新任务目录和 `--no-separate`。 |
+| 提示任务目录属于别的视频 | 换一个新的 `-o` 目录。项目不会覆盖旧任务。 |
+
 ## 样例、测试和限制
 
 ```bash
@@ -109,7 +123,7 @@ cd /home/violet/projects/localdub
 .venv/bin/python scripts/verify.py examples/one-minute --example one-minute --speaker
 ```
 
-详见 [样例与许可](examples/README.md)、[决策和进度](DECISIONS.md) 及 [测试记录](BENCHMARKS.md)。若在新安装中需要可选的音色比较权重，联网准备时执行 `.venv/bin/python scripts/assets.py --groups evaluation`。验证其他视频时去掉 `--example`。官方英文参考字幕仅供样例事后评测，普通视频不需要参考字幕。
+详见 [样例与许可](examples/README.md)、[决策和进度](DECISIONS.md)、[上游模型和转换说明](MODELS.md) 及 [测试记录](BENCHMARKS.md)。若在新安装中需要可选的音色比较权重，联网准备时执行 `.venv/bin/python scripts/assets.py --groups evaluation`。验证其他视频时去掉 `--example`。官方英文参考字幕仅供样例事后评测，普通视频不需要参考字幕。
 
 - 单一参考音色贯穿整片。不同说话人、重叠讲话、唱歌及重音乐场景可能出现误识别、串音或残留英文。
 - 时间同步以句子为单位，不做口型重绘。中英文时长差异较大时可能语速较快或句尾留白。请优先复核 `review.json` 的 `review` 行号。

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub.common import ROOT, atomic, ff, probe, sha
+from localdub.common import ROOT, DubError, THREADS, atomic, ff, probe, sha
 from localdub.offline import deny_ip, local_environment
 
 BASE = "https://cdn.cs50.net/python/2022/x/lectures/0/"
@@ -141,57 +141,76 @@ def download():
                 raise RuntimeError("官方字幕版本发生变化。")
 
 
-def clips(only=None):
+def clips(only=None, output=ROOT / "examples", encoder="auto"):
     local_environment()
     deny_ip()
     for name, start, duration in CUTS:
         if only and name != only:
             continue
-        dest = ROOT / "examples" / (name + ".mp4")
+        dest = output / (name + ".mp4")
+        if dest.exists():
+            print("已有输入，保留", dest, "请用 --output 指定新目录以重新裁切。")
+            continue
         with atomic(dest) as tmp:
-            ff(
-                "-hwaccel",
-                "cuda",
-                "-ss",
-                f"{start:.6f}",
-                "-i",
-                RAW,
-                "-t",
-                duration,
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a:0",
-                "-map_metadata",
-                "-1",
-                "-map_chapters",
-                "-1",
-                "-vf",
-                "fps=24,setpts=PTS-STARTPTS",
-                "-af",
-                "asetpts=PTS-STARTPTS",
-                "-c:v",
-                "h264_nvenc",
-                "-preset",
-                "p4",
-                "-cq",
-                20,
-                "-b:v",
-                0,
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "160k",
-                "-movflags",
-                "+faststart",
-                "-metadata",
-                "copyright=" + CREDIT,
-                "-metadata",
-                f"title=CS50P excerpt, {start:.3f}s",
-                tmp,
-            )
+
+            def encode(gpu):
+                options = (
+                    ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", 20, "-b:v", 0]
+                    if gpu
+                    else [
+                        "-c:v",
+                        "libx264",
+                        "-threads:v",
+                        THREADS,
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        20,
+                    ]
+                )
+                ff(
+                    *(["-hwaccel", "cuda"] if gpu else []),
+                    "-ss",
+                    f"{start:.6f}",
+                    "-i",
+                    RAW,
+                    "-t",
+                    duration,
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a:0",
+                    "-map_metadata",
+                    "-1",
+                    "-map_chapters",
+                    "-1",
+                    "-vf",
+                    "fps=24,setpts=PTS-STARTPTS",
+                    "-af",
+                    "asetpts=PTS-STARTPTS",
+                    *options,
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "160k",
+                    "-movflags",
+                    "+faststart",
+                    "-metadata",
+                    "copyright=" + CREDIT,
+                    "-metadata",
+                    f"title=CS50P excerpt, {start:.3f}s",
+                    tmp,
+                )
+
+            try:
+                encode(encoder != "cpu")
+            except DubError:
+                if encoder != "auto":
+                    raise
+                print("硬件裁切不可用，改用软件 H.264。")
+                encode(False)
             video, audio = probe(tmp)["streams"]
             if int(video["nb_frames"]) != 24 * duration or any(
                 abs(float(t["duration"]) - duration) > 0.001 for t in (video, audio)
@@ -204,7 +223,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--download", action="store_true", help="联网下载公开课程的测试区间")
     parser.add_argument("--only", choices=[row[0] for row in CUTS])
+    parser.add_argument(
+        "--encoder",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="优先 NVDEC/NVENC，可显式选择软件编码",
+    )
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "examples", help="裁片输出目录，不覆盖已有文件"
+    )
     args = parser.parse_args()
     if args.download:
         download()
-    clips(args.only)
+    clips(args.only, args.output, args.encoder)

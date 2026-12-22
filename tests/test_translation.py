@@ -1,0 +1,72 @@
+"""Coverage checks for group translation and preservation of technical speech."""
+
+import unittest
+from unittest.mock import MagicMock
+from localdub.translate import (
+    _dictation,
+    _infer,
+    _reflow,
+    _source_text,
+    suggest_terms,
+    terms_for,
+    warnings,
+)
+from localdub.subtitles import Cue
+from localdub.synthesize import spoken
+
+
+class LocalTranslation(unittest.TestCase):
+    def test_reflow_preserves_complete_text(self):
+        lines = [Cue(0, 3200, "First, wash the fruit."), Cue(3300, 6500, "Then slice it.")]
+        anchors = ["首先把水果洗净，", "然后再把它切成片。"]
+        whole = "首先把水果洗干净，然后再把它切成片。"
+        parts = _reflow(lines, anchors, whole)
+        self.assertEqual("".join(parts), whole)
+        self.assertEqual(len(parts), 2)
+        self.assertIsNone(_reflow(lines, anchors, "把水果洗干净。"))
+        self.assertIsNone(_reflow(lines, anchors, "把汽车停好，然后去图书馆。"))
+
+    def test_protect_terms_and_negation(self):
+        lines = [
+            Cue(0, 3600, "Do not delete input.csv."),
+            Cue(3700, 6500, "Select the 30 best results."),
+        ]
+        anchors = ["不要删除 input.csv，", "选择最好的 30 项结果。"]
+        for text in [
+            "不要删除文件，选择最好的 30 项结果。",
+            "删除 input.csv，选择最好的 30 项结果。",
+            "不要删除 input.csv，选择最好的结果。",
+        ]:
+            self.assertIsNone(_reflow(lines, anchors, text))
+        self.assertEqual(_reflow(lines, anchors, "".join(anchors)), anchors)
+
+    def test_glossary_scope(self):
+        regular = suggest_terms([Cue(0, 2000, "The function of a bicycle is transportation.")])
+        self.assertNotIn("function", regular)
+        technical = suggest_terms([Cue(0, 3500, "Use a text editor to write code in Python.")])
+        self.assertEqual(technical["functions"], "函数")
+        self.assertEqual(_source_text("Run node of app.js."), "Run “node app.js”.")
+        words = "Sum, open parenthesis, quote, sample, close quote, close parenthesis."
+        self.assertEqual(
+            _dictation(words, terms_for(words, technical)),
+            "Sum，左括号，引号，sample，右引号，右括号。",
+        )
+        self.assertIsNone(_dictation("We should close the book.", technical))
+
+    def test_prompt_echo_is_rejected(self):
+        for text in ["〖待翻译文本〗猜猜看", "【背景信息】不应出现", "<s2>错</s2>"]:
+            self.assertIn("重复或多余解释", warnings("Guess.", text))
+        model = MagicMock()
+        model.create_chat_completion.side_effect = [
+            {"choices": [{"finish_reason": "stop", "message": {"content": x}}]}
+            for x in ("〖待翻译文本〗多余说明", "可行。")
+        ]
+        result = _infer(model, "It works.", {}, None, 3.0)
+        self.assertEqual(result["text"], "可行。")
+        self.assertEqual(model.create_chat_completion.call_count, 2)
+
+    def test_speech_normalization(self):
+        self.assertEqual(spoken("运行demo.py。"), "运行 demo 点 P Y。")
+        self.assertIn("百分之12.5", spoken("增加12.5%。"))
+        self.assertIn("V S Code", spoken("用VS Code写。"))
+        self.assertIn("C S 60", spoken("打开CS60。"))
