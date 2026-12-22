@@ -1,0 +1,14 @@
+/.venv*/
+/work/
+/models/
+*.egg-info/
+__pycache__/
+*.pyc
+*.localdub/
+/examples/*
+!/examples/README.md
+/vendor/
+/.tools/
+/.cache/
+
+/jobs/

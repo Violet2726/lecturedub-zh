@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if [[ ! -x "$ROOT/.venv/bin/python" ]]; then
+    echo "请先进入项目目录执行 ./install.sh" >&2
+    exit 1
+fi
+unset PYTHONPATH PYTHONHOME
+export PYTHONNOUSERSITE=1
+exec "$ROOT/.venv/bin/python" -u "$ROOT/main.py" "$@"

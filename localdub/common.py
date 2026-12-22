@@ -1,0 +1,152 @@
+"""Small, dependency-free IO helpers shared by the controller and workers."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = ROOT / "models"
+TOOLS = ROOT / ".tools" / "bin"
+SR = 24000
+
+
+class DubError(Exception):
+    """Actionable failure, suitable for display by the CLI."""
+
+
+def digest(*items) -> str:
+    raw = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def sha(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def read(path: Path, default=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeError):
+        return default
+
+
+@contextmanager
+def atomic(path: Path):
+    """Leave the old version intact on failure, even for large media."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".ld-", suffix=path.suffix, dir=path.parent)
+    os.close(fd)
+    part = Path(name)
+    try:
+        yield part
+        if not part.stat().st_size:
+            raise DubError(f"生成的文件为空 {path}")
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def write_text(path: Path, data: str):
+    with atomic(path) as tmp:
+        tmp.write_text(data, encoding="utf-8")
+
+
+def write(path: Path, obj):
+    write_text(path, json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+
+
+def record(path: Path) -> dict:
+    return {"bytes": path.stat().st_size, "sha256": sha(path)}
+
+
+def valid(path: Path, info, *, full=True) -> bool:
+    return bool(info and path.is_file() and path.stat().st_size == info.get("bytes")
+                and info["bytes"] > 0 and (not full or sha(path) == info.get("sha256")))
+
+
+def command(args, data=None) -> bytes:
+    argv = [str(arg) for arg in args]
+    proc = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          check=False, stdin=None if data is not None else subprocess.DEVNULL)
+    if proc.returncode:
+        msg = proc.stderr.decode("utf-8", errors="replace")[-2000:]
+        raise DubError(f"{Path(argv[0]).name} 退出码 {proc.returncode}\n{msg}")
+    return proc.stdout
+
+
+def ff(*args, data=None) -> bytes:
+    return command([TOOLS / "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+                    "-xerror", "-y", *args], data)
+
+
+def probe(path: Path) -> dict:
+    return json.loads(command([TOOLS / "ffprobe", "-v", "error", "-protocol_whitelist",
+                               "file,pipe", "-show_format", "-show_streams", "-of", "json", path]))
+
+
+def source_info(path: Path) -> dict:
+    meta = probe(path)
+    vid = next((s for s in meta["streams"] if s["codec_type"] == "video" and
+                not s.get("disposition", {}).get("attached_pic")), None)
+    aud = next((s for s in meta["streams"] if s["codec_type"] == "audio"), None)
+    if not vid or not aud:
+        raise DubError("输入必须有视频和音频流。")
+    length = float(vid.get("duration") or meta["format"].get("duration") or 0)
+    if not 0 < length < float("inf"):
+        raise DubError("未能读取视频时长。请用 FFmpeg 重新封装后重试。")
+    v0 = float(vid.get("start_time") or 0)
+    a0 = float(aud.get("start_time") or 0)
+    return dict(duration=round(length * 1000), video=vid["index"], audio=aud["index"],
+                codec=vid["codec_name"], offset=round((a0 - v0) * 1000),
+                width=vid["width"], height=vid["height"])
+
+
+def progress(label, i, total, detail=""):
+    if total < 26 or i <= 1 or i % 5 == 0 or i == total:
+        print(f"  {label} {i}/{total} {detail}", flush=True)
+
+
+class Job:
+    def __init__(self, config: dict):
+        self.cfg = config
+        self.source = Path(config["input"])
+        self.path = Path(config["output"])
+        self.run = Path(config["run"])
+        self.cache = self.path / ".cache"
+        self.cache.mkdir(exist_ok=True)
+        self.info = config["media"]
+        self.duration = self.info["duration"]
+        self.en = self.path / "en.srt"
+        self.zh = self.path / "zh.srt"
+        self.voice = self.cache / "voice.wav"
+        self.music = self.cache / "background.flac"
+        self.reference = self.cache / "reference.wav"
+        self.asr_wav = self.cache / "speech16.wav"
+        self.mp4 = self.path / "dubbed.mp4"
+
+    def cache_dir(self, name):
+        path = self.cache / name
+        path.mkdir(exist_ok=True, parents=True)
+        return path
+
+    def save_user_file(self, path: Path, data: str):
+        if path.exists():
+            if path.read_bytes() == data.encode("utf-8"):
+                return
+            backup = self.run / ("previous-" + path.name)
+            if not backup.exists():
+                backup.write_bytes(path.read_bytes())
+        write_text(path, data)
+
+
+def cuda_stats():
+    import torch
+    torch.cuda.synchronize()
+    return {"torch_allocated_mib": round(torch.cuda.max_memory_allocated() / 2**20, 1),
+            "torch_reserved_mib": round(torch.cuda.max_memory_reserved() / 2**20, 1)}
