@@ -3,13 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localdub.common import AUDIO_THREADS, MODELS, SR, Job, DubError, ff, probe, read, sha, write
+from localdub.common import (
+    ROOT,
+    AUDIO_THREADS,
+    MODELS,
+    SR,
+    Job,
+    DubError,
+    ff,
+    probe,
+    read,
+    sha,
+    write,
+)
 from localdub.offline import local_environment, deny_ip
 from localdub.subtitles import compact, parse_srt, parse_time, read_srt
 
@@ -362,9 +375,14 @@ if __name__ == "__main__":
     args = p.parse_args()
     local_environment()
     deny_ip()
-    job = open_job(args.job.resolve())
-    data = verify(job, args.example)
-    if args.speaker:
-        data["voice_similarity"] = speaker_similarity(job)
-    write(job.path / "verification.json", data)
-    print(json.dumps(data, ensure_ascii=False, indent=2))
+    with (ROOT / "work/dub.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("另一任务正在使用本项目，请等它结束。")
+        job = open_job(args.job.resolve())
+        data = verify(job, args.example)
+        if args.speaker:
+            data["voice_similarity"] = speaker_similarity(job)
+        write(job.path / "verification.json", data)
+        print(json.dumps(data, ensure_ascii=False, indent=2))

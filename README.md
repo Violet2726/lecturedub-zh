@@ -95,7 +95,7 @@ cd /home/violet/projects/localdub
 | 英语识别 | NVIDIA Parakeet TDT 0.6B v3，sherpa-onnx | GPU 混合精度编码器，解码器和联合网络为 INT8。按低能量间隔切块，结合词元时间、标点与停顿分句。 |
 | 翻译 | Tencent Hy-MT3 1.8B Q4_K_M，llama.cpp | 优先 GPU。将跨字幕分句的原句按标签一起翻译，核对标签数量、顺序和非空内容，必要时逐句重译。 |
 | 配音 | Qwen3-TTS 12Hz 0.6B Base，faster-qwen3-tts | GPU，BF16、单句串行、静态缓存、每次解码 48 帧并保留上下文。 |
-| 回听 | SenseVoice | 大批量用 GPU 混合精度，小批量用 CPU INT8。根据中文读音差异标出可疑条目。疑难句在新的 TTS 进程重读，再用独立进程复核。 |
+| 回听 | SenseVoice（WSYue-ASR 导出） | 大批量用 GPU 混合精度，小批量用 CPU INT8。根据中文读音差异标出可疑条目。疑难句在新的 TTS 进程重读，再用独立进程复核。 |
 | 合成 | FFmpeg Rubber Band、AAC、mov_text | 保持音高调整句长，按绝对采样位置混音。兼容时复制视频流。需要转码时按顺序尝试 NVDEC 与 NVENC、仅 NVENC、软件 H.264。 |
 
 不限制系统或其他任务。程序自身以 nice +5 运行，常用音频运算按机器资源最多使用 4 个线程，CPU 识别、翻译或软件编码最多 6 个工作线程。GPU 库还会自行创建辅助线程。
@@ -121,9 +121,10 @@ cd /home/violet/projects/localdub
 ./dub examples/ten-minutes.mp4 -o examples/ten-minutes
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python scripts/verify.py examples/one-minute --example one-minute --speaker
+.venv/bin/python scripts/verify_mix.py examples/one-minute
 ```
 
-详见 [样例与许可](examples/README.md)、[决策和进度](DECISIONS.md)、[上游模型和转换说明](MODELS.md) 及 [测试记录](BENCHMARKS.md)。若在新安装中需要可选的音色比较权重，联网准备时执行 `.venv/bin/python scripts/assets.py --groups evaluation`。验证其他视频时去掉 `--example`。官方英文参考字幕仅供样例事后评测，普通视频不需要参考字幕。
+详见 [样例与许可](examples/README.md)、[决策和进度](DECISIONS.md)、[上游模型和转换说明](MODELS.md) 及 [测试记录](BENCHMARKS.md)。若在新安装中需要可选的音色比较权重，联网准备时执行 `.venv/bin/python scripts/assets.py --groups evaluation`。验证其他视频时去掉 `--example`。官方英文参考字幕仅供样例事后评测，普通视频不需要参考字幕。额外的 `scripts/verify_mix.py` 直接回听成片里的第一条音轨，以 `mix-check.json` 保存结果，不改动成片。它与配音程序共用进程锁，不要同时启动。
 
 - 单一参考音色贯穿整片。不同说话人、重叠讲话、唱歌及重音乐场景可能出现误识别、串音或残留英文。
 - 时间同步以句子为单位，不做口型重绘。中英文时长差异较大时可能语速较快或句尾留白。请优先复核 `review.json` 的 `review` 行号。
