@@ -11,13 +11,15 @@ cd /home/violet/projects/localdub
 ./dub "/mnt/d/Videos/talk.mp4"
 ```
 
-也可以直接从 Windows PowerShell 运行。
+也可以直接从 Windows PowerShell 运行。可直接复制 Windows 盘符路径，在命令中用单引号括起来。
 
 ```powershell
-wsl.exe -d Ubuntu-24.04 --cd /home/violet/projects/localdub -- ./dub '/mnt/d/Videos/talk.mp4'
+wsl.exe -d Ubuntu-24.04 --cd /home/violet/projects/localdub --exec ./dub 'D:\Videos\talk.mp4'
 ```
 
-完成后终端会打印视频、字幕和统计文件的绝对路径。默认写入项目的 `jobs/视频名-指纹前8位/`。在资源管理器地址栏输入 `\\wsl.localhost\Ubuntu-24.04\home\violet\projects\localdub\jobs` 即可打开。`-o` 可以指定一个新的任务目录，建议用 WSL 的 Linux 文件系统保存中间缓存。
+在当前电脑上也可以把一个本地视频拖到 `LocalDub.cmd` 上。它调用固定路径下的 WSL 项目，转换不依赖 Windows Python。其他电脑请按实际发行版和项目路径修改此启动文件。
+
+完成后终端会打印视频、字幕和统计文件的绝对路径，以及资源管理器可打开的任务目录。默认写入项目的 `jobs/视频名-指纹前8位/`。在资源管理器地址栏输入 `\\wsl.localhost\Ubuntu-24.04\home\violet\projects\localdub\jobs` 即可打开。`-o` 可以指定一个新的任务目录，建议用 WSL 的 Linux 文件系统保存中间缓存。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -54,6 +56,7 @@ wsl.exe -d Ubuntu-24.04 --cd /home/violet/projects/localdub -- ./dub '/mnt/d/Vid
 | `--no-separate` | 适用于只有人声的干净录制。跳过分离，成片中不混入原背景音。 |
 | `--bg-db -8` | 降低分离后的背景声，默认 -4 dB。原声泄漏明显时可以进一步降低。 |
 | `--voice auto` | 默认。先用带逐字稿的参考音频克隆，回听差异大的句子改用纯音色特征重试。自备无逐字稿音频时使用纯音色特征。 |
+| `--speech-device auto` | 默认 GPU 识别英语和批量回听，少于 60 条的回听批次用 CPU。传 `cpu` 或 `cuda` 可固定设备。 |
 | `--mt-device auto` | 自动尝试 GPU 翻译，加载失败后换独立 CPU 进程。传 `cpu` 或 `cuda` 可固定设备。 |
 | `--voice xvector` | 仅提取说话人音色特征，跨语言时较少带入参考片段的词音。 |
 | `--voice icl` | 同时使用英文参考音频和逐字稿，可影响口音和语调。 |
@@ -66,7 +69,7 @@ wsl.exe -d Ubuntu-24.04 --cd /home/violet/projects/localdub -- ./dub '/mnt/d/Vid
 
 ## 安装与离线检查
 
-当前项目已独立安装。在新副本中需要 Python 3.12 和 venv、curl、dpkg-deb、libseccomp2、可用的 WSL CUDA 环境和匹配的 Windows 驱动。先确认 WSL 能运行 `nvidia-smi`。安装过程不使用 sudo，不更改驱动。建议至少预留 25 GB 可用空间，另为视频和中间音频留空间。
+当前项目已独立安装。在新副本中需要 Python 3.12 和 venv、curl、dpkg-deb、libseccomp2、可用的 WSL CUDA 环境和匹配的 Windows 驱动。先确认 WSL 能运行 `nvidia-smi`。安装过程不使用 sudo，不更改驱动。建议至少预留 28 GB 可用空间，另为视频和中间音频留空间。
 
 ```bash
 cd /home/violet/projects/localdub
@@ -76,7 +79,9 @@ cd /home/violet/projects/localdub
 
 `--cn` 优先使用国内镜像，也可直接执行 `./install.sh`。首次安装需要网络获取开源依赖和权重。大文件续传后核对 SHA-256，网络中断时重新执行安装命令。安装器把依赖放在 `.venv`，FFmpeg、ffprobe、SoX 放在 `.tools`，模型放在 `models`。`assets.lock.json` 固定模型、CUDA 轮包和工具的来源及校验值。`requirements.lock` 记录其余 Python 库的精确版本。`vendor/` 和 `work/wheels/` 保存已下载的安装文件。FFmpeg 使用带 Rubber Band 的 Linux 构建，若上游移除旧构建，保留已有的 `vendor/ffmpeg.tar.xz` 便于恢复安装。
 
-默认安装 PyTorch 2.8.0 的 CUDA 12.8 wheel。翻译单独使用项目内的 ggml CUDA 13.0 库，仅在翻译进程中加载。它们和驱动是不同组件。新机器若不希望下载约 1.32 GB 的可选翻译加速文件，用 `LOCALDUB_CPU_MT=1 ./install.sh --cn`，仍然可以用显卡分离和配音。
+默认安装 PyTorch 2.8.0 的 CUDA 12.8 wheel。语音识别使用与之配套的 CUDA 12 和 cuDNN 9，在安装时将现有 INT8 权重转换成适合 GPU 的混合精度计算图。增加约 1.73 GB 本地文件，原始 INT8 模型保留作 CPU 回退。新安装选择 `LOCALDUB_CPU_SPEECH=1 ./install.sh --cn` 可跳过 411 MB 的语音加速下载和转换。翻译单独使用项目内的 ggml CUDA 13.0 库，仅在翻译进程中加载。它们和驱动是不同组件。新机器若不希望下载约 1.32 GB 的可选翻译加速文件，用 `LOCALDUB_CPU_MT=1 ./install.sh --cn`，仍然可以用显卡分离和配音。
+
+下载清单含 51 项共 10.62 GB（十进制，包含 4.86 GB 模型、加速组件和 28 MB 的可选音色评估模型），另计 Python 小依赖、测试视频和断线重试。安装缓存与解压文件占用的磁盘空间大于网络下载量。
 
 安装后无需启动服务、无需激活环境或提供密钥。`./dub` 仅使用本地路径，设置离线环境变量，并通过 libseccomp 在本次进程及子进程中禁用 IPv4/IPv6 套接字。每个工作进程都校验该限制。它不更改系统防火墙或其他应用的联网状态。
 
@@ -85,11 +90,13 @@ cd /home/violet/projects/localdub
 | 阶段 | 本地实现 | 资源控制 |
 | --- | --- | --- |
 | 音频 | FFmpeg，HTDemucs | GPU 每次仅处理一个推理窗口。分离缓存每 45 秒保存，块边缘带上下文。 |
-| 英语识别 | NVIDIA Parakeet TDT 0.6B v3，sherpa-onnx INT8 | CPU，按低能量间隔切块，结合词元时间、标点与停顿分句。 |
+| 英语识别 | NVIDIA Parakeet TDT 0.6B v3，sherpa-onnx | GPU 混合精度编码器，解码器和联合网络为 INT8。按低能量间隔切块，结合词元时间、标点与停顿分句。 |
 | 翻译 | Tencent Hy-MT3 1.8B Q4_K_M，llama.cpp | 优先 GPU。将跨字幕分句的原句按标签一起翻译，核对标签数量、顺序和非空内容，必要时逐句重译。 |
 | 配音 | Qwen3-TTS 12Hz 0.6B Base，faster-qwen3-tts | GPU，BF16、单句串行、静态缓存、每次解码 48 帧并保留上下文。 |
-| 回听 | SenseVoice INT8 | CPU，根据中文读音差异标出可疑条目。疑难句在新的 TTS 进程重读，再用独立进程复核。 |
-| 合成 | FFmpeg Rubber Band、AAC、mov_text | 保持音高调整句长，按绝对采样位置混音。兼容时复制视频流，必要时转成 H.264。 |
+| 回听 | SenseVoice | 大批量用 GPU 混合精度，小批量用 CPU INT8。根据中文读音差异标出可疑条目。疑难句在新的 TTS 进程重读，再用独立进程复核。 |
+| 合成 | FFmpeg Rubber Band、AAC、mov_text | 保持音高调整句长，按绝对采样位置混音。兼容时复制视频流。需要转码时按顺序尝试 NVDEC 与 NVENC、仅 NVENC、软件 H.264。 |
+
+不限制系统或其他任务。程序自身以 nice +5 运行，常用音频运算按机器资源最多使用 4 个线程，CPU 识别、翻译或软件编码最多 6 个工作线程。GPU 库还会自行创建辅助线程。
 
 同一项目用进程锁限制并发。控制进程不加载模型。上一阶段工作进程退出后才启动下一阶段，避免同时占用显存。采样间隔约 100 毫秒，整卡数据包含桌面和其他程序，可能漏掉更短的峰值。整卡数字包含本机约 134 MiB 驱动预留。PyTorch 步骤另记最大分配和保留显存。
 

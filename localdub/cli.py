@@ -16,6 +16,7 @@ from . import __version__, speech_backend as speech
 from .common import THREADS, ROOT, TOOLS, DubError, Job, read, sha, source_info, write
 from .gpu import Gpu
 from .mt_backend import CUDA_LIBS, present
+from .paths import local_path, explorer_path
 from .offline import deny_ip, local_environment
 
 LABELS = {
@@ -75,7 +76,9 @@ def parser():
 
 
 def finalize_config(args):
-    src = args.input.expanduser().resolve()
+    for name in ("input", "output", "reference", "glossary"):
+        setattr(args, name, local_path(getattr(args, name)))
+    src = args.input.resolve()
     if not src.is_file():
         raise DubError(f"找不到视频 {src}")
     if not -90 <= args.bg_db <= 6:
@@ -127,6 +130,7 @@ def finalize_config(args):
         "sha256": fingerprint,
         "media": media,
         "glossary": glossary,
+        "auto_glossary": args.glossary is None,
         "reference": str(args.reference.resolve()) if args.reference else None,
         "version": __version__,
         "controller_pid": os.getpid(),
@@ -273,6 +277,8 @@ def orchestrate(job, t0):
         else:
             info["status"] = "complete"
             print(f"视频 {job.mp4}\n字幕 {job.zh}\n校对 {job.path / 'review.html'}")
+            if folder := explorer_path(job.path):
+                print(f"在 Windows 资源管理器打开 {folder}")
     except KeyboardInterrupt:
         info["status"] = "interrupted"
         raise

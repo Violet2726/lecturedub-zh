@@ -159,6 +159,42 @@ def describe(values, digits=2):
     }
 
 
+def mix_sync(timeline, pcm, lines):
+    """Locate each isolated voice window in decoded AAC via cross-correlation.
+
+    This measures the mux/mix offset, separate from translation, speech onset
+    and raw ASR timing. The isolated wave is 24 kHz, the stereo mix is 48 kHz.
+    """
+    import numpy as np
+    from scipy.signal import correlate
+
+    margin = SR // 3
+    # Decimate the downmix for matching only. No resampling phase offset.
+    mono = pcm.reshape(-1, 2)[::2].mean(axis=1)
+    mono = np.pad(mono, (margin, margin + max(0, len(timeline) - len(mono))))
+    offsets, scores = [], []
+    for row in lines:
+        start = row["start"] * (SR // 1000)
+        end = min(row["speech_end"] * (SR // 1000), len(timeline))
+        # Center a bounded excerpt in the spoken interval.
+        center = (start + end) // 2
+        start, end = max(start, center - SR), min(end, center + SR)
+        ref = timeline[start:end]
+        search = mono[start : end + 2 * margin]
+        cc = correlate(search, ref, mode="valid", method="fft")
+        index = int(np.argmax(cc))
+        aligned = search[index : index + len(ref)]
+        similarity = cc[index] / max(1e-9, float(np.linalg.norm(ref) * np.linalg.norm(aligned)))
+        offsets.append(1000 * (index - margin) / SR)
+        scores.append(float(similarity))
+    return dict(
+        windows=len(offsets),
+        offset_ms=describe(offsets, 3),
+        abs_offset_ms=describe([abs(x) for x in offsets], 3),
+        normalized_correlation=describe(scores, 4),
+    )
+
+
 def verify(job, example=None):
     import numpy as np
     import soundfile as sf
@@ -227,6 +263,7 @@ def verify(job, example=None):
     )
     result.update(
         full_decode=True,
+        decoded_mix_sync=mix_sync(timeline, pcm, report["lines"]),
         video_payload_identical=video_hash(job.source) == video_hash(job.mp4),
         video_s=float(video["duration"]),
         audio_s=float(audio["duration"]),
@@ -249,11 +286,12 @@ def verify(job, example=None):
         sha256={"video": sha(job.mp4), "zh_srt": sha(job.zh), "source": sha(job.source)},
     )
     if example and (
-        len(en) != len(zh)
+        result["decoded_mix_sync"]["abs_offset_ms"]["p95"] > 40
+        or len(en) != len(zh)
         or abs(result["video_s"] - job.duration / 1000) > 0.04
         or abs(result["audio_s"] - job.duration / 1000) > 0.04
     ):
-        raise DubError("示例时长或中英文覆盖检查未通过。")
+        raise DubError("示例混音同步、时长或中英文覆盖检查未通过。")
     return result
 
 
