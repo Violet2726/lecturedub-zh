@@ -83,7 +83,17 @@ def _assess(job, rows):
         key = digest(VERSION, info["audio"], item["spoken"], speech.device())
         path = folder / (key + ".json")
         result = read(path, {})
-        if result.get("key") != key:
+        # When an edit takes an auto batch across the CPU/CUDA size
+        # threshold, the previous reading of identical audio remains valid.
+        # Explicit device requests still use that device's own cache.
+        accepted_key = key
+        if result.get("key") != key and job.cfg.get("speech_device") == "auto":
+            other = "cuda" if speech.device() == "cpu" else "cpu"
+            previous = digest(VERSION, info["audio"], item["spoken"], other)
+            saved = read(folder / (previous + ".json"), {})
+            if saved.get("key") == previous:
+                result, accepted_key = saved, previous
+        if result.get("key") != accepted_key:
             if recognizer is None:
                 recognizer = _recognizer()
             result = _listen(recognizer, wav(job, item), item["spoken"])

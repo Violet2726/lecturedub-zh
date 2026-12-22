@@ -39,6 +39,56 @@ class Media(unittest.TestCase):
             peak = np.argmax(np.abs(np.fft.rfft(y))) * SR / len(y)
             self.assertLess(abs(peak - 260), 2.0)
 
+    def test_transcode_non_mp4_stream(self):
+        (ROOT / "work/tmp").mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as folder:
+            root = Path(folder)
+            source = root / "sample.mkv"
+            ff(
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=480x270:rate=25:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=200:duration=2",
+                "-c:v",
+                "mpeg2video",
+                "-threads:v",
+                2,
+                "-c:a",
+                "pcm_s16le",
+                source,
+            )
+            settings = source_info(source)
+            job = Job(
+                dict(
+                    input=str(source),
+                    sha256=record(source)["sha256"],
+                    output=folder,
+                    run=folder,
+                    media=settings,
+                    no_separate=True,
+                    keep_original=False,
+                    bg_db=-4,
+                )
+            )
+            c = Cue(100, job.duration - 50, "转码测试。")
+            job.zh.write_text(srt([c]))
+            write(job.run / "selected.json", [c.json()])
+            write(job.cache / "separate.json", {"key": "test"})
+            sf.write(
+                job.cache / "mandarin.wav",
+                np.sin(2 * np.pi * 380 * np.arange(job.duration * 24) / SR) * 0.1,
+                SR,
+            )
+            result = mux(job)
+            self.assertFalse(result["copied_video"])
+            self.assertIn(result["backend"], ("nvdec+nvenc", "nvenc", "libx264"))
+            self.assertEqual(result["media"]["codec"], "h264")
+            ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-")
+
     def test_mux_and_repair(self):
         (ROOT / "work" / "tmp").mkdir(exist_ok=True, parents=True)
         tmp = tempfile.TemporaryDirectory(dir=ROOT / "work" / "tmp", prefix="中文 空格 ")
