@@ -17,13 +17,13 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
-from lecturedub_zh.common import ROOT, DubError, ff, read, sha, write
+from lecturedub_zh.common import ROOT, DubError, read, sha, write
 from lecturedub_zh.offline import local_environment, deny_ip, verify_offline
 from lecturedub_zh.subtitles import read_srt
 
 
 def check(folder):
-    import numpy as np
+    from scripts.verify import audio_windows
     from lecturedub_zh.quality import compare, transcribe
 
     start = time.monotonic()
@@ -37,29 +37,11 @@ def check(folder):
         (r["start"], r["end"], r["chinese"]) for r in rows
     ]:
         raise DubError("字幕与合成时的版本不同，请先重新运行配音。")
-    pcm = np.frombuffer(
-        ff(
-            "-protocol_whitelist",
-            "file,pipe",
-            "-i",
-            path,
-            "-map",
-            "0:a:0",
-            "-ac",
-            1,
-            "-ar",
-            16000,
-            "-f",
-            "f32le",
-            "pipe:1",
-        ),
-        dtype="<f4",
-    )
+    windows = audio_windows(path, ((r["start"] * 16, r["speech_end"] * 16) for r in rows))
     recognizer = speech_backend.model()
     result = []
-    for i, line in enumerate(rows, 1):
-        first, last = line["start"] * 16, line["speech_end"] * 16
-        info = compare(line["spoken"], transcribe(recognizer, pcm[first:last]))
+    for i, (line, audio) in enumerate(zip(rows, windows, strict=True), 1):
+        info = compare(line["spoken"], transcribe(recognizer, audio))
         result.append(dict(index=i, text=line["spoken"], **info))
         if i % 20 == 0 or i == len(rows):
             print("成片回听", i, "/", len(rows), flush=True)

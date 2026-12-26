@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .common import Job, DubError, digest, progress, read, write
+from .common import Job, DubError, digest, progress, read, samples, write
 from . import speech_backend as speech
 from .subtitles import read_srt, sentences, srt
 
@@ -20,7 +20,7 @@ def time_ranges(audio, seconds=270):
     while len(audio) - start > RATE * (seconds + 70):
         a, b = start + (seconds - 15) * RATE, start + (seconds + 15) * RATE
         step = RATE // 100
-        window = audio[a:b].reshape(-1, step)
+        window = samples(audio, a, b).reshape(-1, step)
         energy = np.mean(window**2, axis=1)
         # Choose a quiet 220 ms interval. In continuous speech, prefer the
         # shortest low-energy gap near the centre to avoid splitting syllables.
@@ -74,7 +74,7 @@ def trim_word_pauses(audio, words):
         if word["end"] - word["start"] < 850:
             continue
         a, b = word["start"] * 16, word["end"] * 16
-        x = audio[a:b]
+        x = samples(audio, a, b)
         if len(x) < step * 80:
             continue
         rms = np.sqrt(np.mean(x[: len(x) // step * step].reshape(-1, step) ** 2, axis=1))
@@ -100,29 +100,30 @@ def _recognize(job, key):
     import soundfile as sf
     import numpy as np
 
-    audio, rate = sf.read(job.asr_wav, dtype="float32")
-    if rate != RATE or audio.ndim != 1:
-        raise DubError("识别音轨格式应为单声道 16 kHz。")
     folder = job.cache_dir("asr")
-    intervals = list(time_ranges(audio))
     words, model, count = [], None, 0
-    for idx, (a, b) in enumerate(intervals):
-        tag = folder / f"{idx:04d}.json"
-        info = read(tag, {})
-        cut = digest(key, int(a), int(b), speech.device())
-        if info.get("key") != cut or not isinstance(info.get("words"), list):
-            part = audio[a:b]
-            chunk = []
-            if np.max(np.abs(part), initial=0) > 0.0004:
-                if model is None:
-                    model = speech.model()
-                chunk = _decode(model, part, a, b)
-            info = {"key": cut, "words": chunk}
-            write(tag, info)
-            count += 1
-        words.extend(info["words"])
-        progress("识别块", idx + 1, len(intervals))
-    trim_word_pauses(audio, words)
+    with sf.SoundFile(job.asr_wav) as audio:
+        if audio.samplerate != RATE or audio.channels != 1:
+            raise DubError("识别音轨格式应为单声道 16 kHz。")
+        intervals = list(time_ranges(audio))
+        for idx, (a, b) in enumerate(intervals):
+            tag = folder / f"{idx:04d}.json"
+            info = read(tag, {})
+            cut = digest(key, int(a), int(b), speech.device())
+            chunk = info.get("words") if isinstance(info, dict) else None
+            if not isinstance(chunk, list) or info.get("digest") != digest(cut, chunk):
+                part = samples(audio, a, b)
+                chunk = []
+                if max(np.max(part, initial=0), -np.min(part, initial=0)) > 0.0004:
+                    if model is None:
+                        model = speech.model()
+                    chunk = _decode(model, part, a, b)
+                del part
+                write(tag, {"digest": digest(cut, chunk), "words": chunk})
+                count += 1
+            words.extend(chunk)
+            progress("识别块", idx + 1, len(intervals))
+        trim_word_pauses(audio, words)
     return words, count
 
 

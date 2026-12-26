@@ -145,6 +145,104 @@ class Media(unittest.TestCase):
                 with self.subTest(tag=tag), self.assertRaisesRegex(DubError, "en .*实帧"):
                     render(script.replace(",EN,,0,0,0,,{", ",EN,,0,0,0,,{" + tag), background)
 
+    def test_many_caption_anchors_do_not_exceed_the_filter_parser_depth(self):
+        from scripts.verify import _selector
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "anchors.vf"
+            ids = range(0, 660, 2)
+            path.write_text("select='" + _selector(ids) + "'")
+            result = ff(
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=16x16:r=30:d=22",
+                "-/vf",
+                path,
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            )
+            expected = ff(
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=16x16:r=30:d=22",
+                "-vf",
+                "select='not(mod(n,2))'",
+                "-fps_mode",
+                "passthrough",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            )
+            self.assertEqual(len(result), 16 * 16 * len(ids))
+            self.assertEqual(result, expected)
+
+    def test_audio_windows_overlap_skip_and_run_past_the_final_frame(self):
+        from lecturedub_zh.common import DubError
+        from scripts.verify import audio_windows
+
+        rate = 16000
+        source = np.random.default_rng(6).normal(0, 0.1, (rate * 9, 2)).astype("float32")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "speech.wav"
+            sf.write(path, source, rate, subtype="FLOAT")
+            ranges = [(-20, 20), (-10, 100), (10, 200), (rate * 8, rate * 9 + 11)]
+            levels = {}
+            blocks = list(audio_windows(path, ranges, channels=2, levels=levels))
+            expected = np.pad(source, ((20, 11), (0, 0)))
+            for block, (start, end) in zip(blocks, ranges, strict=True):
+                np.testing.assert_array_equal(block, expected[start + 20 : end + 20])
+            self.assertAlmostEqual(levels["peak"], float(np.max(np.abs(source))))
+            self.assertAlmostEqual(
+                levels["dbfs"], 10 * np.log10(np.mean(source**2, dtype="float64")), 6
+            )
+            with self.assertRaisesRegex(DubError, "提前结束"):
+                list(audio_windows(path, [(0, rate * 10)]))
+            with self.assertRaisesRegex(DubError, "时间窗"):
+                list(audio_windows(path, [(3000, 4500), (2500, 2700)]))
+
+    def test_long_asr_reads_blocks_and_checks_caches(self):
+        from lecturedub_zh.recognize import _recognize
+        from lecturedub_zh.common import read
+
+        rate = 16000
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="none", run=tmp, output=tmp, media={"duration": 720000}))
+            with sf.SoundFile(job.asr_wav, "w", rate, 1, subtype="PCM_16") as audio:
+                audio.seek(720 * rate - 1)
+                audio.write(np.zeros(1, dtype="float32"))
+            original = sf.SoundFile.read
+            sizes = []
+
+            def tracked(handle, frames=-1, *args, **kwargs):
+                self.assertTrue(0 < frames <= 340 * rate)
+                sizes.append(frames)
+                return original(handle, frames, *args, **kwargs)
+
+            with (
+                patch("soundfile.SoundFile.read", tracked),
+                patch("lecturedub_zh.speech_backend.model", side_effect=AssertionError),
+            ):
+                self.assertEqual(_recognize(job, "recording"), ([], 3))
+                self.assertEqual(sum(n > 30 * rate for n in sizes), 3)
+                sizes.clear()
+                self.assertEqual(_recognize(job, "recording"), ([], 0))
+                self.assertEqual(sizes, [30 * rate] * 2)
+                part = job.cache / "asr/0001.json"
+                write(
+                    part,
+                    {**read(part), "words": [{"text": "bogus", "start": 310000, "end": 311000}]},
+                )
+                self.assertEqual(_recognize(job, "recording"), ([], 1))
+
     def test_detect_real_mix_delay(self):
         rng = np.random.default_rng(45)
         source = np.zeros(4 * SR, dtype="float32")

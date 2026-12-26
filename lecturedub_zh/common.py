@@ -25,6 +25,10 @@ class DubError(Exception):
     """Actionable failure, suitable for display by the CLI."""
 
 
+class CommandError(DubError):
+    """An external program exited unsuccessfully, as distinct from a failed media check."""
+
+
 def digest(*items) -> str:
     raw = json.dumps(items, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -94,31 +98,58 @@ def command(args, data=None, *, cwd=None) -> bytes:
     )
     if proc.returncode:
         msg = proc.stderr.decode("utf-8", errors="replace")[-2000:]
-        raise DubError(f"{Path(argv[0]).name} 退出码 {proc.returncode}\n{msg}")
+        raise CommandError(f"{Path(argv[0]).name} 退出码 {proc.returncode}\n{msg}")
     return proc.stdout
 
 
+def _ffmpeg_args(args):
+    return [
+        TOOLS / "ffmpeg",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-xerror",
+        "-filter_threads",
+        AUDIO_THREADS,
+        "-filter_complex_threads",
+        AUDIO_THREADS,
+        "-threads",
+        AUDIO_THREADS,
+        "-y",
+        *args,
+    ]
+
+
 def ff(*args, data=None, cwd=None) -> bytes:
-    return command(
-        [
-            TOOLS / "ffmpeg",
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-xerror",
-            "-filter_threads",
-            AUDIO_THREADS,
-            "-filter_complex_threads",
-            AUDIO_THREADS,
-            "-threads",
-            AUDIO_THREADS,
-            "-y",
-            *args,
-        ],
-        data,
-        cwd=cwd,
-    )
+    return command(_ffmpeg_args(args), data, cwd=cwd)
+
+
+@contextmanager
+def ff_stream(*args, cwd=None):
+    """Stream a raw FFmpeg output without buffering the whole track or blocking on stderr."""
+    with (
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(
+            [str(arg) for arg in _ffmpeg_args(args)],
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+        ) as proc,
+    ):
+        try:
+            yield proc.stdout
+            # Read through EOF so -xerror still checks data beyond the last requested cue.
+            while proc.stdout.read(1 << 20):
+                pass
+            if proc.wait():
+                errors.seek(max(0, errors.tell() - 2000))
+                detail = errors.read().decode("utf-8", "replace")
+                raise CommandError(f"ffmpeg 退出码 {proc.returncode}\n{detail}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
 def probe(path: Path) -> dict:
@@ -200,6 +231,14 @@ def source_info(path: Path) -> dict:
         width=vid["width"],
         height=vid["height"],
     )
+
+
+def samples(audio, start, end):
+    """Read a half-open frame interval from an array or an open SoundFile."""
+    if not hasattr(audio, "seek"):
+        return audio[start:end]
+    audio.seek(start)
+    return audio.read(end - start, dtype="float32")
 
 
 def progress(label, i, total, detail=""):
