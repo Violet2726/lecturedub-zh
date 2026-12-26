@@ -73,6 +73,34 @@ class Bilingual(unittest.TestCase):
             self.assertFalse(x.zh.startswith(("。", "，")))
         self.assertEqual(ass(layout, pages)[1], 2)
 
+    def test_caption_anchors_require_the_full_matching_source(self):
+        layout = Layout(16 / 9)
+        # A caption carries one start even when its text contains several words.
+        en = [
+            Cue(
+                0,
+                8000,
+                "Read this line and check that both values match before you send either result to the other computer.",
+            )
+        ]
+        zh = [Cue(0, 8000, "请读这一行，确认两个数值相等，然后再把结果发送给另一台计算机。")]
+        za, zb = "请读这一行，确认两个数值相等，", "然后再把结果发送给另一台计算机。"
+        ea, eb = en[0].text.split(" before ")
+        eb = "before " + eb
+        anchors = [dict(text=ea, start=0), dict(text=eb, start=4570)]
+        with patch.object(
+            layout,
+            "_choose_split",
+            side_effect=lambda p: (0, 0.5, za, zb, ea, eb) if p.en == en[0].text else None,
+        ):
+            self.assertEqual(layout.pages(zh, en, anchors)[0].end, 4570)
+            # Retain the same number of words, but change the second half.
+            anchors[1]["text"] = eb.replace("send", "save")
+            self.assertEqual(layout.pages(zh, en, anchors)[0].end, 4000)
+            anchors[1].update(text=eb, start=7000)
+            self.assertEqual(layout.pages(zh, en, anchors)[0].end, 4000)
+            self.assertEqual(layout.pages(zh, en, [dict(text=en[0].text, start=0)])[0].end, 4000)
+
     def test_position_rules_use_cue_number(self):
         pages = [
             Page(i * 2000, (i + 1) * 2000, "中国", "China", n) for i, n in enumerate([1, 2, 2, 3])

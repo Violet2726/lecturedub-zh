@@ -243,7 +243,7 @@ class Layout:
                     best = (score, 0.55 * re_ + 0.45 * rz, za, zb, ea, eb)
         return best
 
-    def split(self, p: Page, words=(), depth=0):
+    def split(self, p: Page, anchors=None, depth=0, offset=0):
         wide = max(self.widths(p.zh, p.en))
         if wide <= 1.115 or p.duration < 2800 or depth >= 5 or not p.zh or not p.en:
             return [p]
@@ -252,20 +252,16 @@ class Layout:
             return [p]
         _, fraction, za, zb, ea, eb = best
         middle = round(p.start + fraction * p.duration)
-        # Use an acoustic word boundary if it still fits the transcript.
-        i = len(ea.split())
-        if (
-            0 < i < len(words)
-            and clean_english(" ".join(w["text"] for w in words)) == p.en
-            and clean_english(" ".join(w["text"] for w in words[:i])) == ea
-        ):
-            boundary = words[i]["start"]
-            if abs(boundary - middle) < p.duration * 0.19:
-                middle = boundary
+        cut = offset + len("".join(ea.split()))
+        boundary = anchors.get(cut) if anchors else None
+        if boundary is not None and abs(boundary - middle) < p.duration * 0.19:
+            middle = boundary
         middle = max(p.start + 1250, min(p.end - 1250, middle))
         left = replace(p, end=middle, zh=za, en=ea)
         right = replace(p, start=middle, zh=zb, en=eb)
-        return self.split(left, words[:i], depth + 1) + self.split(right, words[i:], depth + 1)
+        return self.split(left, anchors, depth + 1, offset) + self.split(
+            right, anchors, depth + 1, cut
+        )
 
     def pages(self, zh, en, words=()):
         pages = []
@@ -276,7 +272,17 @@ class Layout:
             last = k
             while last < len(words) and words[last]["start"] < p.end:
                 last += 1
-            pages.extend(self.split(p, words[k:last]))
+            # An imported caption can contain many words but only one known
+            # start. Match the entire source before using any of its anchors.
+            pieces = words[k:last]
+            raw = " ".join(w["text"] for w in pieces)
+            anchors = {}
+            if raw == p.en or clean_english(raw) == p.en:
+                offset = 0
+                for piece in pieces:
+                    anchors[offset] = piece["start"]
+                    offset += len("".join(piece["text"].split()))
+            pages.extend(self.split(p, anchors))
         return pages
 
     def lines(self, text, lang):
@@ -653,8 +659,13 @@ def compose(job, zh):
     """Build one shared plan used for the final render and its offline checks."""
     layout = Layout(job.info["aspect"], job.info.get("display_height", job.info["height"]))
     en = read_srt(job.en, job.duration)
-    words = read(job.cache / "asr.json", {}).get("words", [])
-    pages = _avoid_text(layout.pages(zh, en, words), layout, _screen_text(job))
+    transcript = read(job.cache / "asr.json", {})
+    anchors = transcript.get("words") or transcript.get("submitted", [])
+    for entry in transcript.get("timing", []):
+        if times := entry["after_ms"]:
+            i = entry["index"] - 1
+            anchors[i] = dict(anchors[i], start=times[0], end=times[1])
+    pages = _avoid_text(layout.pages(zh, en, anchors), layout, _screen_text(job))
     rules = job.path / "subtitle-layout.json"
     if rules.exists():
         pages = apply_layout(pages, read(rules))

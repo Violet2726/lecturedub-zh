@@ -117,8 +117,7 @@ def clean_english(text: str) -> str:
 def sentences(words: list[dict], duration: int) -> list[Cue]:
     """Minimize bad breaks globally. Never skip words to meet a length target."""
     words = [w for w in words if w["text"].strip()]
-    n = len(words)
-    if not n:
+    if not words:
         raise DubError("没有识别到英文讲话。请检查音轨，或试用 --no-separate。")
     # ASR chunk boundaries can put a full stop between a negation and its predicate.
     # Only remove weak punctuation before a prompt lower-case continuation.
@@ -129,23 +128,59 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
             and re.match(r"(?!(?:and|but|or|so|well|then|now|yet)\b)[a-z]", right["text"])
         ):
             words[i] = {**left, "text": left["text"][:-1]}
-    starts = [w["start"] for w in words]
-    ends = [w["end"] for w in words]
-    ends = [min(e, starts[i + 1] if i + 1 < n else duration) for i, e in enumerate(ends)]
-    stops = [
-        bool(re.search(r"""[.?!]["'’”)]*$""", w["text"]))
-        and not re.search(r"(?i)^(mr|ms|mrs|dr|st|e\.g|i\.e|prof|vs|etc)\.$", w["text"])
-        for w in words
+    cues = [
+        Cue(
+            w["start"],
+            min(w["end"], words[i + 1]["start"] if i + 1 < len(words) else duration),
+            w["text"],
+        )
+        for i, w in enumerate(words)
     ]
-    pauses = [starts[i + 1] - ends[i] if i + 1 < n else 0 for i in range(n)]
+    result = []
+    for part in reversed(_partition(cues, supplied=False)):
+        text = clean_english(" ".join(c.text for c in part))
+        next_start = result[-1].start if result else duration
+        end = min(next_start, max(part[-1].end + 95, part[0].start + 200))
+        start = max(0, min(part[0].start - 40, end - 60))
+        if start >= end:
+            raise DubError("识别时间戳异常。")
+        result.append(Cue(start, end, text))
+    return result[::-1]
+
+
+def _partition(cues: list[Cue], *, supplied: bool):
+    """Pick whole spans of timed words or captions. No timestamps inside a cue are inferred."""
+    # Unlike ASR words, caption blocks already span pauses within a phrase.
+    # A new block of speech costs as much as joining two full sentences so
+    # short orphaned captions can stay with their neighbours.
+    max_gap = 550 if supplied else 1050
+    sentence_cost = 2.7
+    start_cost = sentence_cost if supplied else 0.95
+    n = len(cues)
+    tokens = []
+    offsets = [0]
+    readable = [0]
+    for c in cues:
+        tokens.extend(c.text.split() if supplied else [c.text])
+        offsets.append(len(tokens))
+        readable.append(readable[-1] + bool(re.search(r"\w", c.text)))
+    stops = [
+        bool(re.search(r"""[.?!]["'’”)]*$""", w.text))
+        and not re.fullmatch(
+            r"(?i)(mr|ms|mrs|dr|st|e\.g|i\.e|prof|vs|etc)\.", tokens[offsets[i + 1] - 1]
+        )
+        for i, w in enumerate(cues)
+    ]
+    pauses = [cues[i + 1].start - cues[i].end if i + 1 < n else 0 for i in range(n)]
     cost = [0.0] + [float("inf")] * n
     prev = [-1] * (n + 1)
     for j in range(1, n + 1):
         last = j - 1
         br = 0.0
         if j < n and not stops[last] and pauses[last] < 500:
-            tail = words[last]["text"].rstrip("\"'”")
-            next_word = words[j]["text"].lower()
+            edge = offsets[j]
+            tail = tokens[edge - 1].rstrip("\"'”")
+            next_word = tokens[edge].lower()
             if tail.endswith((",", ";", "-", ":")):
                 br = 2.2
             elif next_word in {
@@ -214,50 +249,45 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
             if (
                 next_word in {"and", "or"}
                 and (
-                    j + 2 < n
-                    and words[j + 2]["text"].lower() == next_word
-                    or j >= 2
-                    and words[j - 2]["text"].lower() == next_word
+                    edge + 2 < len(tokens)
+                    and tokens[edge + 2].lower() == next_word
+                    or edge >= 2
+                    and tokens[edge - 2].lower() == next_word
                 )
                 and not tail.endswith((",", ";"))
             ):
                 br += 8
             br *= max(0.1, 1 - pauses[last] / 480)
         extra = 0.0
-        for i in range(last, max(-1, j - 33), -1):
-            seconds = (ends[last] - starts[i]) / 1000
-            if i < last and (seconds > 9.2 or pauses[i] >= 1050):
+        for i in range(last, -1, -1):
+            seconds = (cues[last].end - cues[i].start) / 1000
+            count = offsets[j] - offsets[i]
+            if i < last and (seconds > 9.2 or pauses[i] >= max_gap or count > 32):
                 break
             if i < last:
-                extra += 2.7 * stops[i] + max(0, pauses[i] - 300) / 150
-            if not any(w["text"].isalnum() or re.search(r"\w", w["text"]) for w in words[i:j]):
+                extra += sentence_cost * stops[i] + max(0, pauses[i] - 300) / 150
+            if readable[i] == readable[j]:
                 continue
             score = (
                 cost[i]
-                + 0.95
+                + start_cost
                 + br
                 + extra
                 + max(0, 2.2 - seconds) ** 2 * 2.2
                 + max(0, seconds - 5.3) ** 2 * 0.64
-                + max(0, j - i - 19) ** 2 * 0.08
+                + max(0, count - 19) ** 2 * 0.08
             )
             if score < cost[j]:
                 cost[j], prev[j] = score, i
-    result = []
+    groups = []
     j = n
     while j > 0:
         i = prev[j]
         if i < 0:
-            raise DubError("识别时间戳无法分句。")
-        text = clean_english(" ".join(w["text"] for w in words[i:j]))
-        next_start = result[-1].start if result else duration
-        end = min(next_start, max(ends[j - 1] + 95, starts[i] + 200))
-        start = max(0, min(starts[i] - 40, end - 60))
-        if start >= end:
-            raise DubError("识别时间戳异常。")
-        result.append(Cue(start, end, text))
+            raise DubError("英文时间戳无法分句。")
+        groups.append(cues[i:j])
         j = i
-    return result[::-1]
+    return groups[::-1]
 
 
 def import_subtitles(data: str, duration: int) -> list[Cue]:
@@ -301,20 +331,10 @@ def import_subtitles(data: str, duration: int) -> list[Cue]:
 
 def join_phrases(cues: list[Cue]) -> list[Cue]:
     """Join incomplete caption lines without fabricating word timestamps."""
-    joined = []
-    for cue in cues:
-        if joined:
-            prev = joined[-1]
-            if (
-                cue.start - prev.end <= 550
-                and cue.end - prev.start <= 8700
-                and len(prev.text) + len(cue.text) < 175
-                and not re.search(r"""[?!.]["'”’)]*$""", prev.text)
-            ):
-                joined[-1] = Cue(prev.start, cue.end, clean_english(prev.text + " " + cue.text))
-                continue
-        joined.append(cue)
-    return joined
+    return [
+        Cue(part[0].start, part[-1].end, " ".join(c.text for c in part))
+        for part in _partition(cues, supplied=True)
+    ]
 
 
 def supplied_tracks(src, media, english, chinese):
@@ -350,8 +370,6 @@ def supplied_tracks(src, media, english, chinese):
                 print(f"  内嵌英文字幕无法直接使用，改用语音识别。{e}")
                 continue
             raise DubError(f"无法导入字幕 {path}。{e}") from e
-        if key == "english" and not chinese:
-            cues = join_phrases(cues)
         tracks[key] = [c.json() for c in cues]
     return tracks
 

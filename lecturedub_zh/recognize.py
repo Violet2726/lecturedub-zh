@@ -7,7 +7,7 @@ import time
 
 from .common import Job, DubError, digest, progress, read, samples, write
 from . import speech_backend as speech
-from .subtitles import Cue, accept_track, read_srt, sentences, srt
+from .subtitles import Cue, accept_track, join_phrases, read_srt, sentences, srt
 
 RATE = 16000
 VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v5"
@@ -394,17 +394,26 @@ def _check_track(job, rows):
                         after_ms=[cues[i].start, cues[i].end] if fixed else None,
                     )
                 )
-    return [c.json() for c in cues], sorted(evidence, key=lambda row: row["index"])
+    # Keep each timing diagnostic attached to its exact source caption.
+    # A voiced neighbour must not hide a caption placed over silence.
+    joined = []
+    first = 0
+    for record in evidence:
+        i = record["index"] - 1
+        joined.extend(join_phrases(cues[first:i]))
+        joined.append(cues[i])
+        first = i + 1
+    joined.extend(join_phrases(cues[first:]))
+    return [c.json() for c in joined], evidence
 
 
 def _import(job, tag, old, supplied):
     previous = old.get("imported", old.get("original"))
-    # An explicitly timed pair or a human working copy stays authoritative.
-    paired = bool(
-        job.cfg.get("chinese") or read(job.cache / "translation.json", {}).get("imported")
-    )
+    # Importing a revised Chinese script by itself does not turn an
+    # already grouped English track back into a raw pair of subtitles.
+    paired = bool(old.get("paired") or (job.cfg.get("english") and job.cfg.get("chinese")))
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
-    key = digest("caption-clock-v1", speech_id, supplied, paired)
+    key = digest("caption-spans-v2", speech_id, supplied, paired)
     baseline, evidence = old.get("imported"), old.get("timing")
     cached = baseline and old.get("clock") == digest(key, baseline, evidence)
     if not cached:
@@ -415,6 +424,7 @@ def _import(job, tag, old, supplied):
         dict(
             backend="subtitles",
             submitted=supplied,
+            paired=paired,
             imported=baseline,
             original=old.get("original", baseline),
             words=[],

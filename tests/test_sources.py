@@ -54,6 +54,52 @@ and y &gt; 0.
         with self.assertRaisesRegex(DubError, "重叠"):
             import_subtitles(srt([cues[0], Cue(900, 2100, "is false")]), 3000)
 
+    def test_rebalance_a_short_tail_without_inventing_word_times(self):
+        cues = [
+            Cue(0, 2900, "We use all twenty-six letters,"),
+            Cue(2900, 6100, "ignoring capitalization"),
+            Cue(6100, 8500, "and omitting"),
+            Cue(8500, 9333, "punctuation."),
+        ]
+        self.assertEqual(
+            join_phrases(cues),
+            [cues[0], Cue(2900, 9333, "ignoring capitalization and omitting punctuation.")],
+        )
+        # A separate utterance after a real pause keeps its own clock.
+        bye = Cue(16900, 17300, "Bye!")
+        self.assertEqual(join_phrases([*cues, bye])[-1], bye)
+
+    def test_group_only_unpaired_english_and_preserve_original_clocks(self):
+        import numpy as np
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = [Cue(0, 1400, "Read the code"), Cue(1400, 3000, "and run it.")]
+            grouped = [Cue(0, 3000, "Read the code and run it.")]
+            pair = [Cue(0, 1400, "读代码，"), Cue(1400, 3000, "然后运行它。")]
+            path = Path(tmp) / "manual.srt"
+            path.write_text(srt(source))
+            tracks = supplied_tracks(Path(tmp) / "clip.mp4", dict(duration=3000), path, None)
+            job = Job(
+                dict(input="example", run=tmp, output=tmp, media=dict(duration=3000), **tracks)
+            )
+            sf.write(job.asr_wav, np.full(48000, 0.15, dtype="float32"), 16000)
+            with patch("lecturedub_zh.recognize.speech.model", side_effect=AssertionError):
+                asr(job)
+                self.assertEqual(read_srt(job.en, 3000), grouped)
+                state = read(job.cache / "asr.json")
+                self.assertEqual(state["submitted"], [q.json() for q in source])
+                self.assertEqual(state["imported"], [q.json() for q in grouped])
+                job.cfg.update(english=None, chinese=[Cue(0, 3000, "读代码，然后运行它。").json()])
+                self.assertTrue(asr(job)["cached"])
+                self.assertEqual(read_srt(job.en, 3000), grouped)
+                job.cfg.update(english=tracks["english"], chinese=[q.json() for q in pair])
+                asr(job)
+                job.cfg.update(english=None, chinese=None)
+                self.assertTrue(asr(job)["cached"])
+                self.assertEqual(read_srt(job.en, 3000), source)
+                self.assertEqual(path.read_text(), srt(source))
+
     def test_embedded_and_sidecar_priority(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "lecture.mkv"
