@@ -9,7 +9,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from .common import DubError, Job, failure_kind, file_identity, read, sha, write
+from .common import DubError, Job, failure_kind, read, sha, write
 from .offline import verify_offline
 
 MODULES = {
@@ -27,22 +27,6 @@ MODULES = {
 }
 
 
-def _check_inputs(job, stage):
-    """Stop a run whose editable inputs changed while another model was active."""
-    stamp = job.cfg.get("source_stat")
-    if stamp and (not job.source.is_file() or file_identity(job.source) != stamp):
-        raise DubError("运行期间片源发生变化，已停止。请检查原片并重新运行。", kind="conflict")
-    if stage in ("extract", "separate", "asr"):
-        return
-    source = read(job.run / "asr.json", {}).get("english_sha256")
-    target = read(job.run / "translate.json", {}).get("chinese_sha256")
-    for path, expected in ((job.en, source), (job.zh, target)):
-        if expected and (not path.is_file() or sha(path) != expected):
-            raise DubError(
-                f"运行期间 {path.name} 已修改，保留现有稿件，请重新运行。", kind="conflict"
-            )
-
-
 def main():
     stage, config = sys.argv[1:]
     job = Job(read(Path(config)))
@@ -56,10 +40,10 @@ def main():
             if os.getppid() != parent:
                 return 130
         verify_offline()
-        _check_inputs(job, stage)
+        job.ensure_current()
         module = importlib.import_module("." + MODULES[stage], "lecturedub_zh")
         data = getattr(module, stage)(job)
-        _check_inputs(job, stage)
+        job.ensure_current()
         if stage == "asr":
             data["english_sha256"] = sha(job.en)
         if stage == "translate":

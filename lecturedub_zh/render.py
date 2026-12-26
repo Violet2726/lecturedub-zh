@@ -26,7 +26,8 @@ from .common import (
 from .captions import compose, prepare_files
 from .subtitles import Cue, read_srt
 from .synthesize import metadata, wav
-from .translate import warnings
+from .translate import _source_text, warnings
+from .semantics import audit
 
 FIT = "speech-wsola-48"
 MUX = "dub-aac48-2"
@@ -213,7 +214,8 @@ def _timeline(job, lines):
 
 
 def _annotations(item, info, english):
-    notes = warnings(english, item["text"]) if english else []
+    evidence = audit(_source_text(english), item["text"]) if english else []
+    notes = warnings(english, item["text"]) if english else ["未对应英文"]
     from .language import reading_notes
 
     qc = item.get("qc") or {}
@@ -235,6 +237,7 @@ def _annotations(item, info, english):
         start=item["start"],
         end=item["end"],
         english=english,
+        translation_checks=evidence,
         chinese=item["text"],
         spoken=item["spoken"],
         take=item["take"],
@@ -424,6 +427,7 @@ def mux(job: Job):
     tag = job.cache / "mux.json"
     old = read(tag, {})
     if old.get("key") == key and valid(job.mp4, old.get("file")):
+        job.ensure_current(publish=True)
         return dict(summary="成片已是最新", cached=True, media=old["media"], **detail)
     backends = ["nvdec+nvenc", "nvenc", "libx264"]
     if not burn and job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
@@ -445,6 +449,7 @@ def mux(job: Job):
                 ):
                     raise
                 fallbacks.append({"backend": backend, "error": str(exc)})
+        job.ensure_current(publish=True)
     write(tag, dict(key=key, file=record(job.mp4), media=media, captions=caption_key))
     label = f"底部双语字幕 {len(pages)} 屏" if burn else "沿用原片字幕"
     return dict(

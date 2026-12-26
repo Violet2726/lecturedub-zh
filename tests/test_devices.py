@@ -120,7 +120,6 @@ class FailureReporting(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from lecturedub_zh.common import DubError, Job, file_identity, sha, write
-        from lecturedub_zh.worker import _check_inputs
 
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "input.mp4"
@@ -129,6 +128,7 @@ class FailureReporting(unittest.TestCase):
                 dict(
                     input=str(source),
                     source_stat=file_identity(source),
+                    sha256=sha(source),
                     output=folder,
                     run=folder,
                     media={"duration": 5000},
@@ -138,12 +138,22 @@ class FailureReporting(unittest.TestCase):
             job.zh.write_text("中文。")
             write(job.run / "asr.json", dict(english_sha256=sha(job.en)))
             write(job.run / "translate.json", dict(chinese_sha256=sha(job.zh)))
-            _check_inputs(job, "tts")
+            job.ensure_current()
             for p in (job.en, job.zh, source):
                 original = p.read_bytes()
                 p.write_bytes(b"x" * len(original))
-                with self.subTest(path=p.name), self.assertRaises(DubError) as raised:
-                    _check_inputs(job, "mux")
-                self.assertEqual(raised.exception.kind, "conflict")
-                self.assertEqual(p.read_bytes(), b"x" * len(original))
+                with self.subTest(path=p.name):
+                    with self.assertRaises(DubError) as raised:
+                        job.ensure_current(publish=True)
+                    self.assertEqual(raised.exception.kind, "conflict")
+                    self.assertEqual(p.read_bytes(), b"x" * len(original))
+                    if p == source:
+                        with (
+                            patch(
+                                "lecturedub_zh.common.file_identity",
+                                return_value=job.cfg["source_stat"],
+                            ),
+                            self.assertRaises(DubError),
+                        ):
+                            job.ensure_current(publish=True)
                 p.write_bytes(original)

@@ -1,0 +1,326 @@
+"""Bilingual checks of explicit facts. These never consume a TTS transcript."""
+
+from __future__ import annotations
+
+from collections import Counter
+from functools import lru_cache
+import re
+
+from .notation import UNITS, number, technical_spans
+
+
+# Longest phrases win. The same relation may swap operands in a fluent translation.
+_RELATIONS = {
+    "<=": (
+        "<=",
+        "≤",
+        "less than or equal to",
+        "not greater than",
+        "no more than",
+        "at most",
+        "小于或等于",
+        "小于等于",
+        "不大于",
+        "不超过",
+        "最多",
+        "至多",
+    ),
+    ">=": (
+        ">=",
+        "≥",
+        "greater than or equal to",
+        "not less than",
+        "no less than",
+        "at least",
+        "大于或等于",
+        "大于等于",
+        "不小于",
+        "不少于",
+        "至少",
+        "不低于",
+    ),
+    "<": ("<", "less than", "smaller than", "fewer than", "小于", "低于", "少于", "不到"),
+    ">": (">", "greater than", "larger than", "more than", "大于", "高于", "多于", "超过", "不止"),
+    "!=": (
+        "!=",
+        "≠",
+        "does not equal",
+        "isn't equal to",
+        "isn’t equal to",
+        "not equal to",
+        "不等于",
+        "不相等",
+        "不等",
+    ),
+    "=": ("==", "=", "equals", "is equal to", "等于"),
+}
+_REL_VALUE = {phrase: op for op, names in _RELATIONS.items() for phrase in names}
+_RELATION = re.compile(
+    "|".join(
+        r"(?<![A-Za-z])" + re.escape(p) + r"(?![A-Za-z])"
+        if p[0].isascii() and p[0].isalpha()
+        else re.escape(p)
+        for p in sorted(_REL_VALUE, key=len, reverse=True)
+    ),
+    re.I,
+)
+CARDINAL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_CARD = {word: number(str(i)) for i, word in enumerate(CARDINAL)}
+_CN = r"零〇一二两三四五六七八九十百千万亿"
+_VALUE = rf"(?:\d+\s*/\s*\d+|[{_CN}]+分之[{_CN}]+|[-−]?\d+(?:\.\d+)?|负?[{_CN}]+(?:点[{_CN}]+)?|{'|'.join(CARDINAL)}|[A-Za-zα-ω])"
+_LEFT = re.compile(
+    rf"(?<![A-Za-z0-9_'’.-])({_VALUE})\s*(?:is|are|must be|should be|为|应当|必须|应)?\s*$", re.I
+)
+_RIGHT = re.compile(rf"^\s*(?:为|某个|是)?\s*({_VALUE})(?![A-Za-z0-9_])", re.I)
+_COMPARATIVE = re.compile(
+    rf"(?<![A-Za-z0-9_])({_VALUE})?\s*比\s*({_VALUE})(?:比特|个)?(?:略|要|还|更)?([小大少多])"
+)
+_KEYS = {
+    "file": "文件名",
+    "path": "路径",
+    "option": "命令行选项",
+    "code": "代码",
+    "identifier": "标识符",
+    "version": "版本号",
+}
+_UNIT_NAMES = {
+    "percent": "%",
+    "percentage points": "个百分点",
+    "milliseconds": "ms",
+    "millisecond": "ms",
+    "seconds": "s",
+    "second": "s",
+    "kilograms": "kg",
+    "kilometers": "km",
+    "megabytes": "MB",
+    "gigabytes": "GB",
+    "hertz": "Hz",
+    "kilohertz": "kHz",
+    "megahertz": "MHz",
+    "gigahertz": "GHz",
+}
+_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])([-−]?\d+(?:\.\d+)?)\s*("
+    + "|".join(
+        map(re.escape, sorted(set(UNITS) | set(_UNIT_NAMES) | {"%", "％"}, key=len, reverse=True))
+    )
+    + r")(?![a-zA-Z])"
+)
+_FROM_TO = re.compile(rf"\bfrom\s+({_VALUE})\s+to\s+({_VALUE})(?![A-Za-z0-9_]|\.\d)", re.I)
+_ZH_FROM_TO = re.compile(
+    rf"(?:从|由)\s*({_VALUE})\s*(?:增加|减少|上升|下降|增|升|降|减|变|调整|变化)?(?:到|为|至|成)\s*({_VALUE})"
+)
+
+
+def _value(s):
+    if not s:
+        return ""
+    if "/" in s:
+        n, d = s.split("/")
+        return number(d.strip()) + "分之" + number(n.strip())
+    if s.lower() in _CARD:
+        return _CARD[s.lower()]
+    if re.fullmatch(r"[-−]?\d+(?:\.\d+)?", s):
+        s = number(s)
+    return s.replace("两", "二").replace("〇", "零")
+
+
+def _relations(text):
+    for m in _RELATION.finditer(text):
+        op = _REL_VALUE[m[0].lower()]
+        a = _LEFT.search(text[: m.start()])
+        b = _RIGHT.match(text[m.end() :])
+        if b and b[1].lower() == "a" and re.match(r"\s+[a-z]{2,}", text[m.end() + b.end() :], re.I):
+            b = None
+        # Ordinary phrases such as "more than just" carry no numeric bound.
+        if m[0][0].isascii() and m[0][0].isalpha() and not (a or b):
+            continue
+        lhs, rhs = _value(a[1] if a else ""), _value(b[1] if b else "")
+        yield (op, lhs, rhs)
+    for m in _COMPARATIVE.finditer(text):
+        yield ("<" if m[3] in "小少" else ">", _value(m[1]), _value(m[2]))
+
+
+def _tight(text):
+    return re.sub(r"\s+", "", text).replace("−", "-").replace("％", "%")
+
+
+def _without_literals(text, spans, *, quantities=False):
+    pieces = []
+    start = 0
+    for span in spans:
+        if span.kind in _KEYS or quantities and span.kind in ("quantity", "ambiguous"):
+            pieces.extend((text[start : span.start], " "))
+            start = span.end
+    return "".join(pieces) + text[start:]
+
+
+def _relation_mismatch(expected, actual):
+    pending = list(actual)
+    for row in expected:
+        if row in pending:
+            pending.remove(row)
+            continue
+        op, lhs, rhs = row
+        for candidate in pending:
+            other, a, b = candidate
+            direct = (
+                op == other and (not lhs or not a or a == lhs) and (not rhs or not b or b == rhs)
+            )
+            reversed_op = op.translate(str.maketrans("<>", "><"))
+            swapped = reversed_op == other and lhs and rhs and a == rhs and b == lhs
+            if direct or swapped:
+                pending.remove(candidate)
+                break
+        else:
+            return True
+    return False
+
+
+@lru_cache(maxsize=512)
+def audit(source, target):
+    """Return evidence to inspect or rank candidates, not a semantic pass/fail score."""
+    issues = []
+
+    def add(code, label, expected, observed="", conflict=False):
+        if not any(item["code"] == code for item in issues):
+            issues.append(
+                dict(
+                    code=code,
+                    message=label,
+                    expected=expected,
+                    observed=observed,
+                    level="conflict" if conflict else "review",
+                )
+            )
+
+    src, dst = technical_spans(source), technical_spans(target)
+    literals = Counter((s.kind, s.text.strip("`")) for s in dst if s.kind in _KEYS)
+    for span in src:
+        if span.kind not in _KEYS:
+            continue
+        if (
+            span.kind == "identifier"
+            and re.fullmatch(r"(?i)[a-z]+-\d+", span.text)
+            and span.text.islower()
+        ):
+            continue
+        value = span.text.strip("`")
+        key = span.kind, value
+        if literals[key]:
+            literals[key] -= 1
+            continue
+        if span.kind == "code" and value in target:
+            continue
+        found = "、".join(s.text for s in dst if s.kind == span.kind)
+        add(span.kind, _KEYS[span.kind] + "需核对", span.text, found, bool(found))
+    en = _without_literals(source, src)
+    zh = _without_literals(target, dst)
+    compact = _tight(zh)
+    target_readings = {_tight(span.reading) for span in dst}
+    # Unit symbols, identifiers and command switches are not free variables.
+    exposed = _without_literals(source, src, quantities=True)
+    for var in dict.fromkeys(
+        re.findall(r"(?<![a-zA-Z0-9_'’.-])([b-df-np-z])(?![a-zA-Z0-9])", exposed)
+    ):
+        if not re.search(r"(?<![a-zA-Z])" + var + r"(?![a-zA-Z])", target, re.I):
+            add("variable", "变量需核对", var, zh[:80])
+    negated = re.sub(r"\bnot (?:only|just|equal to|less than|greater than)\b", "", en, flags=re.I)
+    if (neg := re.search(r"\b(?:never|cannot|not|\w+n['’]t)\b", negated, re.I)) and not re.search(
+        "没|不|未|非|无|别|莫|勿|难以|免|严禁|禁止|≠|!=", zh
+    ):
+        add("negation", "否定含义需核对", neg[0], zh[:80])
+    for span in src:
+        if (
+            re.fullmatch(r"[-−]\d+(?:\.\d+)?", span.text)
+            and _tight(span.text) not in compact
+            and number(span.text) not in compact
+        ):
+            add("sign", "数值正负号需核对", span.text, zh[:80])
+    expected = list(_relations(en))
+    if expected:
+        actual = list(_relations(zh))
+        if _relation_mismatch(expected, actual):
+
+            def format_rel(rows):
+                return "、".join(f"{a} {op} {b}".strip() for op, a, b in rows)
+
+            add(
+                "relation", "比较符号需核对", format_rel(expected), format_rel(actual), bool(actual)
+            )
+    for m in _FROM_TO.finditer(en):
+        actual = _ZH_FROM_TO.search(zh)
+        if actual and tuple(map(_value, m.groups())) != tuple(map(_value, actual.groups())):
+            add("range", "数值方向需核对", m[0], actual[0], True)
+    for m in _UNIT_RE.finditer(en):
+        unit = _UNIT_NAMES.get(m[2], m[2])
+        if m[2] == "s" and re.fullmatch(r"(?:(?:18|19|20)\d0|\d)s", m[0]):
+            continue
+        amounts = [m[1], number(m[1])]
+        if unit in ("%", "％"):
+            candidates = [s + "%" for s in amounts] + ["百分之" + s for s in amounts]
+        else:
+            candidates = [
+                s + suffix for s in amounts for suffix in (unit, _tight(UNITS.get(unit, unit)))
+            ]
+            if unit in ("m/s", "km/h"):
+                distance, time = UNITS[unit].split("每")
+                candidates.extend("每" + time + s + distance for s in amounts)
+                candidates.extend(s + distance + "/" + time for s in amounts)
+        if not any(s in compact for s in candidates):
+            add("unit", "数值与单位需核对", m[0], zh[:80])
+    if scope := re.search(
+        r"\bnegative\s+(?:[a-z]|\d+|" + "|".join(CARDINAL) + r")\s+(?:squared|cubed)\b"
+        r"|\bto the (?:power (?:of )?)?[^,.?!]{1,32}\b(?:divided by|over)\b",
+        en,
+        re.I,
+    ):
+        add("scope", "口述幂次或负号范围有歧义", scope[0], zh[:80])
+    for span in src:
+        value = _tight(span.text)
+        if (
+            span.kind == "scientific"
+            and _tight(span.reading) not in target_readings
+            and _tight(span.reading) not in compact
+        ):
+            add("scientific", "科学计数法需核对", span.text, zh[:80])
+        if (
+            span.kind != "formula"
+            or value in compact
+            or _tight(span.reading) in compact
+            or _tight(span.reading) in target_readings
+        ):
+            continue
+        if re.search(r"\b(?:P|Pr)\(.*\|", value):
+            add("conditional", "条件概率方向需核对", span.text, zh[:80])
+        elif re.search(r"\b[fgh]\(", value):
+            if not all(token in compact for token in re.findall(r"\b[fgh]\([^()]+\)", value)):
+                add("function", "函数与实参需核对", span.text, zh[:80])
+        elif re.search(r"\^\(|\^\{|[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]|-.*(?:\^|[²³])", value):
+            add("power", "指数范围需核对", span.text, zh[:80])
+        elif re.search(r"_[a-zA-Z0-9{]|[₀-₉]", value):
+            if any(
+                part not in compact
+                for part in re.findall(r"[A-Za-z](?:_\w+|_\{[^}]+\}|[₀-₉]+)", value)
+            ):
+                add("subscript", "下标需核对", span.text, zh[:80])
+        elif re.search(r"\bO\(", value):
+            add("complexity", "复杂度记号需核对", span.text, zh[:80])
+        elif re.search(r"[+\-×÷*/]", value) and not re.fullmatch(r"-?\d+(?:[./]\d+)?", value):
+            if any(s.kind == "formula" and re.search(r"[+\-−×÷*/]", s.text) for s in dst):
+                add("expression", "运算顺序需核对", span.text, zh[:80])
+    if re.search(
+        r"\b(?:not required to|need not|do not have to|don['’]t have to)\b", en, re.I
+    ) and (
+        re.search("禁止|不得|不能|必须|不准", zh)
+        and not re.search("不必|不一定|不需要|无需|没必要|不强制|不要求", zh)
+    ):
+        add("modality", "非必需与禁止需区分", "并非必须", zh[:80], True)
+    if re.search(r"\bif and only if\b", en, re.I):
+        if not re.search("当且仅当|充要|等价", zh):
+            add("iff", "充要条件需核对", "当且仅当", zh[:80])
+    elif re.search(r"\bonly if\b", en, re.I) and not re.search(
+        "只有|唯有|仅当|必须|才|必要条件", zh
+    ):
+        add("only_if", "必要条件需核对", "只有…才…", zh[:80])
+    return issues

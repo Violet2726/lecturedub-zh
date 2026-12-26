@@ -8,17 +8,17 @@ import re
 
 from .common import THREADS, MODELS, DubError, Job, digest, progress, read, write
 from .language import spoken
-from .notation import number, numeral as _numeral
+from .notation import number, numeral as _numeral, technical_spans
+from .semantics import CARDINAL as _CARDINAL, audit
 from .subtitles import Cue, compact, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-science-v5"
+VERSION = "hy-mt3-03e24699-q8-science-v6"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
 
 # Preserve unambiguous spoken powers such as "two to the power four hundred".
 # This is text normalization only. Never evaluate an expression.
-_CARDINAL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 _ORDINAL = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()
 _NUMBER = {v: i for names in (_CARDINAL, _ORDINAL) for i, v in enumerate(names)}
 _EXP = re.compile(
@@ -43,11 +43,6 @@ _FRACTION_WORDS = re.compile(
     re.I,
 )
 _FRACTION = re.compile(r"(?<![A-Za-z0-9./])(\d{1,4})\s*/\s*(\d{1,4})(?![/\d]|\.\d)")
-_RELATIONS = {
-    "<=": ("≤", "小于等于", "不大于", "小于或等于", "至多"),
-    ">=": ("≥", "大于等于", "不小于", "大于或等于", "至少"),
-    "!=": ("≠", "不等于", "不等", "不相等"),
-}
 
 
 def _fraction_word(m):
@@ -106,26 +101,7 @@ def _science_notes(en, zh):
         if token not in tight and words not in tight and not (token == "1/2" and "一半" in tight):
             notes.append("分子分母需核对")
             break
-    spoken_checks = {
-        "<=": r"\bless than or equal to\b",
-        ">=": r"\bgreater than or equal to\b",
-        "!=": r"\b(?:not|isn't|isn’t) equal to\b",
-    }
-    for op, forms in _RELATIONS.items():
-        required = op in en or forms[0] in en or re.search(spoken_checks[op], en, re.I)
-        if required and not any(symbol in tight for symbol in (op, *forms)):
-            notes.append("比较符号需核对")
-            break
-    for var in set(re.findall(r"(?<![a-zA-Z0-9_'’])([b-df-np-z])(?![a-zA-Z0-9])", en)):
-        if not re.search(r"(?<![A-Za-z])" + var + r"(?![A-Za-z])", zh, re.I):
-            notes.append("变量需核对")
-            break
-    if re.search(r"(?<![a-zA-Z])O\s*\(", en) and not re.search(r"O\s*[（(]", zh):
-        notes.append("复杂度记号需核对")
-    for token in _composite_powers(en):
-        if token not in tight:
-            notes.append("指数范围需核对")
-            break
+    notes.extend(item["message"] for item in audit(_source_text(en), zh))
     return notes
 
 
@@ -162,9 +138,32 @@ def _pi_exponent(m):
     return f"{m[1]}^({factor}π{m[3] or ''}/{_integer(m[4])})"
 
 
-def _composite_powers(source):
-    fixed = _PI_POWER.sub(_pi_exponent, source)
-    return re.findall(r"(?<![A-Za-z0-9_])[A-Za-z]\^\([^()]{1,28}\)", fixed)
+# Bind a spoken sign outside a squared variable, but inside the exponent.
+# Leave compound sums/quotients in prose when their scope is not explicit.
+_SYMBOL_POWER = re.compile(
+    r"(?<![a-zA-Z0-9_])(?P<base>[b-hj-z]|\d+)\s+(?:raised\s+)?to the\s+"
+    r"(?P<power>power (?:of )?)?(?P<sign>negative )?(?P<var>[a-z])"
+    r"(?:\s+(?P<suffix>squared|cubed))?\b(?!\s+(?:squared|cubed|divided by|over)\b)",
+    re.I,
+)
+
+
+def _symbol_power(m):
+    if not any(m[key] for key in ("power", "sign", "suffix")):
+        return m[0]
+    power = {"squared": "^2", "cubed": "^3", None: ""}[(m["suffix"] or "").lower() or None]
+    return f"{m['base']}^({'-' if m['sign'] else ''}{m['var']}{power})"
+
+
+_FUNCTION_CALL = re.compile(
+    r"(?<![\w-])([fgh]) of ([a-z])\b(?!\s+(?:squared|cubed|plus|minus)\b)", re.I
+)
+_SIGNED_BASE = re.compile(
+    r"\b(?:the )?(square|cube) of negative ("
+    + "|".join(_CARDINAL)
+    + r"|\d+)\b(?![.-]\d|\s+(?:hundred|thousand|point)\b)",
+    re.I,
+)
 
 
 def _power_text(base, exp):
@@ -246,6 +245,9 @@ def suggest_terms(cues):
         r"\b(?:matrices|matrix|vectors?)\b",
         r"\b(?:eigenvalues?|eigenvectors?|linear transformation)\b",
         r"\b(?:probability|random variables?|expected value)\b",
+        r"\b(?:variance|covariance|standard deviation)\b",
+        r"\b(?:distributions?|Gaussians?|central limit theorem)\b",
+        r"\b(?:convolutions?|Fourier transform|density functions?)\b",
         r"\b(?:derivatives?|chain rule|calculus)\b",
         r"\b(?:equations?|square root|logarithm|multiply|dot product)\b",
         r"\bpolynomials?\b",
@@ -271,9 +273,24 @@ def terms_for(source, glossary):
         )
     }
     return (
-        _powers(source)
+        {
+            span.text: span.text
+            for span in technical_spans(source)
+            if span.kind
+            in {
+                "file",
+                "code",
+                "path",
+                "option",
+                "identifier",
+                "version",
+                "formula",
+                "scientific",
+                "quantity",
+            }
+        }
+        | _powers(source)
         | protected
-        | {k: k for k in _composite_powers(source)}
         | {k: k for k in _fraction_hints(source)}
         | {
             k: glossary[k]
@@ -333,24 +350,19 @@ def warnings(en, zh):
     size = units(zh)
     if not zh or not size:
         issues.append("空译")
-    if not HAN.search(zh) and n >= 3:
+    literal = _source_text(en).rstrip(".") == zh.rstrip("。.") and any(
+        t.kind in ("formula", "scientific", "path", "code") for t in technical_spans(zh)
+    )
+    if not literal and not HAN.search(zh) and n >= 3:
         issues.append("未见中文")
-    if n >= 6 and size < n * 0.72:
+    if not literal and n >= 6 and size < n * 0.72:
         issues.append("可能过短")
-    if size > max(14, n * 3.0 + 3):
+    if not literal and size > max(14, n * 3.0 + 3):
         issues.append("可能过长")
     if re.search(r"(.{4,})\1{2,}", zh) or re.search(
-        r"[【〖](?:背景信息|翻译任务|待翻译文本)[】〗]|翻译结果|<｜hy_|</?s\d+>", zh
+        r"[【〖](?:背景信息|翻译任务|待翻译文本)[】〗]|翻译结果|<｜hy_|</?[sx]\d+\s*/?>", zh
     ):
         issues.append("重复或多余解释")
-    identifiers = set(
-        re.findall(
-            r"(?<![a-z0-9_.-])(?:[a-z0-9_-][a-z0-9_.-]*)?\.(?:py|js|ts|rb|pl|php|csv|txt|sh|json|html|cpp|css|rs|go|java|h|cs)\b",
-            _source_text(en).lower(),
-        )
-    )
-    if any(not re.search(re.escape(x) + r"(?![a-z0-9_])", zh.lower()) for x in identifiers):
-        issues.append("文件名需核对")
     if re.search(r"(?:而|因为|分为|翻译为|变得|因此|以及|以及其)[。…]+$", zh):
         issues.append("句末可能不完整")
     # Compare exact values even when a different numeral is present elsewhere.
@@ -367,12 +379,6 @@ def warnings(en, zh):
         ):
             issues.append("数字需核对")
             break
-    if (
-        re.search(r"\b(?:never|cannot|not|\w+n['’]t)\b", en, re.I)
-        and not re.search(r"没|不|未|非|无|别|莫|勿|难以|免|不能|严禁|无需|禁止", zh)
-        and not re.search("not only|not just", en, re.I)
-    ):
-        issues.append("否定含义需核对")
     return issues
 
 
@@ -400,6 +406,11 @@ def _source_text(source):
     source = re.sub(r"(?i)\bquote,\s*unquote,?\s+", "the quoted text ", source)
     source = re.sub(r"(?i)\b0s(\s+(?:and|or)\s+)1s\b", r"0\g<1>1", source)
     source = _PI_POWER.sub(_pi_exponent, source)
+    source = _SYMBOL_POWER.sub(_symbol_power, source)
+    source = _SIGNED_BASE.sub(
+        lambda m: f"(-{_integer(m[2])})^{2 if m[1].lower() == 'square' else 3}", source
+    )
+    source = _FUNCTION_CALL.sub(r"\1(\2)", source)
     # In terminal demonstrations the speaker dictates a command followed by a path.
     source = re.sub(
         r"(?i)\b(?:type|enter|write)\s+(code|python3?|node|ruby|bash|perl|php|javac|gcc)\s+(?:and then|followed by)\s+(?:the\s+)?(?:name of (?:the )?file|file ?name)\b",
@@ -518,10 +529,59 @@ def _display(text):
     return re.sub(r"(?<=[\u3400-\u9fff])(?=[A-Za-z])|(?<=[A-Za-z])(?=[\u3400-\u9fff])", " ", text)
 
 
+def _literal(src, terms):
+    value = _fraction_expression(src) or _dictation(src, terms)
+    if value:
+        return value
+    text = _source_text(src).rstrip(".")
+    spans = technical_spans(text)
+    if (
+        len(spans) == 1
+        and spans[0].kind in ("formula", "scientific", "code", "path")
+        and spans[0].text == text
+    ):
+        return text + "。"
+    return None
+
+
+def _masked(text):
+    """Allow an exact, in-order restoration of technical literals in a repair pass."""
+    if re.search(r"</?x\d+", text, re.I):
+        return text, []
+    parts = []
+    saved = []
+    pos = 0
+    for span in technical_spans(text):
+        if span.kind not in {
+            "code",
+            "file",
+            "path",
+            "option",
+            "formula",
+            "identifier",
+            "scientific",
+            "version",
+            "quantity",
+        }:
+            continue
+        parts.extend([text[pos : span.start], f"<x{len(saved)}/>"])
+        saved.append(span.text)
+        pos = span.end
+    return "".join(parts) + text[pos:], saved
+
+
+def _restore(text, saved):
+    tag = re.compile(r"<x([0-9]+)\s*/>")
+    if tag.findall(text) != [str(i) for i in range(len(saved))]:
+        return None
+    return tag.sub(lambda match: saved[int(match[1])], text)
+
+
 def _infer(model, src, terms, grouped, target_time):
-    literal = _fraction_expression(src) or _dictation(src, terms)
+    literal = _literal(src, terms)
     if literal:
         return dict(text=literal, notes=warnings(src, literal), attempts=0)
+    source = _source_text(src)
     choices = []
     if grouped:
         grouped = _display(_render_math(src, grouped))
@@ -533,7 +593,18 @@ def _infer(model, src, terms, grouped, target_time):
             choices.append((15 * len(notes) + max(0, rate - 6.55), grouped, notes))
     for variant in range(3):
         style = 3 if variant == 1 and choices and "句末可能不完整" in choices[-1][2] else variant
-        prompt = _prompt(_source_text(src), terms, style, max(7, round(target_time * 5.2)))
+        body, saved = (
+            _masked(source)
+            if variant == 1 and choices and audit(source, choices[-1][1])
+            else (source, [])
+        )
+        if saved:
+            prompt = (
+                "把以下英文讲解译成自然的简体中文。原样保留所有 <x数字/> 标签及其顺序，不得增加或省略标签。"
+                "只输出译文。\n\n" + body
+            )
+        else:
+            prompt = _prompt(body, terms, style, max(7, round(target_time * 5.2)))
         response = model.create_chat_completion(
             messages=[dict(role="user", content=prompt)],
             temperature=0.12 if variant < 2 else 0.4,
@@ -547,6 +618,10 @@ def _infer(model, src, terms, grouped, target_time):
         out = response["choices"][0]
         text = compact(out["message"]["content"] or "")
         text = re.sub(r"^(?:译文|翻译|简体中文|中文翻译)\s*[:：]\s*", "", text)
+        if saved:
+            text = _restore(text, saved)
+            if not text:
+                continue
         text = _display(_render_math(src, text))
         notes = warnings(src, text)
         if (
@@ -563,7 +638,8 @@ def _infer(model, src, terms, grouped, target_time):
             break
     if not choices:
         raise DubError(f"译文为空或超过长度限制，未跳过该句。请拆分英文字幕 {src[:80]}")
-    _, text, notes = min(choices)
+    # A higher speech rate can be repaired later. A changed inequality cannot.
+    _, text, notes = min(choices, key=lambda c: (len(audit(source, c[1])), c[0]))
     return dict(text=text, notes=notes, attempts=len(choices))
 
 
@@ -779,14 +855,15 @@ def _load(cues, glossary, folder, device="auto"):
             and all(isinstance(t, str) and t.strip() for t in texts)
             and info.get("digest") == digest(key, texts)
         ):
-            if engine is None:
+            needs_model = len(members) > 1 or not _literal(members[0].text, terms[0])
+            if engine is None and needs_model:
                 engine = _engine()
             suggestions = None
             if len(members) > 1:
                 hints = {k: v for t in terms for k, v in t.items()}
                 anchors = _group_candidate(engine, members, hints)
                 suggestions = _fluent_group(engine, members, hints, anchors)
-            elif context:
+            elif context and needs_model:
                 anchors = _group_candidate(engine, [*context, *members], terms[0])
                 if anchors:
                     suggestions = anchors[-1:]
@@ -874,7 +951,7 @@ def _flags(english, chinese):
         source = " ".join(english[j].text for j in ids)
         notes = warnings(source, cue.text) if source else ["未对应英文"]
         if notes:
-            flags.append(dict(line=i, notes=notes))
+            flags.append(dict(line=i, notes=notes, evidence=audit(_source_text(source), cue.text)))
     return flags
 
 

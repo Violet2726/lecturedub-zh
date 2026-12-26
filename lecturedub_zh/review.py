@@ -19,6 +19,7 @@ def make_page(job: Job):
                 "en": row["english"],
                 "zh": row["chinese"],
                 "flags": row["notes"],
+                "evidence": row.get("translation_checks", []),
                 "spoken": row["spoken"],
                 "heard": row["qc"].get("transcript", ""),
                 "speed": row["speed"],

@@ -323,6 +323,26 @@ class Job:
         self.asr_wav = self.cache / "speech16.wav"
         self.mp4 = self.path / "dubbed.mp4"
 
+    def ensure_current(self, *, publish=False):
+        """Check known stage inputs. Same-tick writes can evade stat comparisons."""
+        expected = self.cfg.get("source_stat")
+        if expected and (
+            not self.source.is_file()
+            or file_identity(self.source) != expected
+            or publish
+            and sha(self.source) != self.cfg["sha256"]
+        ):
+            raise DubError("运行期间片源发生变化，已停止。请检查原片并重新运行。", kind="conflict")
+        for path, stage, field in (
+            (self.en, "asr", "english_sha256"),
+            (self.zh, "translate", "chinese_sha256"),
+        ):
+            checksum = read(self.run / (stage + ".json"), {}).get(field)
+            if checksum and (not path.is_file() or sha(path) != checksum):
+                raise DubError(
+                    f"运行期间 {path.name} 已修改，保留现有稿件，请重新运行。", kind="conflict"
+                )
+
     def cache_dir(self, name):
         path = self.cache / name
         if path.is_symlink() or not path.resolve().is_relative_to(self.cache.resolve()):
