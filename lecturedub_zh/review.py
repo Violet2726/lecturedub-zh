@@ -1,9 +1,10 @@
 """Time-linked bilingual evidence, published only for the matching media."""
 
+import base64
 import json
 from pathlib import Path
 
-from .common import DubError, Job, digest, read, sha, write, write_text
+from .common import CommandError, DubError, Job, digest, ff, read, sha, write, write_text
 from .language import reading_notes, spoken
 from .translate import translation_notes
 
@@ -125,6 +126,52 @@ def checked_report(folder, *, timeline=False):
     return report
 
 
+def _illustrate_scope(job, rows):
+    """A slide can disambiguate spoken parentheses even before the video is ready."""
+    # Bound both seek cost and inline page size, regardless of lecture duration.
+    remaining = 16
+    for row in rows:
+        if not any(e["code"] == "scope" for e in row["evidence"]):
+            continue
+        if not remaining:
+            print("校对页已达到原片预览上限，其余公式保留文字和时间。", flush=True)
+            return
+        remaining -= 1
+        when = (row["a"] + row["b"]) // 2
+        seek = max(0, when / 1000 - job.info.get("video_shift_us", 0) / 1e6)
+        try:
+            frame = ff(
+                "-ss",
+                f"{seek:.6f}",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-i",
+                job.source,
+                "-map",
+                f"0:{job.info['video']}",
+                "-frames:v",
+                1,
+                "-vf",
+                "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+                "-threads:v",
+                1,
+                "-q:v",
+                3,
+                "-c:v",
+                "mjpeg",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            )
+        except CommandError as exc:
+            print(f"原片预览不可用，保留文字和时间。{exc}", flush=True)
+            return
+        if frame:
+            row["frame"] = base64.b64encode(frame).decode("ascii")
+        else:
+            print(f"原片 {when / 1000:.3f} 秒附近无画面，保留文字和时间。", flush=True)
+
+
 def make_page(job: Job, report, stage):
     data = {
         "name": job.source.name,
@@ -148,6 +195,8 @@ def make_page(job: Job, report, stage):
             for row in report["lines"]
         ],
     }
+    if stage != "mux":
+        _illustrate_scope(job, data["rows"])
     encoded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     template = Path(__file__).with_name("review.html").read_text(encoding="utf-8")
     formatter = Path(__file__).with_name("srt_export.js").read_text(encoding="utf-8")

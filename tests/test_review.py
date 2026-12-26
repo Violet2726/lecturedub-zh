@@ -49,6 +49,113 @@ class ReviewPage(unittest.TestCase):
             self.assertEqual(obj["rows"][0]["a"], 200)
             self.assertNotIn("https://", data)
 
+    def test_ambiguous_speech_shows_the_matching_video_frame_only_on_a_draft(self):
+        import base64
+        from unittest.mock import patch
+        from lecturedub_zh.common import ff, source_info
+        from lecturedub_zh.subtitles import Cue, srt
+        from lecturedub_zh.review import _draft
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            src = path / "delayed.mp4"
+            ff(
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=320x180:r=25:d=0.8",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=blue:s=320x180:r=25:d=1.2",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:d=2.8",
+                "-filter_complex",
+                "[0:v][1:v]concat=n=2:v=1:a=0,setpts=PTS+0.8/TB[v]",
+                "-map",
+                "[v]",
+                "-map",
+                "2:a",
+                "-fps_mode",
+                "passthrough",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                src,
+            )
+            job = Job(dict(input=str(src), output=tmp, run=tmp, media=source_info(src)))
+            self.assertEqual(job.info["video_shift_us"], -800000)
+            job.en.write_text(
+                srt(
+                    [
+                        Cue(0, 600, "Look here."),
+                        Cue(700, 1700, "Consider f of x squared."),
+                    ]
+                )
+            )
+            job.zh.write_text(srt([Cue(0, 600, "看这里。"), Cue(700, 1700, "注意这个函数。")]))
+            report = _draft(job)
+            make_page(job, report, "translate")
+
+            def payload():
+                body = (path / "review.html").read_text()
+                return json.loads(re.search(r'id="payload">(.*?)</script>', body, re.S)[1])["rows"]
+
+            first, second = payload()
+            self.assertNotIn("frame", first)
+            frame = base64.b64decode(second["frame"])
+            # At 1.2 s relative to video the blue slide is present. Seeking on
+            # the audio clock would still show the red slide.
+            rgb = ff(
+                "-i",
+                "pipe:0",
+                "-vf",
+                "scale=1:1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
+                data=frame,
+            )
+            self.assertGreater(rgb[2], 200)
+            self.assertLess(rgb[0], 30)
+            self.assertNotIn("frame", report["lines"][1])
+            with patch("lecturedub_zh.review.ff", side_effect=AssertionError):
+                make_page(job, report, "mux")
+                self.assertNotIn("frame", payload()[1])
+
+    def test_visual_evidence_has_a_bounded_cost_and_decoding_failure_keeps_text(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from lecturedub_zh.common import CommandError
+        from lecturedub_zh.review import _illustrate_scope
+
+        job = SimpleNamespace(source=Path("source.mkv"), info={"video": 1})
+
+        def rows():
+            return [
+                dict(a=i * 1000, b=i * 1000 + 500, evidence=[dict(code="scope")]) for i in range(40)
+            ]
+
+        examples = rows()
+        with patch("lecturedub_zh.review.ff", return_value=b"frame") as ff, patch("builtins.print"):
+            _illustrate_scope(job, examples)
+        self.assertEqual(ff.call_count, 16)
+        self.assertEqual(sum("frame" in x for x in examples), 16)
+        examples = rows()
+        with (
+            patch("lecturedub_zh.review.ff", side_effect=CommandError("decode")) as ff,
+            patch("builtins.print") as warn,
+        ):
+            _illustrate_scope(job, examples)
+        ff.assert_called_once()
+        warn.assert_called_once()
+        self.assertEqual(examples, rows())
+
     def test_draft_and_finished_report_share_evidence_without_stale_media(self):
         from lecturedub_zh.subtitles import Cue, srt
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src 'self' file: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>字幕校对 · LectureDub-ZH</title>
 <style>
 :root{--ink:#172b32;--muted:#62727b;--accent:#096d60;--soft:#e4f4ee;--border:#d7e0de;--amber:#914814;--paper:#fff;--bg:#f4f6f5}
@@ -17,6 +17,14 @@ header{display:flex;align-items:center;gap:16px;padding:15px 3%;background:var(-
 .main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(350px,1fr);gap:22px;max-width:1680px;margin:auto;padding:24px 3% 32px}
 .main>section,.card{min-width:0}.card{border:1px solid var(--border);border-radius:16px;background:var(--paper);overflow:hidden}
 video{display:block;width:100%;aspect-ratio:16/9;background:#10191e;max-height:49vh;object-fit:contain}
+#figure{width:100%;background:#10191e;position:relative}
+#figure img{display:block;width:100%;max-height:30vh;object-fit:contain}
+#figure:not([hidden]) ~ .audioOnly{padding:9px 18px;display:flex;align-items:center;gap:14px}
+#figure:not([hidden]) ~ .audioOnly b{white-space:nowrap;font-size:13px}
+#figure:not([hidden]) ~ .audioOnly audio{margin:0;min-width:0;height:44px}
+#figure span{position:absolute;bottom:8px;left:10px;color:white;background:#111b;padding:3px 9px;font-size:12px;border-radius:6px}
+#zoom{padding:0;border:none;border-radius:10px;max-width:96vw;max-height:94vh;background:#10191e;color:white}
+#zoom::backdrop{background:#10191ed9}#zoom button,#zoom img{display:block;max-width:94vw;max-height:91vh}
 .controls,.row,.split{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.split{justify-content:space-between}.controls{padding:14px 18px;border-bottom:1px solid var(--border)}
 .time{font-variant-numeric:tabular-nums;font-family:Consolas,monospace;font-size:13px;color:var(--muted)}
 .btn{border:1px solid var(--border);border-radius:8px;padding:7px 12px;background:white;font-size:14px;white-space:nowrap}.btn:hover:not(:disabled){background:#edf4f0}
@@ -43,7 +51,7 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 #source.active{border-color:var(--accent);background:var(--soft);color:var(--accent)}
 #search::placeholder{color:#687980}#list .sentence{white-space:pre-wrap}.item .warn{max-width:100%;white-space:normal}
 @media(max-width:920px){.main{grid-template-columns:1fr;padding:12px 3%;gap:10px}.rail{height:65vh;min-height:380px;position:static}.title{display:none}.brand{font-size:18px}.edit,.controls{padding:14px}#times{flex-basis:100%;text-align:left}video{max-height:none}header{gap:8px;padding-block:10px}}
-@media(max-width:520px){#name{display:none}.audioOnly{padding:16px 12px}.controls{gap:6px}.brand svg{width:24px;height:24px}.brand{gap:4px}.btn{padding:6px 10px}#en,textarea{font-size:15px}#feedback{font-size:12px}.status{font-size:12px}.item{padding:11px 13px}}
+@media(max-width:520px){#figure:not([hidden]) ~ .audioOnly{display:block}#name{display:none}.audioOnly{padding:16px 12px}.controls{gap:6px}.brand svg{width:24px;height:24px}.brand{gap:4px}.btn{padding:6px 10px}#en,textarea{font-size:15px}#feedback{font-size:12px}.status{font-size:12px}.item{padding:11px 13px}}
 </style>
 </head>
 <body>
@@ -55,6 +63,8 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 <main class="main">
 <section>
 <div class="card">
+<button type="button" id="figure" hidden><img alt="口述公式对应的原片画面"><span></span></button>
+<dialog id="zoom" aria-label="原片画面"><button type="button" aria-label="关闭原片画面"><img alt="放大的原片画面"></button></dialog>
 <!--LECTUREDUB_ZH_PLAYER-->
 <div id="notice" hidden><span id="error"></span> <button class="link" id="choose">选择本地媒体</button><input type="file" id="pick" accept="video/*,audio/*"></div>
 <div class="controls">
@@ -173,6 +183,11 @@ function updateTime() {
    hint(e.message, true); return null;
  }
 }
+$("figure").onclick = () => {
+ $("zoom").querySelector("img").src = $("figure").querySelector("img").src;
+ $("zoom").showModal();
+};
+$("zoom").onclick = () => $("zoom").close();
 function display(reveal = false) {
  const r = rows[idx];
  editor.value = edits[idx]; $("start").value = times[idx].a; $("end").value = times[idx].b;
@@ -180,6 +195,12 @@ function display(reveal = false) {
  $("position").textContent = "第 " + (idx+1) + " / " + rows.length + " 句";
  $("feedback").textContent = r.flags.length ? r.flags.join(" · ") : "暂无提示";
  $("feedback").className = "status" + (r.flags.length ? " warn" : "");
+ const figure = $("figure");
+ figure.hidden = !r.frame;
+ if (r.frame) {
+   figure.querySelector("img").src = "data:image/jpeg;base64," + r.frame;
+   figure.querySelector("span").textContent = "原片 " + clock(Math.floor((r.a+r.b)/2)) + " · 点击放大";
+ }
  const proof = $("evidence");
  proof.replaceChildren(); proof.hidden = !r.evidence.length;
  for (const fact of r.evidence) {
