@@ -160,6 +160,34 @@ class SemanticChecks(unittest.TestCase):
         self.assertEqual(_render_math("x squared", "看 x^2+y"), "看 x^2+y")
         self.assertEqual(_source_text("A third of them."), "1/3 of them.")
 
+    def test_alphanumeric_variables_remain_whole_operands(self):
+        from lecturedub_zh.language import spoken
+        from lecturedub_zh.translate import terms_for
+
+        text = "q2 squared plus y1 squared."
+        result = _infer(None, text, {}, None, 4)
+        self.assertEqual(result["text"], "q2^2 + y1^2。")
+        self.assertEqual(result["notes"], [])
+        self.assertEqual(spoken(result["text"]), "q 二的平方加 y 一的平方。")
+        self.assertEqual(spoken("2x1 + 3x2"), "二乘以 x 一加三乘以 x 二。")
+        self.assertEqual(spoken("z_2"), "z 下标二。")
+        self.assertEqual(spoken("z2"), "z 二。")
+        self.assertEqual(spoken("f1(x)"), "f 一 x。")
+        self.assertEqual(spoken("128D 空间"), "一百二十八 D 空间。")
+        self.assertEqual(terms_for("Call p3.", {}), {"p3": "p3"})
+        self.assertEqual(_masked("Open x2.py and compare x1 to x2.")[1], ["x2.py", "x1", "x2"])
+        self.assertEqual(audit("x1 is less than y2.", "y2 大于 x1。"), [])
+        self.assertFalse(audit("A result by Erdős.", "厄多斯的一个结果。"))
+        self.assertIn("比较符号需核对", warnings("x1 is less than y2.", "y2 小于 x1。"))
+        for src, wrong in [
+            ("The distance is h1.", "距离为一小时。"),
+            ("Use x1 here.", "这里用 x10。"),
+            ("Consider x1 squared.", "看 x 乘以一的平方。"),
+            ("Add p1 and p2.", "把 p2 与 p2 相加。"),
+        ]:
+            with self.subTest(src=src):
+                self.assertIn("变量需核对", warnings(src, wrong))
+
     def test_operator_changes_and_longer_power_prefixes_are_not_equivalent(self):
         for src, good, wrong in [
             ("x squared", "x 的二次方", "x^20"),

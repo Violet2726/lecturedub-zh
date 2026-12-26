@@ -170,7 +170,8 @@ _LEX = re.compile(
     r"|(?P<option>(?<![A-Za-z0-9_-])--[A-Za-z][A-Za-z0-9_-]*(?:=[A-Za-z0-9_.-]*[A-Za-z0-9_])?)"
     r"|(?P<identifier>(?!log_)(?:[A-Za-z]{2}[A-Za-z0-9]*|[A-Za-z]_[A-Za-z0-9]+)_[a-zA-Z0-9_]+|[A-Za-z]{2,}-[0-9]+(?:\.[0-9]+)*[a-zA-Z]*|[0-9]+[A-Za-z]{2,}[0-9][A-Za-z0-9]*)"
     r"|(?P<version>v?[0-9]+(?:\.[0-9]+){2,}|v[0-9]+\.[0-9]+)"
-    r"|(?P<dimension>[234]D(?![a-zA-Z0-9]))"
+    r"|(?P<dimension>[0-9]+D(?![a-zA-Z0-9]))"
+    r"|(?P<indexed>[A-Za-zα-ω][0-9]+(?![a-zA-Z0-9_]))"
     r"|(?P<num>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+\-−]?[0-9]{1,4}(?![0-9]))?)"
     r"|(?P<unit>m/s|km/h|[μµ]s|°[CF])"
     r"|(?P<name>[A-Za-z][a-zA-Z0-9]*)"
@@ -214,6 +215,14 @@ class Span:
     kind: str
     text: str
     reading: str
+
+
+def _symbol(value):
+    # Keep x1 distinct from both x*1 and x_1. An ASR spelling alone does
+    # not establish a typographic subscript.
+    if len(value) > 1 and value[1:].isdigit():
+        return _SYMBOLS.get(value[0], value[0]) + " " + number(value[1:])
+    return _SYMBOLS.get(_LETTERS.get(value, value), value)
 
 
 def _power(base, exp, grouped=False):
@@ -334,7 +343,11 @@ class _Expression:
                 body = "左括号，" + body + "，右括号"
             label = ("以" + base + "为底，") if base else ""
             return "function", label + body + "的" + _FUNCS[value]
-        if value in {"P", "Pr", "E", "Var", "O", "f", "g", "h"} and self.peek(1) == "(":
+        if self.peek(1) == "(" and (
+            value in {"P", "Pr", "E", "Var", "O", "f", "g", "h"}
+            or kind == "indexed"
+            and value[0] in "fgh"
+        ):
             self.take()
             self.take()
             child, body = self.parse(0, depth + 1)
@@ -349,10 +362,16 @@ class _Expression:
             if value in {"P", "Pr", "E", "Var"}:
                 return "function", body + "的" + {"E": "期望", "Var": "方差"}.get(value, "概率")
             if child in ("integer", "decimal", "symbol", "subscript"):
-                return "function", value + " " + body
-            return "function", value + " 左括号，" + body + "，右括号"
-        if value in _SYMBOLS or value in _LETTERS or kind == "name" and len(value) == 1:
-            body = _SYMBOLS.get(_LETTERS.get(value, value), value)
+                return "function", _symbol(value) + " " + body
+            return "function", _symbol(value) + " 左括号，" + body + "，右括号"
+        if (
+            value in _SYMBOLS
+            or value in _LETTERS
+            or kind == "indexed"
+            or kind == "name"
+            and len(value) == 1
+        ):
+            body = _symbol(value)
             self.take()
             index = self.subscript(depth)
             if index:
@@ -405,24 +424,16 @@ class _Expression:
                 kind = "factorial"
                 continue
             adjacent = self.tokens[self.pos - 1].end() == self.tokens[self.pos].start()
+            variable = self.kind() == "indexed" or self.kind() == "name" and len(op) == 1
             implicit = (
                 (
                     kind in ("integer", "decimal", "signed")
                     and adjacent
-                    and (op in _SYMBOLS or op == "(" or self.kind() == "name" and len(op) == 1)
+                    and (op in _SYMBOLS or op == "(" or variable)
                 )
                 or (kind in ("symbol", "power", "subscript", "factorial") and op == "log")
-                or (
-                    kind in ("fraction", "power")
-                    and adjacent
-                    and (op in _SYMBOLS or self.kind() == "name" and len(op) == 1)
-                )
-                or (
-                    self.tokens[self.pos - 1][0] == "π"
-                    and adjacent
-                    and self.kind() == "name"
-                    and len(op) == 1
-                )
+                or (kind in ("fraction", "power") and adjacent and (op in _SYMBOLS or variable))
+                or (self.tokens[self.pos - 1][0] == "π" and adjacent and variable)
                 or (kind == "group" and op == "(")
             )
             if implicit:
@@ -492,7 +503,7 @@ def technical_spans(text):
         if k in {"code", "file", "path", "option", "identifier", "version", "dimension"}:
             value = token[0]
             if k == "dimension":
-                reading = number(value[0]) + " D"
+                reading = number(value[:-1]) + " D"
             elif k == "version":
                 reading = "点".join(number(part) for part in value.removeprefix("v").split("."))
                 if value.startswith("v"):
@@ -511,7 +522,7 @@ def technical_spans(text):
             i += 1
             continue
         if not (
-            k in ("name", "num")
+            k in ("name", "num", "indexed")
             or token[0] in _SYMBOLS
             or token[0] in ("(", "√", "+", "-", "−", "±")
         ):
@@ -531,8 +542,10 @@ def technical_spans(text):
         if kind in ("integer", "decimal") and "," not in value:
             kind = "number"
         elif kind == "symbol" and value not in _SYMBOLS and value not in _LETTERS:
-            i += 1
-            continue
+            if k != "indexed":
+                i += 1
+                continue
+            kind = "formula"
         elif kind not in ("quantity", "scientific", "symbol", "ambiguous"):
             kind = "formula"
         spans.append(Span(start, end, kind, value, reading))
@@ -575,6 +588,8 @@ def verbal_math(text):
 
     def symbol(i):
         w = words[i]
+        if i < len(tokens) and tokens[i].lastgroup == "indexed":
+            return w
         if len(w) == 1 and (w in _GREEK or w.isascii() and w.isalpha() and w != "a"):
             return w
         return _LETTERS.get(w, "")
@@ -727,7 +742,11 @@ def verbal_math(text):
                 return uncertain(i, end + 1)
             if arg:
                 return "O(" + arg + ")", end
-        if low[i] in ("f", "g", "h", "p") and low[i + 1] == "of":
+        if low[i + 1] == "of" and (
+            low[i] in ("f", "g", "h", "p")
+            or tokens[i].lastgroup == "indexed"
+            and words[i][0] in "fgh"
+        ):
             arg, end = atom(i + 2)
             if arg and compound(end):
                 return uncertain(i, end + 1)

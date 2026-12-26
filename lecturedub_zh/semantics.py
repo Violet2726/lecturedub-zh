@@ -66,7 +66,7 @@ _RELATION = re.compile(
 )
 _CARD = {word: number(str(i)) for i, word in enumerate(CARDINAL)}
 _CN = r"零〇一二两三四五六七八九十百千万亿"
-_VALUE = rf"(?:\d+\s*/\s*\d+|[{_CN}]+分之[{_CN}]+|[-−]?\d+(?:\.\d+)?|负?[{_CN}]+(?:点[{_CN}]+)?|{'|'.join(CARDINAL)}|[A-Za-zα-ω])"
+_VALUE = rf"(?:\d+\s*/\s*\d+|[{_CN}]+分之[{_CN}]+|[-−]?\d+(?:\.\d+)?|负?[{_CN}]+(?:点[{_CN}]+)?|{'|'.join(CARDINAL)}|[A-Za-zα-ω][0-9]*)"
 _LEFT = re.compile(
     rf"(?<![A-Za-z0-9_'’.-])({_VALUE})\s*(?:is|are|must be|should be|为|应当|必须|应)?\s*$", re.I
 )
@@ -229,9 +229,9 @@ def audit(source, target):
     # Unit symbols, identifiers and command switches are not free variables.
     exposed = _without_literals(source, src, quantities=True)
     for var in dict.fromkeys(
-        re.findall(r"(?<![a-zA-Z0-9_'’.-])([b-df-np-z])(?![a-zA-Z0-9])", exposed)
+        re.findall(r"(?<![\w'’.-])([a-zA-Zα-ω]\d+|[b-df-np-z])(?!\w)", exposed)
     ):
-        if not re.search(r"(?<![a-zA-Z])" + var + r"(?![a-zA-Z])", target, re.I):
+        if not re.search(r"(?<![a-zA-Z_])" + var + r"(?![a-zA-Z0-9_])", target, re.I):
             add("variable", "变量需核对", var, zh[:80])
     negated = re.sub(r"\bnot (?:only|just|equal to|less than|greater than)\b", "", en, flags=re.I)
     if (neg := re.search(r"\b(?:never|cannot|not|\w+n['’]t)\b", negated, re.I)) and not re.search(
