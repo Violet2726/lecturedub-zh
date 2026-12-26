@@ -25,7 +25,7 @@ from .notation import (
 from .semantics import audit
 from .subtitles import Cue, compact, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-source-score-v8"
+VERSION = "hy-mt3-03e24699-q8-source-score-v9"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 

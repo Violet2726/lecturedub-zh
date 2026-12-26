@@ -585,11 +585,29 @@ def verbal_math(text):
             return w
         return _NUMBER.get(w, "") if ordinal or w in CARDINAL else ""
 
-    def atom(i):
+    def atom(i, *, powered=False):
         base = symbol(i)
-        if base and low[i + 1] == "sub" and (index := symbol(i + 2) or integer(i + 2)):
-            return base + "_" + index, i + 3
-        return base or integer(i), i + 1
+        end = i + 1
+        if base and low[end] == "sub" and (index := symbol(end + 1) or integer(end + 1)):
+            base, end = base + "_" + index, end + 2
+        elif (
+            base
+            and end < len(tokens)
+            and (words[end] in ("_", "^") or tokens[end].lastgroup in ("sub", "super"))
+        ):
+            # ASR can mix verbal operators with written operands. Use the
+            # written parser's precedence, including subscripts inside powers.
+            parser = _Expression(tokens, i)
+            try:
+                if powered:
+                    parser.parse(_PRIORITY["^"])
+                else:
+                    parser.atom(0)
+            except ValueError:
+                return "", end
+            end = parser.pos
+            base = text[tokens[i].start() : tokens[end - 1].end()]
+        return base or integer(i), end
 
     def power(pos, base, start):
         j = pos + (low[pos] == "raised")
@@ -639,7 +657,7 @@ def verbal_math(text):
             ):
                 return None
         else:
-            exp, j = atom(j)
+            exp, j = atom(j, powered=True)
             if not exp or not (explicit or signed or low[j] in _POWERS):
                 return None
             if low[j] in _POWERS:
@@ -670,6 +688,10 @@ def verbal_math(text):
         return "", end
 
     def compound(pos):
+        if pos < len(tokens) and (
+            tokens[pos].lastgroup in ("super", "sub") or _PRIORITY.get(words[pos], 0) >= 3
+        ):
+            return True
         return low[pos] in (
             "squared",
             "cubed",
@@ -697,11 +719,11 @@ def verbal_math(text):
                 return "log_" + base + "(" + arg + ")", end
         order = i + 1 if low[i : i + 2] == ["big", "o"] else i
         if (words[order] == "O" or order > i) and low[order + 1] == "of":
-            arg, end = atom(order + 2)
+            arg, end = atom(order + 2, powered=True)
             if arg and low[end] in _POWERS:
                 arg += "^" + _POWERS[low[end]]
                 end += 1
-            if arg and low[end] in ("plus", "minus", "log", "times", "divided", "over"):
+            if arg and (compound(end) or low[end] in ("log", "times")):
                 return uncertain(i, end + 1)
             if arg:
                 return "O(" + arg + ")", end
@@ -709,8 +731,12 @@ def verbal_math(text):
             arg, end = atom(i + 2)
             if arg and compound(end):
                 return uncertain(i, end + 1)
-            if arg and low[i] == "p" and low[end] == "given" and (given := symbol(end + 1)):
-                return "P(" + arg + "|" + given + ")", end + 2
+            if arg and low[i] == "p" and low[end] == "given":
+                given, end = atom(end + 1)
+                if given:
+                    if compound(end):
+                        return uncertain(i, end + 1)
+                    return "P(" + arg + "|" + given + ")", end
             if arg and low[i] != "p":
                 return low[i] + "(" + arg + ")", end
         negative = low[i] == "negative"

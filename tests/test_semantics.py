@@ -97,6 +97,22 @@ class SemanticChecks(unittest.TestCase):
         model.generate.assert_not_called()
         model.source_loss.assert_not_called()
 
+    def test_spoken_and_written_operators_share_operand_boundaries(self):
+        from lecturedub_zh.language import spoken
+
+        for source, written in [
+            ("e to the negative x²", "e^(-x²)"),
+            ("e to the negative x^2", "e^(-x^2)"),
+            ("Big O of n²", "O(n²)"),
+            ("Big O of n_i^3", "O(n_i^3)"),
+            ("P of A given B_i", "P(A|B_i)"),
+            ("log base 2 of q_i", "log_2(q_i)"),
+            ("f of x₁", "f(x₁)"),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(_source_text(source), written)
+                self.assertEqual(spoken(_source_text(source)), spoken(written))
+
     def test_unknown_scope_remains_open_and_auditable(self):
         from lecturedub_zh.language import spoken
 
@@ -104,6 +120,9 @@ class SemanticChecks(unittest.TestCase):
             "log base 2 of 1 divided by p.",
             "log base 2 of 3 to the fifth.",
             "f of x squared.",
+            "f of x².",
+            "e to the negative x²/2.",
+            "P of A given B + C.",
             "e to the negative x squared plus y squared.",
             "x divided by sigma squared.",
             "Two to the power one hundred and one.",
