@@ -46,9 +46,9 @@ class SemanticChecks(unittest.TestCase):
         self.assertEqual(audit(source, "考虑 f(x) 乘以 g(y)。"), [])
         self.assertIn("函数与实参需核对", warnings(source, "考虑 f 乘以 x 再乘以 g 和 y。"))
         self.assertEqual(_source_text("The square of negative two."), "(-2)^2.")
-        self.assertIn("口述幂次或负号范围有歧义", warnings("negative two squared", "负二的平方。"))
+        self.assertIn("口述公式的运算范围有歧义", warnings("negative two squared", "负二的平方。"))
         self.assertIn(
-            "口述幂次或负号范围有歧义",
+            "口述公式的运算范围有歧义",
             warnings("e to the negative x squared over 2.", "e 的负 x 平方除以二。"),
         )
         self.assertEqual(audit("The speed is 3 m/s.", "速度为3米/秒。"), [])
@@ -113,6 +113,40 @@ class SemanticChecks(unittest.TestCase):
                 self.assertEqual(_source_text(source), written)
                 self.assertEqual(spoken(_source_text(source)), spoken(written))
 
+    def test_verbal_operators_bind_across_word_hyphens_only(self):
+        from lecturedub_zh.language import spoken
+
+        for phrase in (
+            "x squared",
+            "2 cubed",
+            "Big O of n squared",
+            "r sub k",
+            "f of x",
+            "e to the negative y squared",
+            "log base two of q sub i",
+        ):
+            for sep in ("-", "‑"):
+                with self.subTest(phrase=phrase, sep=sep):
+                    compound = phrase.replace(" ", sep)
+                    result = _source_text(compound)
+                    self.assertNotEqual(result, compound)
+                    self.assertEqual(result, _source_text(phrase))
+                    self.assertEqual(spoken(result), spoken(_source_text(phrase)))
+        for text in (
+            "The x-axis and y-axis.",
+            "cross-entropy",
+            "x-y",
+            "x-3",
+            "2-1",
+            "x-pi",
+            "test/x-squared",
+            "x-squared.txt",
+            "--x-squared",
+            "\x60x-squared\x60",
+        ):
+            self.assertEqual(_source_text(text), text)
+        self.assertEqual(_source_text("x-y-squared"), "x-y^2")
+
     def test_unknown_scope_remains_open_and_auditable(self):
         from lecturedub_zh.language import spoken
 
@@ -120,6 +154,9 @@ class SemanticChecks(unittest.TestCase):
             "log base 2 of 1 divided by p.",
             "log base 2 of 3 to the fifth.",
             "f of x squared.",
+            "p-sub-x-plus-y.",
+            "q sub m minus n.",
+            "e-to-the-negative-x-squared-over-two.",
             "f of x².",
             "e to the negative x²/2.",
             "P of A given B + C.",
@@ -130,6 +167,12 @@ class SemanticChecks(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(_source_text(text), text)
                 self.assertIn("scope", {r["code"] for r in audit(text, "有待核查。")})
+        from lecturedub_zh.notation import verbal_math
+
+        self.assertEqual(
+            verbal_math("h of x squared is equal to f of y."),
+            ("h of x squared is equal to f(y).", ("h of x squared",)),
+        )
         code = "Use \x60x squared\x60 in test.py."
         self.assertEqual(_source_text(code), code)
         self.assertEqual(spoken("theta.py"), "theta 点 P Y。")

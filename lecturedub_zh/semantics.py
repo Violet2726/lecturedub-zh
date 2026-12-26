@@ -301,7 +301,7 @@ def audit(source, target):
             add("unit", "数值与单位需核对", m[0], zh[:80])
     _, ambiguous = verbal_math(en)
     if ambiguous:
-        add("scope", "口述幂次或负号范围有歧义", ambiguous[0], zh[:80])
+        add("scope", "口述公式的运算范围有歧义", ambiguous[0], zh[:80])
     for span in src:
         value = _tight(span.text)
         if (

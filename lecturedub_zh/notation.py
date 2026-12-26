@@ -580,6 +580,24 @@ def verbal_math(text):
     Code, paths, identifiers and filenames are single lexer tokens throughout.
     """
     tokens = list(_LEX.finditer(text))
+
+    # ASR can spell a verbal expression as a compound adjective. Treat
+    # joining hyphens as whitespace only in this parser. Slice edits from
+    # the original text so that unmatched words and their punctuation survive.
+    def joiner(i):
+        if tokens[i][0] not in ("-", "‐", "‑") or not 0 < i < len(tokens) - 1:
+            return False
+        left, right = tokens[i - 1], tokens[i + 1]
+        return (
+            left.end() + 1 == right.start()
+            and all(t.lastgroup in ("name", "indexed", "num") for t in (left, right))
+            and any(
+                t.lastgroup == "name" and len(t[0]) > 1 and t[0] not in _LETTERS
+                for t in (left, right)
+            )
+        )
+
+    tokens = [t for i, t in enumerate(tokens) if not joiner(i)]
     # The longest clause has eleven tokens of lookahead (a signed power
     # including a coefficient, pi and a denominator). Never look past a token.
     words = [t[0] for t in tokens] + [""] * 12
@@ -696,8 +714,14 @@ def verbal_math(text):
     def uncertain(start, end):
         end = min(end, len(tokens))
         # Do not rewrite a suffix of an unresolved phrase as a separate term.
-        limit = min(len(tokens), end + 6)
-        while end < limit and words[end] not in ",.?!;:":
+        # Stop at prose. A second, independent expression in this same
+        # sentence must still be available to the parser.
+        while end < len(tokens) and (
+            compound(end)
+            or symbol(end)
+            or integer(end, ordinal=True)
+            or low[end] in ("by", "the", "of", "power", "negative", "times", "sub", "factorial")
+        ):
             end += 1
         doubts.append(text[tokens[start].start() : tokens[end - 1].end()])
         return "", end
@@ -762,6 +786,8 @@ def verbal_math(text):
         base, j = atom(i + 1 if negative else i)
         if not base:
             return None
+        if low[i + 1] == "sub" and (compound(j) or low[j] == "times"):
+            return uncertain(i, j + 1)
         if low[j] in _POWERS:
             if negative:
                 return uncertain(i, j + 1)
