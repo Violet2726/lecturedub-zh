@@ -52,10 +52,10 @@ class Science(unittest.TestCase):
         engine = Mock()
         result = _infer(engine, text, {}, None, 4)
         engine.generate.assert_not_called()
-        self.assertEqual(result["text"], "1/2 + 1/3 等于 5/6。")
-        self.assertEqual(spoken(result["text"]), "二分之一加三分之一等于六分之五。")
+        self.assertEqual(result.text, "1/2 + 1/3 等于 5/6。")
+        self.assertEqual(spoken(result.text), "二分之一加三分之一等于六分之五。")
         self.assertIn("分子分母需核对", warnings(text, "二分之一加三分之一等于五分之六。"))
-        self.assertNotIn("分子分母需核对", warnings(text, result["text"]))
+        self.assertNotIn("分子分母需核对", warnings(text, result.text))
         self.assertEqual(_source_text("A second later."), "A second later.")
 
     def test_ordinal_adjectives_are_not_fractions(self):

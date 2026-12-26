@@ -206,10 +206,12 @@ class Reuse(unittest.TestCase):
         en = [Cue(0, 3000, "One."), Cue(3000, 6000, "Two."), Cue(6000, 9000, "Three.")]
         self.job.en.write_text(srt(en))
 
-        def fake(engine, text, terms, context, seconds, *, pace, contextual):
+        def fake(engine, text, terms, context, seconds, *, pace):
             if text == "Two." and fail:
                 raise RuntimeError("deliberate interrupt")
-            return {"text": text + "译文", "notes": []}
+            from lecturedub_zh.translate import _grade
+
+            return _grade(text, text + "译文", seconds, pace)
 
         with (
             mock.patch(
@@ -230,6 +232,10 @@ class Reuse(unittest.TestCase):
             self.job.en.write_text(srt(en))
             self.assertEqual(translate(self.job)["generated"], 1)
             self.assertEqual(read_srt(self.job.zh, 10000)[0].text, "第一条手改")
+            # Previous calls contextualize single statements. Count the
+            # requests made specifically by the following regroup.
+            self.assertTrue(all(call.kwargs["context"] for call in group.call_args_list))
+            group.reset_mock()
             en[1] = Cue(3100, 5800, "Two,")
             self.job.en.write_text(srt(en))
             # The new comma joins the second and third clauses into one request.

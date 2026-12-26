@@ -66,8 +66,8 @@ class SemanticChecks(unittest.TestCase):
             "运行 python3 <x0/> <x1/> 42。",
         ]
         repaired = _infer(model, source, {}, None, 7)
-        self.assertEqual(repaired["text"], "运行 python3 train.py --seed 42。")
-        self.assertFalse(repaired["notes"])
+        self.assertEqual(repaired.text, "运行 python3 train.py --seed 42。")
+        self.assertFalse(repaired.notes)
 
     def test_closed_statements_keep_display_and_pronunciation_without_mt(self):
         from lecturedub_zh.language import spoken
@@ -91,8 +91,8 @@ class SemanticChecks(unittest.TestCase):
         for src, text, speech in examples:
             with self.subTest(source=src):
                 result = _infer(model, src, {}, None, 4)
-                self.assertEqual(result["text"], text)
-                self.assertEqual(result["notes"], [])
+                self.assertEqual(result.text, text)
+                self.assertEqual(result.notes, [])
                 self.assertEqual(spoken(text), speech)
         model.generate.assert_not_called()
         model.source_loss.assert_not_called()
@@ -209,9 +209,9 @@ class SemanticChecks(unittest.TestCase):
 
         text = "q2 squared plus y1 squared."
         result = _infer(None, text, {}, None, 4)
-        self.assertEqual(result["text"], "q2^2 + y1^2。")
-        self.assertEqual(result["notes"], [])
-        self.assertEqual(spoken(result["text"]), "q 二的平方加 y 一的平方。")
+        self.assertEqual(result.text, "q2^2 + y1^2。")
+        self.assertEqual(result.notes, [])
+        self.assertEqual(spoken(result.text), "q 二的平方加 y 一的平方。")
         self.assertEqual(spoken("2x1 + 3x2"), "二乘以 x 一加三乘以 x 二。")
         self.assertEqual(spoken("z_2"), "z 下标二。")
         self.assertEqual(spoken("z2"), "z 二。")

@@ -8,6 +8,7 @@ from lecturedub_zh.translate import (
     _render_math,
     _powers,
     _infer,
+    _Line,
     _reflow,
     _source_text,
     suggest_terms,
@@ -46,6 +47,35 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(len(parts), 2)
         self.assertIsNone(_reflow(lines, anchors, "把水果洗干净。"))
         self.assertIsNone(_reflow(lines, anchors, "把汽车停好，然后去图书馆。"))
+
+    def test_reflow_uses_speech_time_without_moving_a_literal(self):
+        cues = [
+            Cue(0, 1200, "As we zoom in on the sketch,"),
+            Cue(1250, 4200, "the lines are straight, so the fit is good."),
+        ]
+        parts = ["把图放大以后，", "可以看出线条是直的，", "所以拟合很好。"]
+        anchors = [parts[0] + parts[1], parts[2]]
+        whole = "".join(parts)
+        self.assertEqual(_reflow(cues, anchors, whole), [parts[0], parts[1] + parts[2]])
+        # More time cannot force a split that trips the existing length check.
+        longer = [Cue(0, 3000, cues[0].text), Cue(3050, 4250, cues[1].text)]
+        self.assertIn("可能过短", warnings(longer[1].text, parts[2]))
+        self.assertEqual(_reflow(longer, anchors, whole), [parts[0], parts[1] + parts[2]])
+        # With two eligible breaks, only the time budget changes the winner.
+        for boundary, expected in [(1200, [parts[0], parts[1] + parts[2]]), (3000, anchors)]:
+            timed = [
+                Cue(0, boundary, cues[0].text),
+                Cue(boundary + 50, 4250, "the lines are straight and fit well."),
+            ]
+            self.assertEqual(_reflow(timed, anchors, whole), expected)
+        code = "\x60plot(x, y)\x60"
+        self.assertIsNone(
+            _reflow(
+                [Cue(0, 1400, "Type the command"), Cue(1400, 3000, "with both arguments.")],
+                ["输入函数 plot(x，", "y) 和参数。"],
+                "输入函数 " + code + " 和参数。",
+            )
+        )
 
     def test_protect_terms_and_negation(self):
         lines = [
@@ -92,7 +122,7 @@ class LocalTranslation(unittest.TestCase):
         model = MagicMock()
         model.generate.side_effect = ["〖待翻译文本〗多余说明", "可行。"]
         result = _infer(model, "It works.", {}, None, 3.0)
-        self.assertEqual(result["text"], "可行。")
+        self.assertEqual(result.text, "可行。")
         self.assertEqual(model.generate.call_count, 2)
 
     def test_commands_and_sentence_ends(self):
@@ -142,14 +172,20 @@ class SemanticReuse(unittest.TestCase):
             prompt = "|".join(x.text for x in [*context, *cues]) + "".join(terms.values())
             return [f"组合{prompt}第{i + 1}条" for i in range(len(cues))]
 
-        def single(model, text, terms, group, seconds, *, pace, contextual):
-            return {"text": (group or text + "译文") + f"时长{seconds}秒。"}
+        def single(model, text, terms, group, seconds, *, pace):
+            result = (group or text + "译文") + f"时长{seconds}秒。"
+            return _Line(result, [], (0, 0, 0), seconds, seconds)
 
+        # The fake translator prefers the paragraph it generated. Exercise
+        # the full request identity, including any cross-clause terminology.
+        self.engine.return_value.source_loss.side_effect = (
+            lambda en, zh: 0.2 if "组合" in zh else 1.2
+        )
         self.group = self.enterContext(
             patch("lecturedub_zh.translate._group_candidate", side_effect=grouped)
         )
         self.enterContext(
-            patch("lecturedub_zh.translate._fluent_group", side_effect=lambda m, c, t, a: a)
+            patch("lecturedub_zh.translate._fluent_group", side_effect=lambda m, c, t, a, rate: a)
         )
         self.single = self.enterContext(patch("lecturedub_zh.translate._infer", side_effect=single))
 
@@ -179,9 +215,21 @@ class SemanticReuse(unittest.TestCase):
         self.assertEqual(shifted[-1].end, 8075)
         # A gap long enough to sever the pronoun dependency invalidates the referent.
         count, alone = self.run_track([a, Cue(3500, 5510, b.text), outside])
-        self.assertEqual(count, 1)
+        # The shift also moves the last cue within the second cue's context.
+        self.assertEqual(count, 2)
         self.assertNotIn("组合", alone[1].text)
+        self.assertIn(b.text, alone[2].text)
         self.assertEqual(self.run_track([a, b, outside])[0], 0)
+
+    def test_non_pronominal_word_senses_depend_on_a_nearby_example(self):
+        first = Cue(0, 1900, "Here is the spreadsheet.")
+        second = Cue(1900, 3900, "The cell is selected.")
+        third = Cue(6100, 7700, "Next.")
+        _, original = self.run_track([first, second, third])
+        count, changed = self.run_track([Cue(0, 1900, "Here is a leaf."), second, third])
+        self.assertEqual(count, 2)
+        self.assertNotEqual(original[1].text, changed[1].text)
+        self.assertEqual(original[2], changed[2])
 
     def test_terms_duration_and_corruption_regenerate_a_complete_group(self):
         from lecturedub_zh.common import read, write
@@ -193,12 +241,14 @@ class SemanticReuse(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertNotEqual(terms[1].text, first[1].text)
         self.assertIn("图", terms[1].text)
+        # Different duration budgets can legitimately give identical words.
+        # Damage the actual cache entry committed by the new request.
+        prior = set(self.folder.glob("*.json"))
         b = Cue(1500, 3810, b.text)
         count, expected = self.run_track([a, b])
         self.assertEqual(count, 2)
-        tag = next(
-            p for p in self.folder.glob("*.json") if read(p)["texts"] == [c.text for c in expected]
-        )
+        (tag,) = set(self.folder.glob("*.json")) - prior
+        self.assertEqual(read(tag)["texts"], [c.text for c in expected])
         for broken in ([], {"texts": ["失去一行"]}, {**read(tag), "texts": ["伪", "造"]}):
             with self.subTest(broken=broken):
                 write(tag, broken)
@@ -213,12 +263,15 @@ class SemanticReuse(unittest.TestCase):
     def test_interrupted_group_is_not_committed_as_independent_fragments(self):
         cues = [Cue(0, 1800, "A graph"), Cue(1800, 4500, "has edges.")]
         infer = self.single.side_effect
-        self.single.side_effect = [{"text": "半句"}, RuntimeError("interrupted")]
+        grouped = self.group.side_effect
+        self.group.side_effect = [None]  # Incomplete tagged translation.
+        self.single.side_effect = [_Line("半句", [], (0, 0, 0), 1, 2), RuntimeError("interrupted")]
         with self.assertRaisesRegex(RuntimeError, "interrupted"):
             self.run_track(cues)
         self.assertFalse(list(self.folder.glob("*.json")))
         self.assertFalse(self.job.zh.exists())
         self.single.side_effect = infer
+        self.group.side_effect = grouped
         count, rows = self.run_track(cues)
         self.assertEqual(self.group.call_count, 2)
         self.assertEqual(count, 2)
@@ -250,7 +303,7 @@ class SemanticReuse(unittest.TestCase):
 
         def conflict(*args, **kwargs):
             self.job.zh.write_text(manual)
-            return {"text": "模型结果。"}
+            return _Line("模型结果。", [], (0, 0, 0), 1, 2)
 
         self.single.side_effect = conflict
         with self.assertRaisesRegex(DubError, "期间"):
@@ -272,14 +325,18 @@ class SourceScoring(unittest.TestCase):
         scores = MagicMock()
         long = "曲线下的面积表示一个概率。"
         short = "曲线很高。"
-        options = {long: ((0, 0, 0), [], 3.5), short: ((0, 0, 0), [], 1.1)}
+        source = "The area represents a probability."
+
+        def line(text, duration):
+            return (_Line(text, [], (0, 0, 0), duration, 1.1),)
+
+        a, b = line(long, 3.5), line(short, 1.1)
         scores.source_loss.side_effect = [0.4, 1.5]
-        self.assertEqual(_choose(scores, "The area represents a probability.", options, 1.1), long)
+        self.assertEqual(_choose(scores, source, [a, b]), a)
         # When information is equally well supported, the speaker's window matters.
-        brief = "曲线下面积代表概率。"
-        options[brief] = options.pop(short)
+        brief = line("曲线下面积代表概率。", 1.1)
         scores.source_loss.side_effect = [0.4, 0.4]
-        self.assertEqual(_choose(scores, "The area represents a probability.", options, 1.1), brief)
+        self.assertEqual(_choose(scores, source, [a, brief]), brief)
 
     def test_source_loss_cannot_override_a_structural_conflict(self):
         from lecturedub_zh.translate import _infer
@@ -288,7 +345,7 @@ class SourceScoring(unittest.TestCase):
         model.generate.return_value = "x 大于 3。"
         model.source_loss.side_effect = AssertionError
         out = _infer(model, "x is greater than 3.", {}, "x 小于 3。", 3)
-        self.assertEqual(out["text"], "x 大于 3。")
+        self.assertEqual(out.text, "x 大于 3。")
         model.source_loss.assert_not_called()
 
     def test_context_conditions_only_the_current_sentence(self):
@@ -303,6 +360,37 @@ class SourceScoring(unittest.TestCase):
         self.assertEqual(body.count("Run the algorithm."), 1)
         self.assertTrue(body.endswith("It still works."))
         self.assertNotIn("<s1>", body)
+
+    def test_repair_compares_complete_hypotheses_after_word_reordering(self):
+        from unittest.mock import patch
+        from lecturedub_zh.translate import _translate_group
+
+        cues = [
+            Cue(0, 1800, "Set the color of"),
+            Cue(1800, 3650, "the first square in the grid to blue."),
+        ]
+        contextual = ["找到网格里的第一个正方形，", "把它涂成蓝色。"]
+        independent = ["设置颜色，", "把网格里的第一个正方形涂成蓝色。"]
+        model = MagicMock()
+        for preferred, other in [(contextual, independent), (independent, contextual)]:
+            with (
+                patch("lecturedub_zh.translate._group_candidate", return_value=contextual),
+                patch("lecturedub_zh.translate._fluent_group", return_value=independent),
+                patch("lecturedub_zh.translate._infer", side_effect=AssertionError),
+            ):
+                losses = {"".join(preferred): 0.21, "".join(other): 1.7}
+                model.source_loss.side_effect = lambda src, text: losses[text]
+                out = _translate_group(model, cues, [{}, {}], [], 5.6)
+                self.assertEqual(list(out), preferred)
+
+    def test_fitting_context_is_authoritative_and_ambiguity_does_not_spawn_retries(self):
+        model = MagicMock()
+        model.generate.side_effect = AssertionError
+        model.source_loss.side_effect = AssertionError
+        result = _infer(model, "The cell is selected.", {}, "选中这个单元格。", 2.1)
+        self.assertEqual(result.text, "选中这个单元格。")
+        value = _infer(model, "Evaluate f of x squared.", {}, "计算 f 的 x 的平方。", 2.5)
+        self.assertIn("口述公式的运算范围有歧义", value.notes)
 
     def test_speaker_timing_and_punctuation(self):
         from lecturedub_zh.translate import _reference_pace, estimate_seconds

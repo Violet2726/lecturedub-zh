@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
+import math
 import time
 import re
 
@@ -25,7 +27,7 @@ from .notation import (
 from .semantics import audit
 from .subtitles import Cue, compact, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-source-score-v11"
+VERSION = "hy-mt3-03e24699-q8-utterance-v12"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -506,54 +508,90 @@ def estimate_seconds(text, pace):
     return han / pace + (units(script) - han) / 5 + pauses * 0.22
 
 
-def _choose(model, src, candidates, seconds):
-    """Keep structural constraints hard. Compare meaning before fitting the slot."""
-    # Only compare alternatives for this same source. Absolute model likelihood
-    # depends on the speaker's wording and is never a correctness certificate.
-    priority = min(row[0] for row in candidates.values())
-    eligible = [text for text, row in candidates.items() if row[0] == priority]
+class _Line(NamedTuple):
+    text: str
+    notes: list[str]
+    faults: tuple[int, int, int]
+    duration: float
+    window: float
+
+    @property
+    def gap(self):
+        return self.window - self.duration / MIN_TEMPO
+
+    @property
+    def needs_repair(self):
+        return any(self.faults)
+
+    @property
+    def fits(self):
+        return not self.needs_repair and self.duration <= 1.15 * self.window and self.gap <= 1.25
+
+    @property
+    def pressure(self):
+        late = max(0, self.duration / self.window - 1.05)
+        shortfall = max(0, self.gap - 0.65) / self.window
+        return min(0.25, 0.7 * late + 0.35 * shortfall)
+
+
+def _grade(src, text, window, pace):
+    text = prose(_render_math(src, text), _display)
+    if not units(text):
+        return None
+    evidence = audit(_source_text(src), text)
+    notes = warnings(src, text, evidence=evidence)
+    if "重复或多余解释" in notes:
+        return None
+    # Source ambiguity stays visible in review. Translating it repeatedly
+    # cannot recover missing parentheses.
+    uncertain = sum(e["code"] == "scope" for e in evidence)
+    faults = (
+        sum(e["level"] == "conflict" for e in evidence),
+        len(evidence) - uncertain,
+        len(notes) - uncertain,
+    )
+    return _Line(text, notes, faults, estimate_seconds(text, pace), window)
+
+
+def _choose(model, src, plans):
+    """Rank only complete hypotheses of the same utterance. Never splice fragments."""
+
+    def faults(plan):
+        return tuple(map(sum, zip(*(line.faults for line in plan), strict=True)))
+
+    priority = min(map(faults, plans))
+    eligible = [plan for plan in plans if faults(plan) == priority]
     if len(eligible) == 1:
         return eligible[0]
 
-    def cost(text):
-        duration = candidates[text][2]
-        excess = max(0, duration / seconds - 1.05)
-        shortfall = max(0, seconds - duration / MIN_TEMPO - 0.65) / seconds
-        # Bound the acoustic preference so a severely abridged or unrelated
-        # sentence cannot win simply because it fits a very short window.
-        return model.source_loss(src, text) + min(0.25, 0.7 * excess + 0.35 * shortfall)
+    def cost(plan):
+        # Compare content before accommodating the most constrained clause.
+        # Bound the timing preference so a brief omission cannot win on speed.
+        return model.source_loss(src, "".join(s.text for s in plan)) + max(s.pressure for s in plan)
 
     return min(eligible, key=cost)
 
 
-def _infer(model, src, terms, grouped, target_time, *, pace=5.7, contextual=False):
-    literal = _literal(src, terms)
-    if literal:
-        return dict(text=literal, notes=warnings(src, literal), attempts=0)
-    source = _source_text(src)
+def _infer(model, src, terms, grouped, target_time, *, pace=5.7):
     seconds = max(0.5, target_time)
-    choices = {}
-
-    def consider(text):
-        text = prose(_render_math(src, text), _display)
-        if not text or text in choices or not units(text):
-            return False
-        evidence = audit(source, text)
-        notes = warnings(src, text, evidence=evidence)
-        if "重复或多余解释" in notes:
-            return False
-        priority = (sum(e["level"] == "conflict" for e in evidence), len(evidence), len(notes))
-        duration = estimate_seconds(text, pace)
-        choices[text] = (priority, notes, duration)
-        return not notes and duration <= 1.10 * seconds
-
-    if grouped and consider(grouped) and not contextual:
-        text = next(iter(choices))
-        return dict(text=text, notes=[], attempts=1)
-    for variant in range(3):
-        last = next(reversed(choices.values()), None)
-        style = 3 if variant == 1 and last and "句末可能不完整" in last[1] else variant
-        body, saved = _masked(source) if variant == 1 and last and last[0][1] else (source, [])
+    if literal := _literal(src, terms):
+        return _Line(
+            literal, warnings(src, literal), (0, 0, 0), estimate_seconds(literal, pace), seconds
+        )
+    source = _source_text(src)
+    choices = []
+    if grouped and (first := _grade(src, grouped, seconds, pace)):
+        if first.fits:
+            return first
+        choices.append(first)
+    for variant in range(len(choices), 3):
+        last = choices[-1] if variant == 1 and choices else None
+        style = variant
+        if last and "句末可能不完整" in last.notes:
+            style = 3
+        elif last and last.gap > 1.25:
+            style = 2
+        body, saved = _masked(source) if last and last.faults[1] else (source, [])
         if saved:
             prompt = (
                 "把以下英文讲解译成自然的简体中文。原样保留所有 <x数字/> 标签及其顺序，不得增加或省略标签。"
@@ -574,16 +612,16 @@ def _infer(model, src, terms, grouped, target_time, *, pace=5.7, contextual=Fals
             text = _restore(text, saved)
             if not text:
                 continue
-        if consider(text):
-            break
-        if (variant == 1 or contextual) and any(
-            not row[1] and (variant == 1 or row[2] <= 1.1 * seconds) for row in choices.values()
-        ):
+        candidate = _grade(src, text, seconds, pace)
+        if candidate and candidate not in choices:
+            choices.append(candidate)
+            if candidate.fits:
+                break
+        if variant == 1 and any(not c.needs_repair for c in choices):
             break
     if not choices:
         raise DubError(f"译文为空或超过长度限制，未跳过该句。请拆分英文字幕 {src[:80]}")
-    text = _choose(model, src, choices, seconds)
-    return dict(text=text, notes=choices[text][1], attempts=len(choices))
+    return _choose(model, src, [(choice,) for choice in choices])[0]
 
 
 def _sentence_groups(cues):
@@ -632,8 +670,7 @@ def _group_candidate(model, cues, terms=None, *, context=()):
         history = " ".join(_source_text(c.text) for c in context)
         prompt = (
             _prefix(terms)
-            + f"【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。"
-            + "只输出当前句的自然口语译文。\n\n【待翻译文本】\n"
+            + f"〖背景信息〗\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n〖待翻译文本〗\n"
             + _source_text(cues[0].text)
         )
         output = compact(model.generate(prompt, 400))
@@ -658,7 +695,7 @@ def _group_candidate(model, cues, terms=None, *, context=()):
     return translations
 
 
-def _reflow(cues, anchors, paragraph):
+def _reflow(cues, anchors, paragraph, pace=5.7):
     """Fit one fluent sentence across its original timed clauses, losslessly.
 
     Tagged translations act as semantic anchors. Each boundary must be at a
@@ -672,59 +709,48 @@ def _reflow(cues, anchors, paragraph):
 
     if not anchors or len(anchors) != len(cues) or not paragraph:
         return None
+    protected = technical_spans(paragraph)
     stops = [
         m.end()
         for m in re.finditer(r"[，。！？；：、,.?!;:][”’」]*\s*", paragraph)
-        if not re.search(
-            r"(?:\.[a-z]|\d\.\d)", paragraph[max(0, m.start() - 1) : m.end() + 1], re.I
-        )
+        if m.end() < len(paragraph)
+        and not (m[0] == "." and paragraph[m.end()].isascii() and paragraph[m.end()].isalnum())
+        and not any(s.start <= m.start() < s.end for s in protected)
     ]
-    stops = [p for p in stops if p < len(paragraph)]
     if len(stops) < len(cues) - 1 or len(stops) > 42:
         return None
+    # An utterance may be spoken faster or slower than the estimated
+    # pace. Balance its own relative durations, without moving hard facts.
+    rate = estimate_seconds(paragraph, pace) / sum(max(0.5, c.length / 1000) for c in cues)
+    if not rate:
+        return None
     states = {0: (0, [])}
-    for n, (c, hint) in enumerate(zip(cues, anchors)):
+    for n, (c, hint) in enumerate(zip(cues, anchors, strict=True)):
+        window = max(0.5, c.length / 1000)
+        normalized = norm(hint)
+        markers = {w for w in re.findall(r"[a-z][a-z0-9_.-]+", hint.lower()) if w in c.text.lower()}
         new = {}
         for pos, (score, rows) in states.items():
             for end in [len(paragraph)] if n == len(cues) - 1 else stops:
                 if end <= pos:
                     continue
                 part = paragraph[pos:end].strip()
-                length = units(part)
-                if length < max(1, units(hint) * 0.50) or length > units(hint) * 1.65 + 2:
+                same = ratio(normalized, norm(part)) / 100
+                if same < 0.30 or any(x not in part.lower() for x in markers):
                     continue
-                if warnings(c.text, part):
+                line = _grade(c.text, part, window, pace)
+                if line is None or line.needs_repair or line.duration <= 0:
                     continue
-                # Preserve technical identifiers shared by the source & anchor.
-                markers = set(re.findall(r"[a-zA-Z][a-zA-Z0-9_.-]+", hint.lower()))
-                if any(x in c.text.lower() and x not in part.lower() for x in markers):
-                    continue
-                same = ratio(norm(hint), norm(part)) / 100
-                if same < 0.30:
-                    continue
-                rate = length * 1000 / max(500, c.length)
-                cost = (
-                    score
-                    + 5 * (1 - same)
-                    + 0.7 * max(0, rate - 6.2) ** 2
-                    + abs(1 - length / max(1, units(hint)))
-                )
+                cost = score + 1 - same + abs(math.log(line.duration / (window * rate)))
                 if end not in new or cost < new[end][0]:
                     new[end] = (cost, rows + [part])
         states = new
     if len(paragraph) not in states:
         return None
-    selected = states[len(paragraph)][1]
-
-    def burden(rows):
-        return sum(
-            max(0, units(v) * 1000 / max(500, c.length) - 6.2) ** 2 for v, c in zip(rows, cues)
-        )
-
-    return selected if burden(selected) <= burden(anchors) + 2 else None
+    return states[len(paragraph)][1]
 
 
-def _fluent_group(model, cues, terms, anchors):
+def _fluent_group(model, cues, terms, anchors, pace):
     if not anchors:
         return None
     source = " ".join(_source_text(c.text) for c in cues)
@@ -737,26 +763,53 @@ def _fluent_group(model, cues, terms, anchors):
         + source
     )
     paragraph = compact(model.generate(prompt, 640))
-    candidate = _reflow(cues, anchors, paragraph)
-    if not candidate or candidate == anchors:
-        return anchors
-    # Reordering can improve fluency while dropping the predicate of a clause.
-    # Keep the entire paragraph together for this comparison. Structural checks
-    # in _reflow already disqualify changes to hard facts.
-    if any(warnings(cue.text, line) for cue, line in zip(cues, anchors, strict=True)):
-        return candidate
-    original = model.source_loss(source, "".join(anchors))
-    revised = model.source_loss(source, "".join(candidate))
-    return candidate if revised <= original else anchors
+    return _reflow(cues, anchors, paragraph, pace)
+
+
+def _translate_group(model, cues, terms, context, pace):
+    """Translate an utterance before deciding how each timed clause will sound.
+
+    A fluent Chinese sentence may move the object of a verb to the preceding
+    clause. Mixing even one independently translated fragment into it can omit
+    the object entirely, despite each clause passing local structural checks.
+    """
+    slots = [max(0.5, c.length / 1000) for c in cues]
+    plans = []
+    suggestion = None
+    if len(cues) > 1 and not any(_literal(c.text, t) for c, t in zip(cues, terms, strict=True)):
+        hints = {k: v for t in terms for k, v in t.items()}
+        anchors = _group_candidate(model, cues, hints)
+        natural = _fluent_group(model, cues, hints, anchors, pace)
+        for parts in (natural, anchors):
+            if not parts:
+                continue
+            plan = tuple(
+                _grade(c.text, v, s, pace) for c, v, s in zip(cues, parts, slots, strict=True)
+            )
+            if None in plan or plan in plans:
+                continue
+            if all(line.fits for line in plan):
+                return tuple(line.text for line in plan)
+            plans.append(plan)
+    elif len(cues) == 1 and context and model:
+        result = _group_candidate(model, cues, terms[0], context=context)
+        suggestion = result[0] if result else None
+
+    # Translate fragments separately only when no intact alternative is
+    # structurally sound. A sparse or fast slot alone is not a reason.
+    if all(any(line.needs_repair for line in plan) for plan in plans):
+        fallback = tuple(
+            _infer(model, cue.text, hints, suggestion, budget, pace=pace)
+            for cue, hints, budget in zip(cues, terms, slots, strict=True)
+        )
+        if fallback not in plans:
+            plans.append(fallback)
+    best = _choose(model, " ".join(c.text for c in cues), plans)
+    return tuple(line.text for line in best)
 
 
 def _context(cues, i):
-    """Resolve a reference with at most two preceding captions. Never cross a long pause."""
-    if not re.search(
-        r"(?i)\b(it|its|that|this|these|those|other|others|them|their|they|another|former|latter|same|too|instead)\b",
-        cues[i].text,
-    ):
-        return []
+    """Condition terminology and references on at most two adjacent cues."""
     first = i
     for prev in range(i - 1, max(-1, i - 3), -1):
         if cues[prev + 1].start - cues[prev].end > 1350 or cues[i].end - cues[prev].start > 18500:
@@ -799,31 +852,12 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None):
             and all(isinstance(t, str) and t.strip() for t in texts)
             and info.get("digest") == digest(key, texts)
         ):
-            needs_model = len(members) > 1 or not _literal(members[0].text, terms[0])
+            needs_model = any(not _literal(c.text, t) for c, t in zip(members, terms, strict=True))
             if engine is None and needs_model:
                 t0 = time.monotonic()
                 engine = Translator()
                 load_seconds = time.monotonic() - t0
-            suggestions = None
-            if len(members) > 1:
-                hints = {k: v for t in terms for k, v in t.items()}
-                anchors = _group_candidate(engine, members, hints)
-                suggestions = _fluent_group(engine, members, hints, anchors)
-            elif context and needs_model:
-                suggestions = _group_candidate(engine, members, terms[0], context=context)
-            texts = []
-            for n, cue in enumerate(members):
-                candidate = suggestions[n] if suggestions else None
-                info = _infer(
-                    engine,
-                    cue.text,
-                    terms[n],
-                    candidate,
-                    cue.length / 1000,
-                    pace=pace,
-                    contextual=bool(context),
-                )
-                texts.append(info["text"])
+            texts = _translate_group(engine if needs_model else None, members, terms, context, pace)
             write(tag, dict(texts=texts, digest=digest(key, texts)))
             generated += len(members)
             progress("翻译", group[-1] + 1, len(cues))
