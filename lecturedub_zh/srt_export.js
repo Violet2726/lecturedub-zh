@@ -26,6 +26,22 @@ function cueTime(rows, i, duration) {
   if (i+1 < rows.length && b > parseStamp(rows[i+1].a)) invalid("和下一句重叠");
   return {a, b};
 }
+function listeningRange(rows, index, duration, context) {
+  const current = cueTime(rows, index, duration);
+  let {a, b} = current, first = index, last = index;
+  // Neighbours follow the source clock, even when the sidebar is filtered.
+  if (context) {
+    for (const i of [index-1, index+1]) {
+      if (!rows[i]) continue;
+      let near;
+      try { near = cueTime(rows, i, duration); }
+      catch { continue; } // Do not play an invalid neighbouring edit.
+      if (i < index && a - near.b <= 1350) { a = near.a; first = i; }
+      if (i > index && near.a - b <= 1350) { b = near.b; last = i; }
+    }
+  }
+  return {a, b, first, last};
+}
 function buildSrt(rows, edits, duration = Number.MAX_SAFE_INTEGER) {
   if (!rows.length || rows.length !== edits.length) throw Error("字幕条数不符");
   return rows.map((_, i) => {
@@ -40,4 +56,4 @@ function buildSrt(rows, edits, duration = Number.MAX_SAFE_INTEGER) {
             line, ""].join("\n");
   }).join("\n");
 }
-if (typeof module !== "undefined") module.exports = {subtitleStamp, parseStamp, cueTime, buildSrt};
+if (typeof module !== "undefined") module.exports = {subtitleStamp, parseStamp, cueTime, listeningRange, buildSrt};

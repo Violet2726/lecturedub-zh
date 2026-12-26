@@ -10,7 +10,7 @@ assert.equal(buildSrt(rows, edits),
 assert.throws(() => buildSrt(rows, ["A"]));
 assert.throws(() => buildSrt(rows, ["A", "   "]));
 assert.throws(() => buildSrt(rows, ["-->", "B"]));
-const {parseStamp, cueTime} = require("../lecturedub_zh/srt_export.js");
+const {parseStamp, cueTime, listeningRange} = require("../lecturedub_zh/srt_export.js");
 assert.equal(parseStamp("02:01:03.7"), 7263700);
 assert.equal(parseStamp("00:59:59,001"), 3599001);
 for (const value of ["1:70:00,0", "00:00:99", "-1", "", 1.5, Infinity, "00:00:01,1000"]) {
@@ -24,6 +24,15 @@ assert.throws(() => buildSrt([{a:0,b:2701},timed[1]], edits, 4000), /重叠/);
 assert.throws(() => buildSrt([{a:10,b:159}], ["好"]), /150/);
 assert.throws(() => buildSrt([{a:10,b:160}], ["。。。"]), /有效文字/);
 assert.throws(() => buildSrt([{a:"0.00",b:500}], ["好"]), /时间格式/);
+const nearby = [{a:0,b:1800},{a:1850,b:3000},{a:3250,b:4800},{a:14000,b:14800}];
+assert.deepEqual(listeningRange(nearby, 1, 15000, false), {a:1850,b:3000,first:1,last:1});
+assert.deepEqual(listeningRange(nearby, 1, 15000, true), {a:0,b:4800,first:0,last:2});
+assert.deepEqual(listeningRange(nearby, 0, 15000, true), {a:0,b:3000,first:0,last:1});
+assert.deepEqual(listeningRange(nearby, 2, 15000, true), {a:1850,b:4800,first:1,last:2});
+assert.deepEqual(listeningRange(nearby, 3, 15000, true), {a:14000,b:14800,first:3,last:3});
+nearby[0].a = "invalid";
+assert.deepEqual(listeningRange(nearby, 1, 15000, true), {a:1850,b:4800,first:1,last:2});
+assert.throws(() => listeningRange(nearby, 0, 15000, true), /时间格式/);
 const fs = require("node:fs");
 const vm = require("node:vm");
 const html = fs.readFileSync(require.resolve("../lecturedub_zh/review.html"), "utf8");
