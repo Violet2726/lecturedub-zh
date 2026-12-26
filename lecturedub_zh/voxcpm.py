@@ -128,6 +128,13 @@ class VoxCPM:
             if not opts:
                 raise DubError("无法分配 audio.cpp 会话参数。")
             try:
+                # The pinned GGUF encodes four frames per patch with strides
+                # 2×5×8×8. The reference is fixed for the lifetime of a session.
+                patch = 4 * 2 * 5 * 8 * 8
+                capacity = (self.voice.size + patch - 1) // patch * patch
+                lib.audiocpp_options_set(
+                    opts, b"voxcpm2.audiovae_encoder_sample_capacity", str(capacity).encode()
+                )
                 # Causal overlapping tiles bound AudioVAE memory on long utterances.
                 lib.audiocpp_options_set(opts, b"voxcpm2.audiovae_tile_frames", b"48")
                 lib.audiocpp_session_create(

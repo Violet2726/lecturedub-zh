@@ -76,6 +76,11 @@ class ResourcePolicy(unittest.TestCase):
         ):
             voice.speak("测试。", 42, 60)
         self.assertIs(signal.getsignal(signal.SIGINT), previous)
+        lib.audiocpp_options_set.assert_any_call(
+            lib.audiocpp_options_create.return_value,
+            b"voxcpm2.audiovae_encoder_sample_capacity",
+            b"17920",
+        )
         lib.audiocpp_result_free.assert_called_once()
         lib.audiocpp_request_free.assert_called_once()
         lib.audiocpp_session_free.assert_called_once()

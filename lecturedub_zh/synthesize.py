@@ -12,7 +12,7 @@ from .subtitles import read_srt
 from .translate import units
 from .voxcpm import VoxCPM
 
-VERSION = "voxcpm2-8df1faf2-audio099-cn48-v1"
+VERSION = "voxcpm2-8df1faf2-audio099-cn48-enc-patches-v2"
 
 
 def pieces(text, limit=42):
