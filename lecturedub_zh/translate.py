@@ -8,9 +8,9 @@ import re
 
 from .common import THREADS, MODELS, DubError, Job, digest, progress, read, write
 from .language import number, numeral as _numeral, spoken
-from .subtitles import Cue, compact, read_srt, srt
+from .subtitles import Cue, compact, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-02969629-q8-science-v4"
+VERSION = "hy-mt3-03e24699-q8-science-v5"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -749,91 +749,136 @@ def _context(cues, i):
     return cues[first:i]
 
 
-def _load(cues, glossary, folder, old=None):
-    """Only synthesize translations for uncached or edited source text."""
-    old = old or {}
-    same_shape = len(old.get("en", [])) == len(cues) == len(old.get("auto", []))
+def _load(cues, glossary, folder, device="auto"):
+    """Commit a whole semantic group together, or regenerate it together.
+
+    The prompt and reflow use every member's terms and exact duration. Absolute
+    positions only determine group and context membership, never the translation.
+    """
     engine = None
     generated = 0
-    rows = [None] * len(cues)
+    rows = []
     for group in _sentence_groups(cues):
-        todo = {}
+        members = [cues[j] for j in group]
         context = _context(cues, group[0]) if len(group) == 1 else []
-        source_group = [cues[j].text for j in group]
-        for idx in group:
-            cue = cues[idx]
-            terms = terms_for(_source_text(cue.text), glossary)
-            if (
-                same_shape
-                and cue.text == old["en"][idx]["text"]
-                and terms_for(_source_text(cue.text), old.get("terms", {})) == terms
-            ):
-                rows[idx] = Cue(cue.start, cue.end, old["auto"][idx]["text"])
-                continue
-            key = digest(
-                VERSION,
-                cue.text,
-                terms,
-                source_group,
-                [c.text for c in context],
-                idx - group[0],
-                max(7, round(cue.length * 0.0052)),
-            )
-            tag = folder / (key + ".json")
-            info = read(tag, {})
-            if info.get("text") and info.get("key") == key:
-                rows[idx] = Cue(cue.start, cue.end, info["text"])
-            else:
-                todo[idx] = (key, tag, terms)
-        if not todo:
-            continue
-        if engine is None:
-            engine = _engine()
-        suggestions = None
-        if len(todo) == len(group) > 1:
-            hints = {k: v for _, _, terms in todo.values() for k, v in terms.items()}
-            members = [cues[j] for j in group]
-            anchors = _group_candidate(engine, members, hints)
-            suggestions = _fluent_group(engine, members, hints, anchors)
-        elif context:
-            # Structured output prevents accidental inclusion of translated context.
-            index = group[0]
-            anchors = _group_candidate(engine, [*context, cues[index]], todo[index][2])
-            if anchors:
-                suggestions = anchors[-1:]
-        for idx, (key, tag, terms) in todo.items():
-            cue = cues[idx]
-            grouped = suggestions[idx - group[0]] if suggestions else None
-            info = _infer(engine, cue.text, terms, grouped, cue.length / 1000)
-            info.update(key=key, source=cue.text, terms=terms, grouped=bool(grouped))
-            write(tag, info)
-            rows[idx] = Cue(cue.start, cue.end, info["text"])
-            generated += 1
-            progress("翻译", idx + 1, len(cues))
+        terms = [terms_for(_source_text(c.text), glossary) for c in members]
+        key = digest(
+            VERSION,
+            device,
+            [(c.text, c.length) for c in members],
+            terms,
+            [c.text for c in context],
+        )
+        tag = folder / (key + ".json")
+        info = read(tag, {})
+        texts = info.get("texts") if isinstance(info, dict) else None
+        if not (
+            isinstance(texts, list)
+            and len(texts) == len(members)
+            and all(isinstance(t, str) and t.strip() for t in texts)
+            and info.get("digest") == digest(key, texts)
+        ):
+            if engine is None:
+                engine = _engine()
+            suggestions = None
+            if len(members) > 1:
+                hints = {k: v for t in terms for k, v in t.items()}
+                anchors = _group_candidate(engine, members, hints)
+                suggestions = _fluent_group(engine, members, hints, anchors)
+            elif context:
+                anchors = _group_candidate(engine, [*context, *members], terms[0])
+                if anchors:
+                    suggestions = anchors[-1:]
+            texts = []
+            for n, cue in enumerate(members):
+                candidate = suggestions[n] if suggestions else None
+                info = _infer(engine, cue.text, terms[n], candidate, cue.length / 1000)
+                texts.append(info["text"])
+            write(tag, dict(texts=texts, digest=digest(key, texts)))
+            generated += len(members)
+            progress("翻译", group[-1] + 1, len(cues))
+        rows.extend(Cue(c.start, c.end, t) for c, t in zip(members, texts, strict=True))
     return rows, generated
 
 
+def _anchors(before, after):
+    """Match exact time spans or unique text. A moved text beats a reused time slot."""
+    from collections import Counter
+
+    counts = Counter(c.text for c in before)
+    targets = Counter(c.text for c in after)
+    by_text = {c.text: i for i, c in enumerate(after) if targets[c.text] == 1}
+    by_time = {(c.start, c.end): i for i, c in enumerate(after)}
+    links = {
+        i: by_text[c.text]
+        for i, c in enumerate(before)
+        if counts[c.text] == 1 and c.text in by_text
+    }
+    claimed = set(links.values())
+    for i, c in enumerate(before):
+        j = by_time.get((c.start, c.end))
+        if i not in links and j is not None and j not in claimed:
+            links[i] = j
+    return links
+
+
 def _merge(previous, current, new, source, old_source):
-    """Three-way merge. Chinese edits always take precedence over model output."""
+    """Carry each human edit to its source. Never infer identity from row number."""
     if previous == current:
         return new, 0
-    if len(previous) != len(current) or len(current) != len(new) or len(source) != len(old_source):
-        raise DubError(
-            "中英文字幕都已更改且条数不同。请先恢复英文字幕的条数或把手改的 "
-            "zh.srt 另存后移出任务目录，再运行翻译。"
+    conflict = (
+        "中英文同时修改，无法可靠对应手改字幕。已保留两份稿件。"
+        "请核对分句和时间，或用 --chinese 指定完整中文稿。"
+    )
+
+    # Every automatic translation is written with its source interval. A corrupt
+    # baseline or an ambiguous split must never turn a human edit into a machine one.
+    def times(rows):
+        return [(c.start, c.end) for c in rows]
+
+    if (
+        times(previous) != times(old_source)
+        or len(new) != len(source)
+        or any(min(c.end, s.end) <= max(c.start, s.start) for c, s in zip(new, source, strict=True))
+    ):
+        raise DubError(conflict)
+    edits = _anchors(previous, current)
+    if (
+        len(edits) != len(previous)
+        or len(edits) != len(current)
+        or any(i != j for i, j in edits.items())
+    ):
+        raise DubError(conflict)
+    matches = _anchors(old_source, source)
+    rows, kept = list(new), 0
+    for i, base in enumerate(previous):
+        edit = current[edits[i]]
+        if edit == base:
+            continue
+        if i not in matches:
+            raise DubError(f"原第 {i + 1} 条。{conflict}")
+        j = matches[i]
+        candidate = new[j]
+        timing = edit if (edit.start, edit.end) != (base.start, base.end) else candidate
+        rows[j] = Cue(
+            timing.start, timing.end, edit.text if edit.text != base.text else candidate.text
         )
-    rows, kept = [], 0
-    for base, edit, candidate in zip(previous, current, new):
-        keep_text = edit.text != base.text
-        keep_time = (edit.start, edit.end) != (base.start, base.end)
-        kept += keep_text or keep_time
-        timing = edit if keep_time else candidate
-        rows.append(Cue(timing.start, timing.end, edit.text if keep_text else candidate.text))
+        kept += 1
     return rows, kept
 
 
+def _flags(english, chinese):
+    flags = []
+    for i, (cue, ids) in enumerate(zip(chinese, overlaps(chinese, english), strict=True), 1):
+        source = " ".join(english[j].text for j in ids)
+        notes = warnings(source, cue.text) if source else ["未对应英文"]
+        if notes:
+            flags.append(dict(line=i, notes=notes))
+    return flags
+
+
 def translate(job: Job):
-    from .subtitles import parse_srt
+    from .subtitles import accept_track, parse_srt
 
     en = read_srt(job.en, job.duration)
     target = read_srt(job.zh, job.duration) if job.zh.exists() else []
@@ -843,54 +888,66 @@ def translate(job: Job):
     glossary.update(user)
     tag = job.cache / "translation.json"
     old = read(tag, {})
+    if not isinstance(old, dict):
+        old = {}
+    if target and tag.exists() and not job.cfg.get("chinese"):
+        payload = old.get("imported") or old.get("auto")
+        if not payload or old.get("digest") != digest(old.get("key"), old.get("en"), payload):
+            raise DubError(
+                "译稿来源记录损坏，已保留 zh.srt。请核对原稿后用 --chinese 明确指定中文稿。"
+            )
     sources = [c.json() for c in en]
-    if supplied := job.cfg.get("chinese") or old.get("imported"):
-        from .subtitles import accept_track
-
+    supplied = job.cfg.get("chinese") or old.get("imported")
+    # With no trustworthy automatic baseline, existing Chinese belongs to the editor.
+    if not supplied and target and not old.get("auto"):
+        supplied = [c.json() for c in target]
+        print("未找到自动译稿记录，保留 zh.srt 为人工稿。", flush=True)
+    if supplied:
         previous = old.get("imported", old.get("auto"))
         target = accept_track(job, job.zh, supplied, previous)
-        write(tag, dict(en=sources, imported=supplied))
+        write(tag, dict(en=sources, imported=supplied, digest=digest(None, sources, supplied)))
         return dict(
             summary=f"使用本地中文字幕 {len(target)} 条，跳过翻译",
             total=len(target),
             generated=0,
             cached=previous == supplied,
+            flags=_flags(en, target),
         )
-    same_version = old.get("version") == VERSION
-    if target and (
-        not old or (same_version and old.get("en") == sources and old.get("terms") == glossary)
-    ):
-        if not old:
-            write(
-                tag,
-                dict(version=VERSION, en=sources, auto=[x.json() for x in target], terms=glossary),
-            )
+    device = job.cfg.get("mt_device", "auto")
+    key = digest(VERSION, device, sources, glossary)
+    if target and old.get("key") == key:
         return dict(
             summary=f"复用可编辑中文字幕 {len(target)} 条",
             total=len(target),
             generated=0,
             cached=True,
+            flags=_flags(en, target),
         )
-    automatic, n = _load(en, glossary, job.cache_dir("translations"), old if same_version else None)
+    automatic, n = _load(en, glossary, job.cache_dir("translations"), device)
     final, kept = automatic, 0
     if target:
-        final, kept = _merge([Cue(**x) for x in old["auto"]], target, automatic, en, old["en"])
+        try:
+            previous = [Cue(**x) for x in old["auto"]]
+            old_source = [Cue(**x) for x in old["en"]]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DubError("翻译记录损坏。已保留手改字幕，请用 --chinese 明确指定中文稿。") from exc
+        final, kept = _merge(previous, target, automatic, en, old_source)
     data = srt(final)
     parse_srt(data, job.duration)
+    if (
+        read_srt(job.en, job.duration) != en
+        or (read_srt(job.zh, job.duration) if job.zh.exists() else []) != target
+    ):
+        raise DubError("翻译期间字幕已变更，保留手改稿。重新运行将复用已完成的翻译组。")
     job.save_user_file(job.zh, data)
-    write(
-        tag, dict(version=VERSION, en=sources, auto=[x.json() for x in automatic], terms=glossary)
-    )
-    flags = [
-        {"line": i + 1, "notes": warnings(a.text, b.text)}
-        for i, (a, b) in enumerate(zip(en, final))
-        if warnings(a.text, b.text)
-    ]
+    snapshot = [x.json() for x in automatic]
+    write(tag, dict(key=key, en=sources, auto=snapshot, digest=digest(key, sources, snapshot)))
+    flags = _flags(en, final)
     return dict(
         summary=f"新翻译 {n}/{len(en)} 条，保留手改 {kept} 条，提示核对 {len(flags)} 条",
         total=len(final),
         generated=n,
         manual=kept,
         flags=flags,
-        cached=False,
+        cached=not n,
     )

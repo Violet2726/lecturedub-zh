@@ -32,6 +32,12 @@ class Bilingual(unittest.TestCase):
         lines = list(paired([Cue(200, 2100, "开始。")], [Cue(0, 2200, "Let's begin.")]))
         self.assertEqual(lines, [Page(200, 2100, "开始。", "Let's begin.", 1)])
 
+    def test_equal_counts_can_hide_a_merge_and_a_split(self):
+        en = [Cue(0, 1000, "One."), Cue(1000, 2000, "Two."), Cue(2000, 4000, "Three.")]
+        zh = [Cue(0, 2000, "一二"), Cue(2000, 3000, "第"), Cue(3000, 4000, "三")]
+        self.assertEqual([p.en for p in paired(zh, en)], ["One. Two.", "Three.", "Three."])
+        self.assertFalse(list(paired([Cue(4000, 5000, "补充")], en[:1]))[0].en)
+
     def test_merged_and_split_cues(self):
         en = [Cue(0, 2000, "One."), Cue(2000, 4300, "Two.")]
         merged = list(paired([Cue(0, 4300, "一。二。")], en))

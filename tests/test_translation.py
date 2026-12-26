@@ -115,3 +115,154 @@ class LocalTranslation(unittest.TestCase):
         self.assertIn("百分之十二点五", spoken("增加12.5%。"))
         self.assertIn("V S Code", spoken("用VS Code写。"))
         self.assertIn("C S 六十", spoken("打开CS60。"))
+
+
+class SemanticReuse(unittest.TestCase):
+    """A warm run must make exactly the same translation requests as a cold one."""
+
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        from lecturedub_zh.common import Job
+
+        self.directory = self.enterContext(TemporaryDirectory())
+        self.job = Job(
+            dict(
+                input="mock",
+                output=self.directory,
+                run=self.directory,
+                media={"duration": 50000},
+                glossary={},
+            )
+        )
+        self.folder = Path(self.directory) / ".cache/translations"
+        self.engine = self.enterContext(
+            patch("lecturedub_zh.translate._engine", return_value=object())
+        )
+
+        def grouped(engine, cues, terms):
+            prompt = "|".join(x.text for x in cues) + "".join(terms.values())
+            return [f"组合{prompt}第{i + 1}条" for i in range(len(cues))]
+
+        def single(model, text, terms, group, seconds):
+            return {"text": (group or text + "译文") + f"时长{seconds}秒。"}
+
+        self.group = self.enterContext(
+            patch("lecturedub_zh.translate._group_candidate", side_effect=grouped)
+        )
+        self.enterContext(
+            patch("lecturedub_zh.translate._fluent_group", side_effect=lambda m, c, t, a: a)
+        )
+        self.single = self.enterContext(patch("lecturedub_zh.translate._infer", side_effect=single))
+
+    def run_track(self, cues):
+        from lecturedub_zh.subtitles import srt, read_srt
+        from lecturedub_zh.translate import translate
+
+        self.job.en.write_text(srt(cues))
+        result = translate(self.job)
+        return result["generated"], read_srt(self.job.zh, self.job.duration)
+
+    def test_context_exact_duration_and_moving_the_whole_group(self):
+        a, b = Cue(0, 1500, "Tools."), Cue(1500, 3500, "They work.")
+        outside = Cue(6000, 8000, "A new topic.")
+        self.assertEqual(self.run_track([a, b, outside])[0], 3)
+        val = self.run_track([Cue(0, 1500, "Brains."), b, outside])
+        self.assertEqual(val[0], 2)
+        self.assertIn("Brains.", val[1][1].text)
+        changed = [Cue(0, 1500, "Brains."), Cue(1500, 3510, b.text), outside]
+        count, new = self.run_track(changed)
+        self.assertEqual(count, 1)
+        self.assertIn("2.01", new[1].text)
+        moved = [Cue(c.start + 75, c.end + 75, c.text) for c in changed]
+        count, shifted = self.run_track(moved)
+        self.assertEqual(count, 0)
+        self.assertEqual([c.text for c in new], [c.text for c in shifted])
+        self.assertEqual(shifted[-1].end, 8075)
+        # A gap long enough to sever the pronoun dependency invalidates the referent.
+        count, alone = self.run_track([a, Cue(3500, 5510, b.text), outside])
+        self.assertEqual(count, 1)
+        self.assertNotIn("组合", alone[1].text)
+        self.assertEqual(self.run_track([a, b, outside])[0], 0)
+
+    def test_terms_duration_and_corruption_regenerate_a_complete_group(self):
+        from lecturedub_zh.common import read, write
+
+        a, b = Cue(0, 1500, "A graph"), Cue(1500, 3800, "has vertices.")
+        _, first = self.run_track([a, b])
+        self.job.cfg["glossary"] = {"graph": "图"}
+        count, terms = self.run_track([a, b])
+        self.assertEqual(count, 2)
+        self.assertNotEqual(terms[1].text, first[1].text)
+        self.assertIn("图", terms[1].text)
+        b = Cue(1500, 3810, b.text)
+        count, expected = self.run_track([a, b])
+        self.assertEqual(count, 2)
+        tag = next(
+            p for p in self.folder.glob("*.json") if read(p)["texts"] == [c.text for c in expected]
+        )
+        for broken in ([], {"texts": ["失去一行"]}, {**read(tag), "texts": ["伪", "造"]}):
+            with self.subTest(broken=broken):
+                write(tag, broken)
+                self.job.zh.unlink()
+                self.group.reset_mock()
+                count, recovered = self.run_track([a, b])
+                self.assertEqual(count, 2)
+                self.assertEqual(recovered, expected)
+                self.group.assert_called_once()
+                self.assertEqual(self.group.call_args.args[1], [a, b])
+
+    def test_interrupted_group_is_not_committed_as_independent_fragments(self):
+        cues = [Cue(0, 1800, "A graph"), Cue(1800, 4500, "has edges.")]
+        infer = self.single.side_effect
+        self.single.side_effect = [{"text": "半句"}, RuntimeError("interrupted")]
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.run_track(cues)
+        self.assertFalse(list(self.folder.glob("*.json")))
+        self.assertFalse(self.job.zh.exists())
+        self.single.side_effect = infer
+        count, rows = self.run_track(cues)
+        self.assertEqual(self.group.call_count, 2)
+        self.assertEqual(count, 2)
+        self.assertTrue(all("组合" in c.text for c in rows))
+
+    def test_preserve_edit_across_insertion_and_reordering(self):
+        from lecturedub_zh.subtitles import srt
+        from lecturedub_zh.common import DubError
+
+        a, b = Cue(0, 1000, "Open."), Cue(1000, 2500, "Run.")
+        _, rows = self.run_track([a, b])
+        self.job.zh.write_text(srt([Cue(0, 1000, "手改。"), rows[1]]))
+        new = [Cue(0, 1000, "Run."), Cue(1000, 2000, "Open."), Cue(2000, 3000, "Close.")]
+        _, out = self.run_track(new)
+        self.assertEqual(out[1], Cue(1000, 2000, "手改。"))
+        self.assertIn("Run.", out[0].text)
+        keep = self.job.zh.read_bytes()
+        with self.assertRaisesRegex(DubError, "手改"):
+            self.run_track([new[0], new[2]])
+        self.assertEqual(self.job.zh.read_bytes(), keep)
+
+    def test_concurrent_edit_and_broken_snapshot_do_not_overwrite_user_text(self):
+        from lecturedub_zh.common import DubError, read, write
+        from lecturedub_zh.subtitles import srt
+
+        a = [Cue(0, 1800, "Hello.")]
+        self.run_track(a)
+        manual = srt([Cue(0, 1800, "人工修订。")])
+
+        def conflict(*args):
+            self.job.zh.write_text(manual)
+            return {"text": "模型结果。"}
+
+        self.single.side_effect = conflict
+        with self.assertRaisesRegex(DubError, "期间"):
+            self.run_track([Cue(0, 2000, "Changed.")])
+        self.assertEqual(self.job.zh.read_text(), manual)
+        tag = self.job.cache / "translation.json"
+        info = read(tag)
+        info["auto"][0]["text"] = "被损坏的内容"
+        write(tag, info)
+        with self.assertRaisesRegex(DubError, "损坏"):
+            self.run_track(a)
+        self.assertEqual(self.job.zh.read_text(), manual)

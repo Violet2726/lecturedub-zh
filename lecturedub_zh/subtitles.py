@@ -24,6 +24,18 @@ class Cue:
         return asdict(self)
 
 
+def overlaps(targets: list[Cue], sources: list[Cue]):
+    """Return source indices for each half-open target interval, in timeline order."""
+    first = 0
+    for cue in targets:
+        while first < len(sources) and sources[first].end <= cue.start:
+            first += 1
+        end = first
+        while end < len(sources) and sources[end].start < cue.end:
+            end += 1
+        yield range(first, end)
+
+
 def stamp(ms: int):
     seconds, fraction = divmod(ms, 1000)
     minutes, sec = divmod(seconds, 60)

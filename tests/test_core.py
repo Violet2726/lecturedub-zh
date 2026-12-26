@@ -214,6 +214,7 @@ class Reuse(unittest.TestCase):
         with (
             mock.patch("lecturedub_zh.translate._engine", return_value=object()),
             mock.patch("lecturedub_zh.translate._infer", side_effect=fake),
+            mock.patch("lecturedub_zh.translate._group_candidate", return_value=None) as group,
         ):
             fail = True
             with self.assertRaises(RuntimeError):
@@ -229,7 +230,11 @@ class Reuse(unittest.TestCase):
             self.assertEqual(read_srt(self.job.zh, 10000)[0].text, "第一条手改")
             en[1] = Cue(3100, 5800, "Two,")
             self.job.en.write_text(srt(en))
-            self.assertEqual(translate(self.job)["generated"], 1)
+            # The new comma joins the second and third clauses into one request.
+            self.assertEqual(translate(self.job)["generated"], 2)
+            group.assert_called_once()
+            self.assertEqual(group.call_args.args[1], en[1:])
+            self.assertEqual(read_srt(self.job.zh, 10000)[0].text, "第一条手改")
             self.assertEqual(read_srt(self.job.zh, 10000)[1].end, 5800)
             self.assertEqual(read_srt(self.job.zh, 10000)[2].text, "Four.译文")
 

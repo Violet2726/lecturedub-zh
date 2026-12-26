@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest
-from .subtitles import Cue, read_srt
+from .subtitles import Cue, clean_english, overlaps, read_srt
 
 CLOSE = "，。、；：！？：」』）】”’…,.!?:;)]%"
 OPEN = "《〈「『（【“‘(["
@@ -57,21 +57,9 @@ class Page:
 
 
 def paired(zh: list[Cue], en: list[Cue]):
-    """Use the dub timeline. After a split/merge use time, not stale indices."""
-    if len(zh) == len(en):
-        for n, (a, b) in enumerate(zip(zh, en), 1):
-            yield Page(a.start, a.end, a.text, b.text, n)
-        return
-    # User-edited SRT counts can differ. Keep all English overlapping the
-    # visible Chinese cue, and repeat a shared original across split cues.
-    k = 0
-    for n, a in enumerate(zh, 1):
-        while k < len(en) and en[k].end <= a.start:
-            k += 1
-        end = k
-        while end < len(en) and en[end].start < a.end:
-            end += 1
-        yield Page(a.start, a.end, a.text, " ".join(c.text for c in en[k:end]), n)
+    """Pair by time even when a split and a merge cancel out in the counts."""
+    for n, (cue, links) in enumerate(zip(zh, overlaps(zh, en), strict=True), 1):
+        yield Page(cue.start, cue.end, cue.text, " ".join(en[j].text for j in links), n)
 
 
 def apply_layout(pages: list[Page], rules) -> list[Page]:
@@ -269,7 +257,11 @@ class Layout:
         middle = round(p.start + fraction * p.duration)
         # Use an acoustic word boundary if it still fits the transcript.
         i = len(ea.split())
-        if len(words) == len(p.en.split()) and 0 < i < len(words):
+        if (
+            0 < i < len(words)
+            and clean_english(" ".join(w["text"] for w in words)) == p.en
+            and clean_english(" ".join(w["text"] for w in words[:i])) == ea
+        ):
             boundary = words[i]["start"]
             if abs(boundary - middle) < p.duration * 0.19:
                 middle = boundary
