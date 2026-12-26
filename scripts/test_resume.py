@@ -1,4 +1,4 @@
-"""Run the full interrupt/recovery/edit workflow in a fresh scratch directory.
+"""Exercise interruption, text and timing edits and cache repair in a fresh job.
 
 Call .venv/bin/python scripts/test_resume.py examples/one-minute.mp4 [--no-separate].
 Uses real models, requires an input with at least four distinct lines of speech.
@@ -18,7 +18,9 @@ from lecturedub_zh.subtitles import read_srt, Cue, srt
 
 
 def main():
-    parser = argparse.ArgumentParser(description="在新目录实测中断恢复、改一条和回滚")
+    parser = argparse.ArgumentParser(
+        description="在新目录实测中断恢复、单句与时间修订、回滚和缓存修复"
+    )
     parser.add_argument("input", type=Path)
     parser.add_argument("--no-separate", action="store_true")
     args = parser.parse_args()
@@ -109,12 +111,47 @@ def main():
     ):
         assert get(fourth, name)["cached"], name
     state.update(noop=fourth)
+    # A shorter slot can legitimately select a different take. It must never
+    # invalidate the first reading, its transcript or an unrelated interval.
+    change = min(250, c.length // 4)
+    assert c.length - change >= 150 and change > 0
+    cues[edited] = Cue(c.start, c.end - change, new)
+    before_timing = copies("tts")
+    write_text(out / "zh.srt", srt(cues))
+    timing = run()
+    assert all(get(timing, k)["cached"] for k in ("asr", "translate", "tts", "check"))
+    assert same(before_timing, copies("tts"))
+    assert set(get(timing, "align")["generated_lines"]) <= {edited + 1}
+    report = read(out / "review.json")["lines"][edited]
+    assert (report["start"], report["end"], report["chinese"]) == (c.start, c.end - change, new)
+    state.update(retime_ms=-change, retime_run=timing)
+    write(out / "test-results.json", state)
     write_text(out / "zh.srt", original_zh)
     final = run()
     assert get(final, "tts")["generated"] == 0 and get(final, "align")["generated"] == 0
     state.update(restore=final, restored_bytes_equal=(orig_hash == sha(out / "dubbed.mp4")))
     write(out / "test-results.json", state)
     assert state["restored_bytes_equal"]
+
+    # Corrupt one reproducible artefact in this private scratch job. Keep the
+    # length identical so a size-only cache check would miss the damage.
+    name = min(all_aligned)
+    damaged = out / ".cache/aligned" / name
+    assert not damaged.is_symlink() and damaged.resolve().is_relative_to(out.resolve())
+    intact = copies("aligned")
+    intact.pop(name)
+    with damaged.open("r+b") as stream:
+        stream.seek(-1, 2)
+        last = stream.read(1)
+        stream.seek(-1, 2)
+        stream.write(bytes([last[0] ^ 1]))
+    repaired = run()
+    assert get(repaired, "tts")["cached"] and get(repaired, "check")["cached"]
+    assert get(repaired, "align")["generated"] == 1
+    assert get(repaired, "mux")["cached"] and sha(out / "dubbed.mp4") == orig_hash
+    assert sha(damaged) == all_aligned[name][0] and same(intact, copies("aligned"))
+    state.update(repaired_one=True, repair_run=repaired)
+    write(out / "test-results.json", state)
     print(
         "PASS",
         state["folder"],
