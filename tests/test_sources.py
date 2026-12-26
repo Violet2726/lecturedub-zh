@@ -159,6 +159,36 @@ class AcousticWindows(unittest.TestCase):
         ]:
             self.assertTrue(_uncertain(Obj(**{**vars(seg), **issue}), window))
 
+    def test_boundary_follows_the_acoustic_word_even_after_a_long_pause(self):
+        import numpy as np
+        from lecturedub_zh.recognize import _owned_words, RATE
+
+        # One real repetition, followed by a word that Whisper spans over a pause.
+        frame = np.zeros(2 * RATE, dtype="float32")
+        frame[1600:4800] = 0.1
+        frame[17440:19520] = 0.1
+        frame[10600] = 1
+        words = [
+            dict(text="very", start=5100, end=5300),
+            dict(text="very", start=5300, end=6220),
+        ]
+
+        def both():
+            left = list(_owned_words(words, frame, 5 * RATE, 5000, 6000))
+            right = list(_owned_words(words, frame, 5 * RATE, 6000, 7000))
+            return left, right
+
+        a, b = both()
+        self.assertEqual(a, words[:1])
+        self.assertEqual(b, [dict(text="very", start=6000, end=6220)])
+        self.assertEqual(words[-1]["start"], 5300)
+        frame[7200:14400] = 0.2
+        a, b = both()
+        self.assertEqual((len(a), len(b)), (2, 0))
+        self.assertEqual(a[-1]["end"], 6000)
+        frame[:] = 0
+        self.assertEqual(both(), (a, b))
+
     def test_rescan_owns_only_its_interval_and_keeps_the_rest_in_order(self):
         import numpy as np
         from unittest.mock import Mock

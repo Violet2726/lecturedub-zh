@@ -10,7 +10,7 @@ from . import speech_backend as speech
 from .subtitles import Cue, accept_track, read_srt, sentences, srt
 
 RATE = 16000
-VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v4"
+VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v5"
 
 
 def time_ranges(audio, seconds=270):
@@ -165,6 +165,33 @@ def _uncertain(segment, data):
     return bool(active[: max(0, first - 15)].sum() >= 25 or active[max(0, last + 15) :].sum() >= 25)
 
 
+def _owned_words(words, data, origin, lo, hi):
+    """Assign a straddling word to the side containing most of its signal.
+
+    Whisper may attribute a preceding pause to a short word. Its time midpoint
+    can then be in the other window, despite all speech following the cut.
+    Never collapse repeated words based on spelling.
+    """
+    import numpy as np
+
+    for word in words:
+        a, b = word["start"], word["end"]
+        if b <= lo or a >= hi:
+            continue
+        if a < lo or b > hi:
+            left, right = max(0, a * 16 - origin), min(len(data), b * 16 - origin)
+            # The absolute amplitude is less sensitive to clicks than power.
+            mass = np.abs(data[left:right]).cumsum(dtype="float64")
+            if len(mass) and mass[-1] > 0:
+                center = origin + left + int(np.searchsorted(mass, mass[-1] / 2, side="right"))
+            else:
+                center = (a + b) * 8
+            if not lo * 16 <= center < hi * 16:
+                continue
+            word = {**word, "start": max(lo, a), "end": min(hi, b)}
+        yield word
+
+
 def _batch(model, audio, intervals, pcm):
     from faster_whisper import BatchedInferencePipeline
 
@@ -194,15 +221,14 @@ def _batch(model, audio, intervals, pcm):
         candidates = by_seek.get(seek, [])
         segment = candidates[0] if len(candidates) == 1 else None
         if _uncertain(segment, pcm[a - origin : b - origin]):
-            # Recover context across a quiet or truncated boundary. Only words
-            # whose midpoint belongs to this half-open window can survive.
+            # Recover context across a quiet or truncated boundary, keeping
+            # only the words belonging to this half-open window.
             left = max(0, a - 4 * RATE)
             right = min(len(audio), b + 4 * RATE)
-            recovered = _decode(model, samples(audio, left, right), left, right)
+            data = samples(audio, left, right)
+            recovered = _decode(model, data, left, right)
             lo, hi = round(a * 1000 / RATE), round(b * 1000 / RATE)
-            for w in recovered:
-                if 2 * lo <= w["start"] + w["end"] < 2 * hi:
-                    words.append({**w, "start": max(lo, w["start"]), "end": min(hi, w["end"])})
+            words.extend(_owned_words(recovered, data, left, lo, hi))
             rescanned.append([lo, hi])
         else:
             # The recognizer rounds seek down to a whole centisecond.
