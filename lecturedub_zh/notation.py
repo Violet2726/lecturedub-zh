@@ -572,8 +572,10 @@ _TENS = {
 
 
 @lru_cache(maxsize=512)
-def verbal_math(text):
-    """Bind unambiguous English math to the same notation used for Mandarin.
+def verbal_spans(text):
+    """Return source offsets and notation for each verbal math phrase.
+
+    Ambiguous phrases keep their source range with no replacement.
 
     Parse only small closed terms. A following denominator or ungrouped sum can
     change the scope of a power or function, so preserve that source verbatim.
@@ -602,7 +604,7 @@ def verbal_math(text):
     # including a coefficient, pi and a denominator). Never look past a token.
     words = [t[0] for t in tokens] + [""] * 12
     low = [word.lower() for word in words]
-    edits, doubts = [], []
+    spans = []
 
     def symbol(i):
         w = words[i]
@@ -723,7 +725,7 @@ def verbal_math(text):
             or low[end] in ("by", "the", "of", "power", "negative", "times", "sub", "factorial")
         ):
             end += 1
-        doubts.append(text[tokens[start].start() : tokens[end - 1].end()])
+        spans.append((tokens[start].start(), tokens[end - 1].end(), None))
         return "", end
 
     def compound(pos):
@@ -810,11 +812,19 @@ def verbal_math(text):
             continue
         term, end = match
         if term:
-            edits.append((tokens[i].start(), tokens[end - 1].end(), term))
+            spans.append((tokens[i].start(), tokens[end - 1].end(), term))
         i = end
-    result = []
+    return tuple(spans)
+
+
+def verbal_math(text):
+    """Transcribe the closed terms and retain the exact evidence for open ones."""
+    result, doubts = [], []
     pos = 0
-    for start, end, value in edits:
+    for start, end, value in verbal_spans(text):
+        if value is None:
+            doubts.append(text[start:end])
+            continue
         result.extend((text[pos:start], value))
         pos = end
     return "".join(result) + text[pos:], tuple(doubts)

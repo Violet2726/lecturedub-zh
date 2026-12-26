@@ -169,6 +169,25 @@ class Bilingual(unittest.TestCase):
             self.assertTrue(cuts)
             self.assertTrue(all(token in a or token in b for _, _, a, b in cuts), token)
 
+    def test_worded_formulas_keep_their_source_spelling_and_boundaries(self):
+        from lecturedub_zh.captions import _options
+
+        font = Layout(16 / 9).en
+        for phrase in (
+            "O of n squared",
+            "e to the negative x squared",
+            "log base 2 of p sub i",
+            "f of x squared",  # Ambiguous scope still has one display span.
+            "P of A given B",
+        ):
+            text = f"Now let us compare {phrase} with the other expression."
+            for balanced in (True, False):
+                options = _options(text, font, False, balanced=balanced)
+                self.assertTrue(options)
+                for _, _, left, right in options:
+                    self.assertTrue(phrase in left or phrase in right, (left, right))
+                    self.assertEqual(left + " " + right, text)
+
     def test_portrait_fit(self):
         layout = Layout(9 / 16)
         self.assertEqual((layout.w, layout.h), (720, 1280))

@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest, video_input
-from .notation import technical_spans
+from .notation import technical_spans, verbal_spans
 from .subtitles import Cue, clean_english, overlaps, read_srt
 
 CLOSE = "，。、；：！？：」』）】”’…,.!?:;)]%"
@@ -174,6 +174,9 @@ def _options(text, face, zh, ideal=0.5, *, balanced=True):
         return []
     width = max(0.001, face.width(text))
     protected = {i for m in technical_spans(text) for i in range(m.start + 1, m.end)}
+    if not zh:
+        for start, end, _ in verbal_spans(text):
+            protected.update(range(start + 1, end))
     options = []
     for k in range(1, len(text)):
         if k in protected or text[k].isspace():
