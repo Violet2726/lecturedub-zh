@@ -29,7 +29,7 @@ from .synthesize import metadata, wav
 from .translate import _source_text, warnings
 from .semantics import audit
 
-FIT = "speech-wsola-48"
+FIT = "speech-wsola-48-pause-v2"
 MUX = "dub-aac48-2"
 
 
@@ -80,6 +80,57 @@ def _level(x):
     return x
 
 
+def _quiet_spans(x):
+    import numpy as np
+
+    step = SR // 100
+    if len(x) < step * 40:
+        return ()
+    frames = x[: len(x) // step * step].reshape(-1, step)
+    rms = np.sqrt((frames**2).mean(axis=1))
+    threshold = max(0.00025, min(0.010, float(rms.max()) * 0.027))
+    quiet = (rms < threshold) & (np.max(np.abs(frames), axis=1) < threshold * 5)
+    spans = np.flatnonzero(np.diff(np.r_[0, quiet, 0])).reshape(-1, 2)
+    return [(int(a) * step, int(b) * step) for a, b in spans if a > 0 and b < len(quiet)]
+
+
+def _lengthen_pauses(x, samples):
+    """Spend spare time only at an existing quiet break, never mid-phoneme."""
+    import numpy as np
+
+    spare = int((samples - 0.45 * SR) * MIN_TEMPO) - len(x)
+    if spare < 0.18 * SR:
+        return x
+    pauses = []
+    for a, b in _quiet_spans(x):
+        if a < SR // 8 or len(x) - b < SR // 8 or b - a < 0.07 * SR:
+            continue
+        capacity = int(min(0.11 * SR, (b - a) * 0.8, 0.36 * SR - (b - a)))
+        if capacity >= 0.02 * SR:
+            pauses.append(((a + b) // 2, capacity))
+    if not pauses:
+        return x
+    fraction = min(1.0, min(spare, len(x) * 0.09) / sum(n for _, n in pauses))
+    edge = SR // 200
+    fade = np.linspace(0, 1, edge, dtype="float32")
+    parts = []
+    pos = 0
+    for mid, n in pauses:
+        n = int(n * fraction)
+        if n < edge:
+            continue
+        parts.extend(
+            (
+                x[pos : mid - edge],
+                x[mid - edge : mid] * (1 - fade),
+                np.zeros(n, dtype="float32"),
+                x[mid : mid + edge] * fade,
+            )
+        )
+        pos = mid + edge
+    return np.concatenate([*parts, x[pos:]])
+
+
 def shorten_pauses(x, samples):
     """Shorten only the middle of sustained near-silence, before changing tempo.
 
@@ -88,20 +139,11 @@ def shorten_pauses(x, samples):
     """
     import numpy as np
 
-    step = SR // 100
-    if len(x) < step * 40:
-        return x
-    frames = x[: len(x) // step * step].reshape(-1, step)
-    rms = np.sqrt((frames**2).mean(axis=1))
-    threshold = max(0.00025, min(0.010, float(rms.max()) * 0.027))
-    quiet = (rms < threshold) & (np.max(np.abs(frames), axis=1) < threshold * 5)
-    spans = np.flatnonzero(np.diff(np.r_[0, quiet, 0])).reshape(-1, 2)
+    spans = _quiet_spans(x)
     ranges = []
     excess = len(x) - samples
     for a, b in sorted(spans, key=lambda ab: int(ab[0] - ab[1])):
-        duration = (b - a) * step
-        if a == 0 or b == len(quiet):
-            continue
+        duration = b - a
         if duration >= SR * 0.90:
             target = int(SR * 0.36)
         elif excess > samples * 0.35 and duration >= SR * 0.23:
@@ -112,7 +154,7 @@ def shorten_pauses(x, samples):
             continue
         # Crossfade in the silence, well beyond the bordering phonemes.
         removed = duration - target
-        start = int(a * step + target // 2)
+        start = int(a + target // 2)
         ranges.append((start, start + removed))
         excess -= removed
     if not ranges:
@@ -160,9 +202,13 @@ def _line(job, item, next_start):
     meta = metadata(job, item)
     if not meta or not valid(wav(job, item), meta.get("audio")):
         raise DubError("配音文件损坏，请再次运行以恢复。")
-    # Borrow at most 180 ms of an existing gap. The following cue never moves.
+    # Spend part of a gap only when overlong. Keep an audible break and an
+    # absolute start for the next utterance, even after thousands of lines.
     length = item["end"] - item["start"]
-    slack = min(180, max(0, (next_start - item["end"]) // 2))
+    gap = max(0, next_start - item["end"])
+    slack = min(180, gap // 2)
+    if meta["ms"] > 1.35 * (length + slack):
+        slack = min(280, gap - min(110, gap // 2))
     budget = length + min(max(0, meta["ms"] - length), slack)
     key = digest(FIT, meta["audio"]["sha256"], budget)
     folder = job.cache_dir("aligned")
@@ -175,13 +221,16 @@ def _line(job, item, next_start):
         raise DubError("配音音频格式不匹配。")
     samples = round(budget * SR / 1000)
     prepared = shorten_pauses(raw, samples)
+    if len(prepared) == len(raw):
+        prepared = _lengthen_pauses(prepared, samples)
     y, ratio = fit(prepared, samples)
     with atomic(out) as tmp:
         sf.write(tmp, y, SR, subtype="PCM_16")
     info = dict(
         key=key,
         raw_ms=meta["ms"],
-        pause_removed_ms=round((len(raw) - len(prepared)) * 1000 / SR),
+        pause_removed_ms=round(max(0, len(raw) - len(prepared)) * 1000 / SR),
+        pause_added_ms=round(max(0, len(prepared) - len(raw)) * 1000 / SR),
         fitted_ms=round(len(y) * 1000 / SR),
         samples=len(y),
         speed=ratio,
@@ -245,6 +294,7 @@ def _annotations(item, info, english):
         **{k: info[k] for k in ("raw_ms", "fitted_ms", "speed")},
         speech_end=item["start"] + info["fitted_ms"],
         pause_removed_ms=info["pause_removed_ms"],
+        pause_added_ms=info["pause_added_ms"],
         qc=qc,
         notes=notes,
     )

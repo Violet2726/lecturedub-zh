@@ -33,6 +33,25 @@ class Media(unittest.TestCase):
         quiet_speech = np.concatenate([first, first * 0.08, last])
         np.testing.assert_array_equal(shorten_pauses(quiet_speech, 2 * SR), quiet_speech)
 
+    def test_lengthening_preserves_both_voiced_regions(self):
+        from lecturedub_zh.render import _lengthen_pauses
+
+        t = np.arange(SR, dtype="float32") / SR
+        first = 0.15 * np.cos(2 * np.pi * 240 * t)
+        last = 0.12 * np.cos(2 * np.pi * 380 * t)
+        raw = np.concatenate([first, np.zeros(SR // 8, dtype="float32"), last])
+        expanded = _lengthen_pauses(raw, 4 * SR)
+        self.assertGreater(len(expanded), len(raw))
+        self.assertLessEqual(len(expanded) - len(raw), int(0.11 * SR))
+        np.testing.assert_array_equal(expanded[:SR], first)
+        np.testing.assert_array_equal(expanded[-SR:], last)
+        self.assertFalse(expanded[SR:-SR].any())
+        np.testing.assert_array_equal(_lengthen_pauses(raw, 2 * SR), raw)
+        soft = np.concatenate([first, 0.08 * first, last])
+        np.testing.assert_array_equal(_lengthen_pauses(soft, 6 * SR), soft)
+        silence = np.pad(first, (SR, SR))
+        np.testing.assert_array_equal(_lengthen_pauses(silence, 5 * SR), silence)
+
     def test_pitch(self):
         for length in (1.0, 2.0, 3.8):
             x = np.sin(2 * np.pi * 260 * np.arange(int(length * SR)) / SR).astype("float32") * 0.20
