@@ -752,6 +752,24 @@ def verbal_spans(text):
         ):
             if low[j + 4] not in ("point", "hundred", "thousand") and low[j + 4] not in _NUMBER:
                 return "(-" + n + ")^" + ("2" if low[j] == "square" else "3"), j + 4
+        if low[i : i + 3] == ["square", "root", "of"]:
+            arg, end = atom(i + 3)
+            if arg:
+                # The radical's bar has no spoken endpoint. Preserve the
+                # expression when a following operation could lie under it.
+                if (
+                    compound(end)
+                    or low[end] == "times"
+                    or symbol(end)
+                    or low[end] in _NUMBER
+                    or low[end] in _TENS
+                    or low[end] in ("point", "hundred", "thousand", "million", "billion")
+                    or low[end] == "and"
+                    and integer(end + 1)
+                    and low[end + 2] == "/"
+                ):
+                    return uncertain(i, end + 1)
+                return "√" + arg, end
         if low[i : i + 2] == ["log", "base"] and (base := integer(i + 2)) and low[i + 3] == "of":
             arg, end = atom(i + 4)
             if arg:

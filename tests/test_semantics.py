@@ -86,6 +86,9 @@ class SemanticChecks(unittest.TestCase):
             ("x to the negative one half.", "x^(-1/2)。", "x 的幂，指数是负二分之一。"),
             ("two to the negative 10.", "2^(-10)。", "二的负十次方。"),
             ("sigma squared.", "σ^2。", "西格玛的平方。"),
+            ("square root of two.", "√2。", "根号二。"),
+            ("square-root-of-pi.", "√π。", "根号派。"),
+            ("square root of x sub k.", "√x_k。", "根号 x 下标 k。"),
         ]
         model = Mock()
         for src, text, speech in examples:
@@ -147,11 +150,63 @@ class SemanticChecks(unittest.TestCase):
             self.assertEqual(_source_text(text), text)
         self.assertEqual(_source_text("x-y-squared"), "x-y^2")
 
+    def test_symbols_with_a_spoken_form_are_not_empty_translations(self):
+        from lecturedub_zh.translate import _grade
+
+        for value in ("√π", "σ²", "Ω"):
+            line = _grade(value, value, 2, 5.7)
+            self.assertIsNotNone(line)
+            self.assertNotIn("空译", line.notes)
+            self.assertGreater(line.duration, 0)
+        for value in ("", " ... ", "。？！", "()"):
+            self.assertIsNone(_grade("A test.", value, 2, 5.7))
+
+    def test_radical_argument_and_scope(self):
+        from lecturedub_zh.notation import verbal_math
+
+        for source, correct, other in [
+            ("√2", "二的平方根", "根号二十"),
+            ("√π", "圆周率的平方根", "圆周率的平方"),
+            ("√σ", "西格玛的平方根", "西格玛的平方"),
+            ("sqrt(x)", "根号 x", "根号 y"),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(audit(source, correct), [])
+                self.assertIn("radical", {r["code"] for r in audit(source, other)})
+        self.assertEqual(
+            verbal_math("square root of x over 2, then y squared."),
+            ("square root of x over 2, then y^2.", ("square root of x over 2",)),
+        )
+        literal = "Keep \x60square root of two\x60 in the file."
+        self.assertEqual(_source_text(literal), literal)
+        self.assertNotIn("√2", _source_text("square root of two and a half."))
+
+    def test_radical_hint_requires_a_complete_operator_sequence(self):
+        from lecturedub_zh.translate import terms_for
+
+        for phrase, speech in [
+            ("square root of 3 times sigma", "根号三乘以西格玛"),
+            ("square root of x squared plus y squared", "根号x的平方加y的平方"),
+            ("square root of 2 over 2", "根号二除以二"),
+        ]:
+            with self.subTest(source=phrase):
+                self.assertEqual(terms_for(phrase, {})[phrase], speech)
+                self.assertEqual(terms_for(phrase, {phrase: "自定义"})[phrase], "自定义")
+                self.assertIn("scope", {e["code"] for e in audit(phrase, speech)})
+        self.assertEqual(
+            terms_for("square root of all this, square root of n times the original", {}), {}
+        )
+
     def test_unknown_scope_remains_open_and_auditable(self):
         from lecturedub_zh.language import spoken
 
         for text in (
             "log base 2 of 1 divided by p.",
+            "the square root of 2 times sigma.",
+            "square root of x squared plus y squared.",
+            "square root of x² over 2.",
+            "square root of 2 pi.",
+            "square root of 1/2.",
             "log base 2 of 3 to the fifth.",
             "f of x squared.",
             "p-sub-x-plus-y.",

@@ -63,6 +63,11 @@ def compact(text: str):
     return prose(text, _compact).strip()
 
 
+def has_text(text: str):
+    """A caption needs a letter or number, including non-Latin symbols such as π."""
+    return any(c.isalnum() for c in text)
+
+
 def parse_srt(data: str, duration: int) -> list[Cue]:
     cues = []
     for n, block in enumerate(
@@ -79,7 +84,7 @@ def parse_srt(data: str, duration: int) -> list[Cue]:
         a, b = lines[0].split("-->", 1)
         start, end = parse_time(a.strip()), parse_time(b.strip())
         text = compact(" ".join(lines[1:]))
-        if not text or not any(ch.isalnum() for ch in text):
+        if not has_text(text):
             raise DubError(f"字幕第 {n} 条没有可读文字。")
         if start >= end or end > duration:
             raise DubError(f"字幕第 {n} 条超出视频范围或起止时间不正确。")

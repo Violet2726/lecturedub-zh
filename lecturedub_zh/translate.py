@@ -25,9 +25,9 @@ from .notation import (
     arithmetic,
 )
 from .semantics import audit
-from .subtitles import Cue, compact, overlaps, read_srt, srt
+from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v13"
+VERSION = "hy-mt3-03e24699-q8-utterance-v14"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -198,6 +198,22 @@ def suggest_terms(cues):
     return hints
 
 
+def _radicals(source):
+    """Retain spoken operator order without supplying the missing end of the bar."""
+    hints = {}
+    for phrase in verbal_math(source)[1]:
+        match = re.fullmatch(r"square root of (.+)", phrase, re.I)
+        if not match:
+            continue
+        body, uncertain = verbal_math(match[1])
+        if uncertain:
+            continue
+        expr = arithmetic(re.sub(r"(?i)\bover\b", "divided by", body))
+        if expr:
+            hints[phrase] = "根号" + formulas(expr)
+    return hints
+
+
 def terms_for(source, glossary):
     # Inline code has its own exact preservation rule.
     natural = without_code(source)
@@ -226,6 +242,7 @@ def terms_for(source, glossary):
             }
         }
         | _powers(source)
+        | _radicals(source)
         | protected
         | {k: k for k in _fraction_hints(source)}
         | {
@@ -284,8 +301,12 @@ def warnings(en, zh, *, evidence=None):
             issues.append("幂次需核对")
             break
     n = len(WORDS.findall(en))
+    # A standalone expression such as √π may have no Latin letters,
+    # Arabic digits or Han characters but still has a full spoken form.
     size = units(zh)
-    if not zh or not size:
+    if not size and has_text(zh):
+        size = units(spoken(zh))
+    if not size:
         issues.append("空译")
     normalized = _source_text(en).strip().rstrip(".")
     expected = arithmetic(normalized) or normalized
@@ -536,11 +557,9 @@ class _Line(NamedTuple):
 
 def _grade(src, text, window, pace):
     text = prose(_render_math(src, text), _display)
-    if not units(text):
-        return None
     evidence = audit(_source_text(src), text)
     notes = warnings(src, text, evidence=evidence)
-    if "重复或多余解释" in notes:
+    if "空译" in notes or "重复或多余解释" in notes:
         return None
     # Source ambiguity stays visible in review. Translating it repeatedly
     # cannot recover missing parentheses.

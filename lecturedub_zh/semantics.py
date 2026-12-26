@@ -6,7 +6,16 @@ from collections import Counter
 from functools import lru_cache
 import re
 
-from .notation import CARDINAL, UNITS, arithmetic, formulas, number, technical_spans, verbal_math
+from .notation import (
+    CARDINAL,
+    UNITS,
+    _GREEK,
+    arithmetic,
+    formulas,
+    number,
+    technical_spans,
+    verbal_math,
+)
 
 
 # Longest phrases win. The same relation may swap operands in a fluent translation.
@@ -144,11 +153,15 @@ def _tight(text):
     return re.sub(r"\s+", "", text).replace("−", "-").replace("％", "%")
 
 
+_ROOT = re.compile(rf"([{_CN}]+|[a-zA-Z]|{'|'.join(_GREEK.values())})的平方根")
+
+
 def _math_key(text):
     """Compare rendered operator/operand sequences rather than character prefixes."""
     text = _tight(text).replace("的二次方", "的平方").replace("的三次方", "的立方")
-    text = re.sub("的(?=平方|立方)", "", text)
-    return text.replace("减去", "减").replace("加上", "加").replace("圆周率", "派")
+    text = text.replace("减去", "减").replace("加上", "加").replace("圆周率", "派")
+    text = _ROOT.sub(r"根号\1", text)
+    return re.sub("的(?=平方|立方)", "", text)
 
 
 def _without_literals(text, spans, *, quantities=False):
@@ -323,6 +336,8 @@ def audit(source, target):
             add("function", "函数与实参需核对", span.text, zh[:80])
         elif re.search(r"\^|[⁰¹²³⁴⁵⁶⁷⁸⁹]", value):
             add("power", "指数范围需核对", span.text, zh[:80])
+        elif "√" in value or "sqrt" in value:
+            add("radical", "根号内的量需核对", span.text, zh[:80])
         elif "log_" in value:
             add("logarithm", "对数底数与实参需核对", span.text, zh[:80])
         elif re.search(r"_[a-zA-Z0-9{]|[₀-₉]", value):
