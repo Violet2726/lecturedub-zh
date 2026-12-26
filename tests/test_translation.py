@@ -338,6 +338,36 @@ class SourceScoring(unittest.TestCase):
         scores.source_loss.side_effect = [0.4, 0.4]
         self.assertEqual(_choose(scores, source, [a, brief]), brief)
 
+    def test_time_pressure_is_relative_even_when_neither_candidate_fits(self):
+        from lecturedub_zh.translate import _choose
+
+        src = "Review the whole computation."
+        long = (_Line("请你把整个计算过程好好地检查一遍。", [], (0, 0, 0), 3.6, 1.5),)
+        shorter = (_Line("请检查整个计算过程。", [], (0, 0, 0), 2.25, 1.5),)
+        model = MagicMock()
+        model.source_loss.side_effect = [0.51, 0.54]
+        self.assertEqual(_choose(model, src, [long, shorter]), shorter)
+        model.source_loss.side_effect = [0.54, 0.51]
+        self.assertEqual(_choose(model, src, [shorter, long]), shorter)
+
+    def test_only_total_speech_pressure_requests_concision(self):
+        from lecturedub_zh.translate import _fluent_group
+
+        cues = [Cue(0, 1300, "Consider a box,"), Cue(1300, 5000, "sitting on the table.")]
+        hints = ["我们考虑一个盒子，", "放在桌上。"]
+        model = MagicMock()
+        model.generate.return_value = "我们考虑一个盒子，放在桌上。"
+        _fluent_group(model, cues, {}, hints, 5)
+        self.assertNotIn("字以内", model.generate.call_args.args[0])
+        _fluent_group(
+            model,
+            cues,
+            {},
+            ["这里我们来考虑这样一个特别精美的盒子，", "这个盒子是放在一张桌子上面的。"],
+            5,
+        )
+        self.assertIn("25字以内", model.generate.call_args.args[0])
+
     def test_source_loss_cannot_override_a_structural_conflict(self):
         from lecturedub_zh.translate import _infer
 

@@ -27,7 +27,7 @@ from .notation import (
 from .semantics import audit
 from .subtitles import Cue, compact, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v12"
+VERSION = "hy-mt3-03e24699-q8-utterance-v13"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -529,9 +529,9 @@ class _Line(NamedTuple):
 
     @property
     def pressure(self):
-        late = max(0, self.duration / self.window - 1.05)
+        late = math.log(max(1, self.duration / (1.05 * self.window)))
         shortfall = max(0, self.gap - 0.65) / self.window
-        return min(0.25, 0.7 * late + 0.35 * shortfall)
+        return late + 0.35 * shortfall
 
 
 def _grade(src, text, window, pace):
@@ -564,10 +564,17 @@ def _choose(model, src, plans):
     if len(eligible) == 1:
         return eligible[0]
 
+    def pressure(plan):
+        return max(line.pressure for line in plan)
+
+    lowest = min(map(pressure, eligible))
+
     def cost(plan):
-        # Compare content before accommodating the most constrained clause.
-        # Bound the timing preference so a brief omission cannot win on speed.
-        return model.source_loss(src, "".join(s.text for s in plan)) + max(s.pressure for s in plan)
+        # Bound the difference between candidates, so that a clear loss
+        # of meaning cannot win on speed. Clipping the absolute penalties
+        # would make two fast translations indistinguishable on timing.
+        score = model.source_loss(src, "".join(line.text for line in plan))
+        return score + min(math.log(1.5), pressure(plan) - lowest)
 
     return min(eligible, key=cost)
 
@@ -757,12 +764,18 @@ def _fluent_group(model, cues, terms, anchors, pace):
     source = re.sub(
         r"(?<!\b[A-Z])\.\s+(?=(?:and|but|or|is|are|were|was|which|that|to|of)\b)", " ", source
     )
-    prompt = (
-        _prefix(terms)
-        + "请将以下文本翻译为简体中文。\n注意翻译的风格要严格符合〖简洁、地道的视频讲解，口语自然流畅〗\n\n"
-        + source
-    )
-    paragraph = compact(model.generate(prompt, 640))
+    # A dense clause may fit once the sentence is repartitioned. Request
+    # tighter speech only if the entire anchored reading exceeds its budget.
+    window = sum(c.length for c in cues) / 1000
+    if sum(estimate_seconds(hint, pace) for hint in anchors) > 1.25 * window:
+        budget = max(7, round(window * pace))
+        task = (
+            "请把下文译成简洁流畅的中文课堂口语。忠实传达原意，省去多余的口头禅和代词，"
+            f"尽量控制在{budget}字以内。只输出译文。"
+        )
+    else:
+        task = "请将以下文本翻译为简体中文。\n注意翻译的风格要严格符合〖简洁、地道的视频讲解，口语自然流畅〗"
+    paragraph = compact(model.generate(_prefix(terms) + task + "\n\n" + source, 640))
     return _reflow(cues, anchors, paragraph, pace)
 
 
