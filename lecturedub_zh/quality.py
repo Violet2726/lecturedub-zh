@@ -13,7 +13,7 @@ from .common import MIN_TEMPO, DubError, Job, digest, progress, read, write
 from . import speech_backend as speech
 from .synthesize import metadata, wav
 
-VERSION = "whisper-v2-17a1b1d4-zh-4"
+VERSION = "whisper-v2-17a1b1d4-zh-5"
 PROMPT = "以下是简体中文讲解。"
 PADDING = (2560, 3200)
 SHORT_FRAMES = 1600
@@ -24,6 +24,18 @@ def _normal(text):
         re.sub(r"(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?![A-Za-z0-9]|\.\d)", lambda m: number(m[0]), text)
         .replace("两", "二")
         .replace("〇", "零")
+    )
+
+
+def _operators(value):
+    value = re.sub(r"\s+", "", value)
+    value = re.sub("([大小]于)或等于", r"\1等于", value)
+    value = value.replace("二次方", "平方").replace("三次方", "立方")
+    return re.findall(
+        r"不等于|[大小]于等于|[大小]于|等于|乘以|除以|分之|平方|立方|"
+        r"负(?=[零一二三四五六七八九十百千万亿a-zA-Z])|"
+        r"(?<=[零一二三四五六七八九十a-zA-Z])[加减](?=[零一二三四五六七八九十a-zA-Z])",
+        value,
     )
 
 
@@ -50,18 +62,7 @@ def _critical(text, transcript):
     ):
         flags.append("回听数字有差异")
 
-    def operators(value):
-        value = re.sub(r"\s+", "", value)
-        value = re.sub("([大小]于)或等于", r"\1等于", value)
-        value = value.replace("二次方", "平方").replace("三次方", "立方")
-        return re.findall(
-            r"不等于|[大小]于等于|[大小]于|等于|乘以|除以|分之|平方|立方|"
-            r"负(?=[零一二三四五六七八九十百千万亿a-zA-Z])|"
-            r"(?<=[零一二三四五六七八九十a-zA-Z])[加减](?=[零一二三四五六七八九十a-zA-Z])",
-            value,
-        )
-
-    if operators(a) != operators(b):
+    if _operators(a) != _operators(b):
         flags.append("回听数学运算有差异")
     return flags
 
@@ -224,13 +225,21 @@ def _short_transcripts(recognizer, waves):
 def _listen_batch(recognizer, batch, stats):
     waves = [_wave(path) for path, _ in batch]
     candidates = [None] * len(batch)
-    short = [i for i, x in enumerate(waves) if len(x) + sum(PADDING) <= SHORT_FRAMES * 160]
+    # Very short cues and symbolic readings are sensitive to the padding length
+    # (e.g. Whisper can write spoken negation as the sign of an exponent).
+    short = [
+        i
+        for i, (audio, (_, script)) in enumerate(zip(waves, batch, strict=True))
+        if 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING)
+        and not _operators(_normal(script))
+        and not re.search("的幂|次方|下标|为底|根号", script)
+    ]
     if len(short) > 1:
         texts = _short_transcripts(recognizer, [waves[i] for i in short])
         for i, text in zip(short, texts, strict=True):
             candidates[i] = text
         stats["batched"] += len(short)
-    for (path, script), audio, text in zip(batch, waves, candidates, strict=True):
+    for (_, script), audio, text in zip(batch, waves, candidates, strict=True):
         qc = compare(script, text) if text else None
         # Accept the shorter window only for an exact pronunciation match.
         # Any discrepancy, including a single syllable, gets the original pass.

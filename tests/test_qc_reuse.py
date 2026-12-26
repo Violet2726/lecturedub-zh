@@ -132,7 +132,7 @@ class BatchAssessment(unittest.TestCase):
             ("short", "你好。"),
             ("long", "这是很长的录音。"),
         ]
-        audio = [np.zeros(16000, dtype=np.float32) for _ in range(3)] + [
+        audio = [np.zeros(48000, dtype=np.float32) for _ in range(3)] + [
             np.zeros(16000 * 20, dtype=np.float32)
         ]
         stats = {"batched": 0, "full_window": 0}
@@ -153,6 +153,26 @@ class BatchAssessment(unittest.TestCase):
         self.assertEqual(values[2]["edits"], 1)
         self.assertEqual(values[2]["transcript"], "你早。")
         self.assertEqual(values[3]["edits"], 0)
+
+    def test_short_or_symbolic_passages_get_full_context(self):
+        import numpy as np
+
+        rows = [
+            ("short", "下一步。"),
+            ("signed", "负 x 的平方。"),
+            ("base", "以二为底，八的对数。"),
+        ]
+        audio = [np.zeros(n, dtype=np.float32) for n in (23000, 60000, 82000)]
+        stats = {"batched": 0, "full_window": 0}
+        with (
+            patch.object(quality, "_wave", side_effect=audio),
+            patch.object(quality, "_short_transcripts", side_effect=AssertionError),
+            patch.object(quality, "transcribe", side_effect=[row[1] for row in rows]) as full,
+        ):
+            values = list(quality._listen_batch(object(), rows, stats))
+        self.assertTrue(all(x["edits"] == 0 for x in values))
+        self.assertEqual(full.call_count, len(rows))
+        self.assertEqual(stats["full_window"], len(rows))
 
     def test_one_asset_one_check_and_bad_json_repaired(self):
         from pathlib import Path
