@@ -13,7 +13,7 @@ from .common import MIN_TEMPO, DubError, Job, digest, progress, read, write
 from . import speech_backend as speech
 from .synthesize import metadata, wav
 
-VERSION = "whisper-v2-17a1b1d4-zh-5"
+VERSION = "whisper-v2-17a1b1d4-zh-6"
 PROMPT = "以下是简体中文讲解。"
 PADDING = (2560, 3200)
 SHORT_FRAMES = 1600
@@ -134,11 +134,6 @@ def _wave(path):
     return resample_poly(x, 16000, sr).astype("float32")
 
 
-def _listen(recognizer, path, text):
-    x = _wave(path)
-    return {**compare(text, transcribe(recognizer, x)), "pitch_hz": median_pitch(x, 16000)}
-
-
 def _batch_size():
     """Reserve room for the encoder, beam search, and the full-window safety pass."""
     if speech.device() != "cuda":
@@ -222,7 +217,7 @@ def _short_transcripts(recognizer, waves):
     return texts
 
 
-def _listen_batch(recognizer, batch, stats):
+def _listen_batch(recognizer, batch, stats, *, allow_short=True):
     waves = [_wave(path) for path, _ in batch]
     candidates = [None] * len(batch)
     # Very short cues and symbolic readings are sensitive to the padding length
@@ -230,11 +225,14 @@ def _listen_batch(recognizer, batch, stats):
     short = [
         i
         for i, (audio, (_, script)) in enumerate(zip(waves, batch, strict=True))
-        if 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING)
+        if allow_short
+        and 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING)
         and not _operators(_normal(script))
         and not re.search("的幂|次方|下标|为底|根号", script)
     ]
-    if len(short) > 1:
+    # A lone miss (after an edit or interruption) follows the same route as
+    # the identical recording in a full batch. Batch size is not a cache key.
+    if short:
         texts = _short_transcripts(recognizer, [waves[i] for i in short])
         for i, text in zip(short, texts, strict=True):
             candidates[i] = text
@@ -289,11 +287,7 @@ def _assess(job, rows, stats=None):
         for i in range(0, len(keys), width):
             ids = keys[i : i + width]
             batch = [pending[k] for k in ids]
-            if len(batch) == 1:
-                heard = [_listen(recognizer, *batch[0])]
-                stats["full_window"] += 1
-            else:
-                heard = _listen_batch(recognizer, batch, stats)
+            heard = _listen_batch(recognizer, batch, stats, allow_short=device == "cuda")
             for j, (key, result) in enumerate(zip(ids, heard, strict=True), 1):
                 results[key] = result
                 write(folder / (key + ".json"), dict(result=result, digest=digest(key, result)))

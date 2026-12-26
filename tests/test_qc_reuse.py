@@ -36,13 +36,16 @@ class AutoAssessmentReuse(unittest.TestCase):
             def metadata(job, item):
                 return dict(audio={"sha256": item["key"], "bytes": 1000}, limit=False, ms=900)
 
-            def listen(_, p, text):
-                return dict(transcript=text, units=4, edits=0, error=0.0, suspect=False)
+            import numpy as np
+
+            def listen(_, audio):
+                return f"第{int(audio[0]) + 1}句"
 
             with (
                 patch.object(quality, "metadata", side_effect=metadata),
                 patch.object(quality.speech, "model", return_value=object()),
-                patch.object(quality, "_listen", side_effect=listen) as heard,
+                patch.object(quality, "_wave", side_effect=lambda p: np.array([int(p.stem)])),
+                patch.object(quality, "transcribe", side_effect=listen) as heard,
                 patch.object(quality, "progress"),
                 patch.object(quality.speech, "device", return_value="cpu") as backend,
             ):
@@ -154,6 +157,28 @@ class BatchAssessment(unittest.TestCase):
         self.assertEqual(values[2]["transcript"], "你早。")
         self.assertEqual(values[3]["edits"], 0)
 
+    def test_single_miss_uses_the_same_decision_as_a_larger_batch(self):
+        import numpy as np
+
+        batch = [("one", "计算机。"), ("two", "要对照。")]
+        one, two = np.zeros(48000, "float32"), np.zeros(42000, "float32")
+        stats = {"batched": 0, "full_window": 0}
+        with (
+            patch.object(quality, "_wave", side_effect=[one, two, one, one]),
+            patch.object(
+                quality, "_short_transcripts", side_effect=[["计算机", "要对照"], ["计算机"]]
+            ),
+            patch.object(quality, "transcribe", return_value="计数机") as full,
+        ):
+            both = list(quality._listen_batch(object(), batch, stats))
+            single = list(quality._listen_batch(object(), batch[:1], stats))
+            cpu = list(quality._listen_batch(object(), batch[:1], stats, allow_short=False))
+        self.assertEqual(single[0], both[0])
+        self.assertEqual(single[0]["edits"], 0)
+        self.assertGreater(cpu[0]["edits"], 0)
+        full.assert_called_once()
+        self.assertEqual(stats, {"batched": 3, "full_window": 1})
+
     def test_short_or_symbolic_passages_get_full_context(self):
         import numpy as np
 
@@ -183,11 +208,13 @@ class BatchAssessment(unittest.TestCase):
             item = dict(index=1, spoken="测试。", key="shared")
             rows = [item, dict(item, index=2)]
             info = dict(audio={"sha256": "audio", "bytes": 122}, limit=False, ms=500)
-            checked = dict(transcript="测试", units=2, edits=0, suspect=False, error=0.0)
+            import numpy as np
+
             with (
                 patch.object(quality, "metadata", return_value=info),
                 patch.object(quality.speech, "model", return_value=object()) as model,
-                patch.object(quality, "_listen", return_value=checked) as listen,
+                patch.object(quality, "_wave", return_value=np.zeros(8000)),
+                patch.object(quality, "transcribe", return_value="测试") as listen,
             ):
                 self.assertEqual(quality._assess(job, rows), 1)
                 self.assertEqual(quality._assess(job, rows), 0)
