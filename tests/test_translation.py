@@ -90,13 +90,10 @@ class LocalTranslation(unittest.TestCase):
         for text in ["〖待翻译文本〗猜猜看", "【背景信息】不应出现", "<s2>错</s2>"]:
             self.assertIn("重复或多余解释", warnings("Guess.", text))
         model = MagicMock()
-        model.create_chat_completion.side_effect = [
-            {"choices": [{"finish_reason": "stop", "message": {"content": x}}]}
-            for x in ("〖待翻译文本〗多余说明", "可行。")
-        ]
+        model.generate.side_effect = ["〖待翻译文本〗多余说明", "可行。"]
         result = _infer(model, "It works.", {}, None, 3.0)
         self.assertEqual(result["text"], "可行。")
-        self.assertEqual(model.create_chat_completion.call_count, 2)
+        self.assertEqual(model.generate.call_count, 2)
 
     def test_commands_and_sentence_ends(self):
         self.assertNotIn("句末可能不完整", warnings("Its behavior.", "它的行为。"))
@@ -138,14 +135,14 @@ class SemanticReuse(unittest.TestCase):
         )
         self.folder = Path(self.directory) / ".cache/translations"
         self.engine = self.enterContext(
-            patch("lecturedub_zh.translate._engine", return_value=object())
+            patch("lecturedub_zh.translate.Translator", return_value=MagicMock(calls=0, scored=0))
         )
 
-        def grouped(engine, cues, terms):
-            prompt = "|".join(x.text for x in cues) + "".join(terms.values())
+        def grouped(engine, cues, terms, *, context=()):
+            prompt = "|".join(x.text for x in [*context, *cues]) + "".join(terms.values())
             return [f"组合{prompt}第{i + 1}条" for i in range(len(cues))]
 
-        def single(model, text, terms, group, seconds):
+        def single(model, text, terms, group, seconds, *, pace, contextual):
             return {"text": (group or text + "译文") + f"时长{seconds}秒。"}
 
         self.group = self.enterContext(
@@ -251,7 +248,7 @@ class SemanticReuse(unittest.TestCase):
         self.run_track(a)
         manual = srt([Cue(0, 1800, "人工修订。")])
 
-        def conflict(*args):
+        def conflict(*args, **kwargs):
             self.job.zh.write_text(manual)
             return {"text": "模型结果。"}
 
@@ -266,3 +263,85 @@ class SemanticReuse(unittest.TestCase):
         with self.assertRaisesRegex(DubError, "损坏"):
             self.run_track(a)
         self.assertEqual(self.job.zh.read_text(), manual)
+
+
+class SourceScoring(unittest.TestCase):
+    def test_timing_does_not_reward_lost_meaning(self):
+        from lecturedub_zh.translate import _choose
+
+        scores = MagicMock()
+        long = "曲线下的面积表示一个概率。"
+        short = "曲线很高。"
+        options = {long: ((0, 0, 0), [], 3.5), short: ((0, 0, 0), [], 1.1)}
+        scores.source_loss.side_effect = [0.4, 1.5]
+        self.assertEqual(_choose(scores, "The area represents a probability.", options, 1.1), long)
+        # When information is equally well supported, the speaker's window matters.
+        brief = "曲线下面积代表概率。"
+        options[brief] = options.pop(short)
+        scores.source_loss.side_effect = [0.4, 0.4]
+        self.assertEqual(_choose(scores, "The area represents a probability.", options, 1.1), brief)
+
+    def test_source_loss_cannot_override_a_structural_conflict(self):
+        from lecturedub_zh.translate import _infer
+
+        model = MagicMock()
+        model.generate.return_value = "x 大于 3。"
+        model.source_loss.side_effect = AssertionError
+        out = _infer(model, "x is greater than 3.", {}, "x 小于 3。", 3)
+        self.assertEqual(out["text"], "x 大于 3。")
+        model.source_loss.assert_not_called()
+
+    def test_context_conditions_only_the_current_sentence(self):
+        from lecturedub_zh.translate import _group_candidate
+
+        model = MagicMock()
+        model.generate.return_value = "它依然有效。"
+        cues = [Cue(2000, 4000, "It still works.")]
+        context = [Cue(0, 1800, "Run the algorithm.")]
+        self.assertEqual(_group_candidate(model, cues, {}, context=context), ["它依然有效。"])
+        body = model.generate.call_args.args[0]
+        self.assertEqual(body.count("Run the algorithm."), 1)
+        self.assertTrue(body.endswith("It still works."))
+        self.assertNotIn("<s1>", body)
+
+    def test_speaker_timing_and_punctuation(self):
+        from lecturedub_zh.translate import _reference_pace, estimate_seconds
+
+        self.assertEqual(_reference_pace({}), _reference_pace(dict(external=True)))
+        text = "First write a line of code, then check the result."
+        slow = _reference_pace(dict(text=text, start=0, end=6000))
+        fast = _reference_pace(dict(text=text, start=0, end=2000))
+        self.assertLess(slow, fast)
+        self.assertGreater(estimate_seconds("看这里。", slow), estimate_seconds("看这里。", fast))
+        self.assertGreater(estimate_seconds("看，这里。", fast), estimate_seconds("看这里。", fast))
+        self.assertGreater(estimate_seconds("x^(-y^2)", fast), estimate_seconds("x", fast))
+
+    def test_teacher_forcing_shifts_tokens_and_clears_context(self):
+        from lecturedub_zh.mt_backend import Translator
+        import numpy as np
+        import ctypes
+
+        engine = object.__new__(Translator)
+        model = engine.model = MagicMock()
+        engine.scored = 0
+        engine.before, engine.after = [1], [2]
+        model.tokenize.side_effect = [[3, 4], [6, 7, 8]]
+        model.n_ctx.return_value = 128
+        model.n_batch = 2
+        model.n_vocab.return_value = 10
+        model.token_eos.return_value = 9
+        outputs = []
+        for ids in [[6, 7], [8, 9]]:
+            table = np.zeros((2, 10), dtype="float32")
+            table[np.arange(2), ids] = 15
+            outputs.append(table)
+        model._ctx.get_logits.side_effect = [
+            a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) for a in outputs
+        ]
+        self.assertLess(engine.source_loss("something", "某物"), 1e-4)
+        model.eval.assert_called_once_with([1, 3, 4])
+        chunks = model._batch.set_batch.call_args_list
+        self.assertEqual([x.args for x in chunks], [([2, 6], 3), ([7, 8], 5)])
+        self.assertTrue(all(x.kwargs["logits_all"] for x in chunks))
+        self.assertEqual(model.reset.call_count, 2)
+        self.assertEqual(engine.scored, 1)

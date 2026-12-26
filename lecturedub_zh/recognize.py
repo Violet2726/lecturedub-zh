@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
+import time
 
 from .common import Job, DubError, digest, progress, read, samples, write
 from . import speech_backend as speech
-from .subtitles import read_srt, sentences, srt
+from .subtitles import Cue, accept_track, read_srt, sentences, srt
 
 RATE = 16000
-VERSION = "large-v2-17a1b1d4-int8-timing-v2"
+VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v4"
 
 
 def time_ranges(audio, seconds=270):
@@ -43,7 +44,12 @@ def _decode(model, pcm, a, b):
         condition_on_previous_text=True,
         vad_filter=False,
     )
+    return _words(segments, a, b)
+
+
+def _words(segments, a, b, *, origin=None):
     lower, upper = round(a * 1000 / RATE), round(b * 1000 / RATE)
+    offset = lower if origin is None else round(origin * 1000 / RATE)
     result = []
     for segment in segments:
         if segment.text.strip() and not segment.words:
@@ -52,8 +58,8 @@ def _decode(model, pcm, a, b):
             text = word.word.strip()
             if not text:
                 continue
-            start = max(lower, min(upper - 1, lower + round(word.start * 1000)))
-            end = min(upper, max(start + 1, lower + round(word.end * 1000)))
+            start = max(lower, min(upper - 1, offset + round(word.start * 1000)))
+            end = min(upper, max(start + 1, offset + round(word.end * 1000)))
             if result and (
                 not re.search(r"\w", text)
                 or (text.startswith(("-", ".")) and not word.word.startswith(" "))
@@ -96,70 +102,328 @@ def trim_word_pauses(audio, words):
                 break
 
 
-def _recognize(job, key):
+def _windows(audio):
+    """Cover every sample. Seek a 200 ms low-energy cut inside the model window."""
+    import numpy as np
+
+    step = RATE // 100
+    start = 0
+    while len(audio) - start > 29.7 * RATE:
+        lo = start + 19 * RATE
+        hi = min(start + 2920 * step, (len(audio) // step - 380) * step)
+        scan = samples(audio, lo - 10 * step, hi + 9 * step)
+        power = np.mean(scan.reshape(-1, step) ** 2, axis=1)
+        energy = np.convolve(power, np.ones(20) / 20, mode="valid")
+        # Prefer fuller windows only if the competing pauses are similarly quiet.
+        energy += np.linspace(1, 0, len(energy)) * (np.percentile(energy, 10) + 1e-6) * 0.25
+        cut = lo + int(np.argmin(energy)) * step
+        yield start, cut
+        start = cut
+    if start < len(audio):
+        yield start, len(audio)
+
+
+def _width():
+    if speech.device() != "cuda":
+        return 1
+    from .gpu import Gpu
+
+    gpu = Gpu()
+    try:
+        # Full 30 s attention and beam five need more room than Mandarin checks.
+        return max(1, min(8, ((gpu.free() or 0) - 2350) // 465))
+    finally:
+        gpu.close()
+
+
+def _uncertain(segment, data):
+    """The batched decoder omits Whisper's fallback and no-speech checks."""
+    import numpy as np
+
+    if not segment or not segment.words or not segment.text.strip():
+        return True
+    if (
+        not segment.avg_logprob >= -1
+        or not segment.no_speech_prob <= 0.6
+        or not segment.compression_ratio <= 2.4
+        or len(segment.tokens) >= 440
+    ):
+        return True
+    # A fluent but prematurely terminated transcript may score highly. Find
+    # sustained voiced energy left uncovered on either side of the words.
+    frames = data[: len(data) // 160 * 160].reshape(-1, 160)
+    if not len(frames):
+        return True
+    rms = np.sqrt(np.mean(frames**2, axis=1))
+    active = rms > max(0.001, float(np.percentile(rms, 90)) * 0.15)
+    first = round(segment.words[0].start * 100) - segment.seek
+    last = round(segment.words[-1].end * 100) - segment.seek
+    # A final word aligned against the cut (within one 20 ms model frame)
+    # may have been completed by the decoder without acoustic support.
+    if last + 2 >= len(frames):
+        return True
+    return bool(active[: max(0, first - 15)].sum() >= 25 or active[max(0, last + 15) :].sum() >= 25)
+
+
+def _batch(model, audio, intervals, pcm):
+    from faster_whisper import BatchedInferencePipeline
+
+    origin = intervals[0][0]
+    # The pinned frontend truncates seconds to integer samples. The quarter
+    # sample protects an exact boundary from binary floating point roundoff.
+    clips = [
+        dict(start=(a - origin + 0.25) / RATE, end=(b - origin + 0.25) / RATE) for a, b in intervals
+    ]
+    segments, _ = BatchedInferencePipeline(model=model).transcribe(
+        pcm,
+        language="en",
+        beam_size=5,
+        temperature=0.0,
+        word_timestamps=True,
+        without_timestamps=True,
+        vad_filter=False,
+        clip_timestamps=clips,
+        batch_size=len(clips),
+    )
+    by_seek = {}
+    for segment in segments:
+        by_seek.setdefault(segment.seek, []).append(segment)
+    words, rescanned = [], []
+    for a, b in intervals:
+        seek = int((a - origin) / RATE * 100)
+        candidates = by_seek.get(seek, [])
+        segment = candidates[0] if len(candidates) == 1 else None
+        if _uncertain(segment, pcm[a - origin : b - origin]):
+            # Recover context across a quiet or truncated boundary. Only words
+            # whose midpoint belongs to this half-open window can survive.
+            left = max(0, a - 4 * RATE)
+            right = min(len(audio), b + 4 * RATE)
+            recovered = _decode(model, samples(audio, left, right), left, right)
+            lo, hi = round(a * 1000 / RATE), round(b * 1000 / RATE)
+            for w in recovered:
+                if 2 * lo <= w["start"] + w["end"] < 2 * hi:
+                    words.append({**w, "start": max(lo, w["start"]), "end": min(hi, w["end"])})
+            rescanned.append([lo, hi])
+        else:
+            # The recognizer rounds seek down to a whole centisecond.
+            words.extend(_words([segment], a, b, origin=a - seek * (RATE // 100)))
+    return words, rescanned
+
+
+def _recognize(job, key, stats=None):
     import soundfile as sf
     import numpy as np
 
     folder = job.cache_dir("asr")
     words, model, count = [], None, 0
+    load_seconds = decode_seconds = 0.0
+    rescanned = []
     with sf.SoundFile(job.asr_wav) as audio:
         if audio.samplerate != RATE or audio.channels != 1:
             raise DubError("识别音轨格式应为单声道 16 kHz。")
-        intervals = list(time_ranges(audio))
-        for idx, (a, b) in enumerate(intervals):
-            tag = folder / f"{idx:04d}.json"
+        width = _width() if len(audio) > 30 * RATE else 1
+        intervals = list(_windows(audio) if width > 1 else time_ranges(audio))
+        for idx in range(0, len(intervals), width):
+            group = intervals[idx : idx + width]
+            a, b = group[0][0], group[-1][1]
+            tag = folder / f"{idx // width:04d}.json"
             info = read(tag, {})
-            cut = digest(key, int(a), int(b), speech.device())
-            chunk = info.get("words") if isinstance(info, dict) else None
-            if not isinstance(chunk, list) or info.get("digest") != digest(cut, chunk):
+            cut = digest(key, group, width, speech.device())
+            chunk, review = info.get("words"), info.get("rescanned")
+            if (
+                not isinstance(chunk, list)
+                or not isinstance(review, list)
+                or info.get("digest") != digest(cut, chunk, review)
+            ):
                 part = samples(audio, a, b)
-                chunk = []
+                chunk, review = [], []
                 if max(np.max(part, initial=0), -np.min(part, initial=0)) > 0.0004:
                     if model is None:
+                        start = time.monotonic()
                         model = speech.model()
-                    chunk = _decode(model, part, a, b)
+                        load_seconds = time.monotonic() - start
+                    start = time.monotonic()
+                    if width == 1:
+                        chunk = _decode(model, part, a, b)
+                    else:
+                        chunk, review = _batch(model, audio, group, part)
+                    decode_seconds += time.monotonic() - start
                 del part
-                write(tag, {"digest": digest(cut, chunk), "words": chunk})
+                write(tag, dict(digest=digest(cut, chunk, review), words=chunk, rescanned=review))
                 count += 1
             words.extend(chunk)
-            progress("识别块", idx + 1, len(intervals))
+            rescanned.extend(review)
+            progress("识别窗", min(idx + width, len(intervals)), len(intervals))
         trim_word_pauses(audio, words)
+    if stats is not None:
+        stats.update(
+            batch_size=width,
+            windows=len(intervals),
+            rescanned_ms=rescanned,
+            load_seconds=round(load_seconds, 3),
+            decode_seconds=round(decode_seconds, 3),
+        )
     return words, count
 
 
-def asr(job: Job):
-    from .subtitles import accept_track
+def _quiet(audio, cue):
+    """Only trigger local verification on sustained absence of speech."""
+    import numpy as np
 
+    if cue.length < 500:
+        return False
+    count = 0
+    start, end = cue.start * 16, cue.end * 16
+    while start < end:
+        stop = min(start + RATE * 4, end)
+        block = samples(audio, start, stop)
+        frames = block[: len(block) // 320 * 320].reshape(-1, 320)
+        count += int(np.count_nonzero(np.mean(frames**2, axis=1) > 1e-6))
+        if count >= 4:
+            return False
+        start = stop
+    return True
+
+
+def _matched_times(cues, words, lower, upper):
+    """Move only a complete, unique transcript match, never just equal cue counts."""
+
+    def tokens(text):
+        return re.findall("[a-z0-9]+", text.lower().replace("’", "").replace("'", ""))
+
+    lines = [tokens(c.text) for c in cues]
+    wanted = [token for line in lines for token in line]
+    if len(wanted) < 4 or not all(lines):
+        return None
+    heard = [(t, word) for word in words for t in tokens(word["text"])]
+    text = [t for t, _ in heard]
+    matches = [n for n in range(len(text) - len(wanted) + 1) if text[n : n + len(wanted)] == wanted]
+    if len(matches) != 1:
+        return None
+    pos = matches[0]
+    anchors = []
+    for line in lines:
+        first = heard[pos][1]
+        pos += len(line)
+        last = heard[pos - 1][1]
+        anchors.append((first["start"], last["end"]))
+    result = []
+    for i, (cue, (a, b)) in enumerate(zip(cues, anchors, strict=True)):
+        start = max(lower, a - 40)
+        end = min(upper, b + 95, anchors[i + 1][0] - 40 if i + 1 < len(cues) else upper)
+        if end - start < 150 or start > a or end < b - 40:
+            return None
+        result.append(Cue(start, end, cue.text))
+    return result
+
+
+def _check_track(job, rows):
+    """Verify suspicious timestamps against unprompted local speech only."""
+    import soundfile as sf
+
+    model = None
+    evidence = []
+    cues = [Cue(**r) for r in rows]
+    with sf.SoundFile(job.asr_wav) as audio:
+        missing = [i for i, c in enumerate(cues) if _quiet(audio, c)]
+        regions = []
+        for index in missing:
+            left, right = index, index + 1
+            if left and cues[left].start - cues[left - 1].end <= 1000:
+                left -= 1
+            if right < len(cues) and cues[right].start - cues[index].end <= 1000:
+                right += 1
+            if regions and left < regions[-1][1]:
+                regions[-1] = (regions[-1][0], right)
+            else:
+                regions.append((left, right))
+        quiet = set(missing)
+        for left, right in regions:
+            block = cues[left:right]
+            fixed = None
+            if not quiet.issuperset(range(left, right)) and block[-1].end - block[0].start <= 45000:
+                start = max(0, block[0].start - 900) * 16
+                stop = min(job.duration, block[-1].end + 900) * 16
+                if model is None:
+                    model = speech.model()
+                heard = _decode(model, samples(audio, start, stop), start, stop)
+                trim_word_pauses(audio, heard)
+                fixed = _matched_times(
+                    block,
+                    heard,
+                    cues[left - 1].end if left else 0,
+                    cues[right].start if right < len(cues) else job.duration,
+                )
+                if fixed and not any(_quiet(audio, item) for item in fixed):
+                    cues[left:right] = fixed
+                else:
+                    fixed = None
+            for i in range(left, right):
+                if not fixed and i not in quiet:
+                    continue
+                evidence.append(
+                    dict(
+                        index=i + 1,
+                        before_ms=[rows[i]["start"], rows[i]["end"]],
+                        after_ms=[cues[i].start, cues[i].end] if fixed else None,
+                    )
+                )
+    return [c.json() for c in cues], sorted(evidence, key=lambda row: row["index"])
+
+
+def _import(job, tag, old, supplied):
+    previous = old.get("imported", old.get("original"))
+    # An explicitly timed pair or a human working copy stays authoritative.
+    paired = bool(
+        job.cfg.get("chinese") or read(job.cache / "translation.json", {}).get("imported")
+    )
+    speech_id = read(job.cache / "separate.json", {}).get("speech16")
+    key = digest("caption-clock-v1", speech_id, supplied, paired)
+    baseline, evidence = old.get("imported"), old.get("timing")
+    cached = baseline and old.get("clock") == digest(key, baseline, evidence)
+    if not cached:
+        baseline, evidence = (supplied, []) if paired else _check_track(job, supplied)
+    cues = accept_track(job, job.en, baseline, previous)
+    write(
+        tag,
+        dict(
+            backend="subtitles",
+            submitted=supplied,
+            imported=baseline,
+            original=old.get("original", baseline),
+            words=[],
+            clock=digest(key, baseline, evidence),
+            timing=evidence,
+        ),
+    )
+    if [c.json() for c in cues] != baseline:
+        evidence = []
+    moved = sum(e["after_ms"] is not None for e in evidence)
+    detail = f"，校时 {moved} 条，时间待核对 {len(evidence) - moved} 条" if evidence else ""
+    return dict(
+        summary=f"导入英文字幕 {len(cues)} 条，跳过全片识别{detail}",
+        total=len(cues),
+        generated=0,
+        cached=bool(cached),
+        timing=evidence,
+    )
+
+
+def asr(job: Job):
     tag = job.cache / "asr.json"
     old = read(tag, {})
-    if supplied := job.cfg.get("english") or old.get("imported"):
-        previous = old.get("imported", old.get("original"))
-        cues = accept_track(job, job.en, supplied, previous)
-        # Keep the selection transcript frozen. Text edits must not change the voice.
-        write(
-            tag,
-            dict(
-                backend="subtitles",
-                imported=supplied,
-                original=old.get("original", supplied),
-                words=[],
-            ),
-        )
-        return dict(
-            summary=f"使用本地英文字幕 {len(cues)} 条，跳过识别",
-            total=len(cues),
-            generated=0,
-            cached=previous == supplied,
-        )
+    if supplied := job.cfg.get("english") or old.get("submitted"):
+        return _import(job, tag, old, supplied)
     raw = digest(VERSION, read(job.cache / "separate.json")["speech16"])
     key = digest(raw, "pause-aware-segmentation-v2")
+    stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
         return dict(summary=f"已复用英文字幕 {len(cues)} 条", cached=True, total=len(cues))
     if old.get("key") == key and old.get("words"):
         words, count = old["words"], 0
     else:
-        words, count = _recognize(job, raw)
+        words, count = _recognize(job, raw, stats)
     cues = sentences(words, job.duration)
     data = srt(cues)
     write(
@@ -180,5 +444,6 @@ def asr(job: Job):
         words=len(words),
         total=len(cues),
         generated=count,
+        **stats,
         cached=False,
     )

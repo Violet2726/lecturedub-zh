@@ -12,23 +12,23 @@ import re
 _DIGITS = "零一二三四五六七八九"
 _SUPER = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 _SUB = "₀₁₂₃₄₅₆₇₈₉"
-_GREEK = {
-    "α": "阿尔法",
-    "β": "贝塔",
-    "γ": "伽马",
-    "δ": "德尔塔",
-    "Δ": "德尔塔",
-    "ε": "艾普西龙",
-    "ζ": "泽塔",
-    "θ": "西塔",
-    "λ": "兰姆达",
-    "μ": "缪",
-    "π": "派",
-    "σ": "西格玛",
-    "φ": "斐",
-    "ω": "欧米伽",
-    "Ω": "欧米伽",
-}
+CARDINAL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+ORDINAL = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()
+_NUMBER = {v: str(i) for names in (CARDINAL, ORDINAL) for i, v in enumerate(names)}
+_LETTERS = dict(
+    zip(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split(),
+        "αβγδεζηθικλμνξοπρστυφχψω",
+        strict=True,
+    )
+)
+_GREEK = dict(
+    zip(
+        _LETTERS.values(),
+        "阿尔法 贝塔 伽马 德尔塔 艾普西龙 泽塔 伊塔 西塔 约塔 卡帕 兰姆达 缪 纽 克西 奥密克戎 派 柔 西格玛 陶 宇普西龙 斐 凯 普赛 欧米伽".split(),
+        strict=True,
+    )
+)
 _OPERATORS = {
     "<=": "小于等于",
     ">=": "大于等于",
@@ -110,13 +110,8 @@ _SYMBOLS = {
     "ℤ": "整数集",
     "ℚ": "有理数集",
     "ℂ": "复数集",
-    "η": "伊塔",
-    "ρ": "柔",
-    "τ": "陶",
-    "ν": "纽",
-    "κ": "卡帕",
-    "ξ": "克西",
-    "ψ": "普赛",
+    "Δ": "德尔塔",
+    "Ω": "欧米伽",
     "ϕ": "斐",
     "Φ": "斐",
     "Σ": "西格玛",
@@ -152,8 +147,22 @@ UNITS = {
 
 # File names, options and code are opaque. In particular a slash in a path
 # must never become division and a hyphen in an option is not a minus sign.
+_CODE = r"`[^`\n]+`"
+
+
+def prose(text, transform):
+    """Apply a text transformation outside inline code, including before lexing."""
+    if "`" not in text:
+        return transform(text)
+    return "".join(s if i % 2 else transform(s) for i, s in enumerate(re.split(f"({_CODE})", text)))
+
+
+def without_code(text):
+    return re.sub(_CODE, " ", text)
+
+
 _LEX = re.compile(
-    r"(?P<code>`[^`\n]+`)"
+    rf"(?P<code>{_CODE})"
     r"|(?P<path>(?<![A-Za-z0-9_./)])(?=[A-Za-z0-9_.:@+~/\\-]*[A-Za-z])"
     r"(?:[A-Za-z]:[\\/]|(?:\.{0,2}|~)/|[A-Za-z_][A-Za-z0-9_.-]+[\\/])"
     r"(?:[A-Za-z0-9_@+.-]+[\\/])*[A-Za-z0-9_@+-]+(?:\.[A-Za-z0-9_-]+)*)"
@@ -236,6 +245,12 @@ def _literal(text):
         "!": "感叹号",
         "#": "井号",
         "@": "艾特",
+        "|": "竖线",
+        "^": "脱字符",
+        "&": "和号",
+        "%": "百分号",
+        "{": "左花括号",
+        "}": "右花括号",
     }
     if text.startswith("--"):
         text = "双短横线 " + text[2:]
@@ -336,8 +351,8 @@ class _Expression:
             if child in ("integer", "decimal", "symbol", "subscript"):
                 return "function", value + " " + body
             return "function", value + " 左括号，" + body + "，右括号"
-        if value in _SYMBOLS or kind == "name" and len(value) == 1:
-            body = _SYMBOLS.get(value, value)
+        if value in _SYMBOLS or value in _LETTERS or kind == "name" and len(value) == 1:
+            body = _SYMBOLS.get(_LETTERS.get(value, value), value)
             self.take()
             index = self.subscript(depth)
             if index:
@@ -515,7 +530,7 @@ def technical_spans(text):
         value = text[start:end]
         if kind in ("integer", "decimal") and "," not in value:
             kind = "number"
-        elif kind == "symbol" and value not in _SYMBOLS:
+        elif kind == "symbol" and value not in _SYMBOLS and value not in _LETTERS:
             i += 1
             continue
         elif kind not in ("quantity", "scientific", "symbol", "ambiguous"):
@@ -534,3 +549,230 @@ def formulas(text):
         pos = span.end
     parts.append(text[pos:])
     return "".join(parts).translate(str.maketrans({"∑": "求和", "∫": "积分", **_SYMBOLS}))
+
+
+_POWERS = {"squared": "2", "cubed": "3"}
+_TENS = {
+    name: 10 * n
+    for n, name in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
+}
+
+
+@lru_cache(maxsize=512)
+def verbal_math(text):
+    """Bind unambiguous English math to the same notation used for Mandarin.
+
+    Parse only small closed terms. A following denominator or ungrouped sum can
+    change the scope of a power or function, so preserve that source verbatim.
+    Code, paths, identifiers and filenames are single lexer tokens throughout.
+    """
+    tokens = list(_LEX.finditer(text))
+    # The longest clause has eleven tokens of lookahead (a signed power
+    # including a coefficient, pi and a denominator). Never look past a token.
+    words = [t[0] for t in tokens] + [""] * 12
+    low = [word.lower() for word in words]
+    edits, doubts = [], []
+
+    def symbol(i):
+        w = words[i]
+        if len(w) == 1 and (w in _GREEK or w.isascii() and w.isalpha() and w != "a"):
+            return w
+        return _LETTERS.get(w, "")
+
+    def integer(i, ordinal=False):
+        w = low[i]
+        if w.isdigit() and w.isascii() and len(w) <= 4:
+            return w
+        return _NUMBER.get(w, "") if ordinal or w in CARDINAL else ""
+
+    def atom(i):
+        base = symbol(i)
+        if base and low[i + 1] == "sub" and (index := symbol(i + 2) or integer(i + 2)):
+            return base + "_" + index, i + 3
+        return base or integer(i), i + 1
+
+    def power(pos, base, start):
+        j = pos + (low[pos] == "raised")
+        if low[j : j + 2] != ["to", "the"]:
+            return None
+        j += 2
+        explicit = low[j] == "power"
+        if explicit:
+            j += 1
+            j += low[j] == "of"
+        signed = low[j] == "negative"
+        j += signed
+        scalar = integer(j, ordinal=True)
+        if scalar and low[j + 1] in ("hundred", "thousand"):
+            scale = 100 if low[j + 1] == "hundred" else 1000
+            scalar = str(int(scalar) * scale)
+            j += 1
+            if low[j + 1] == "and" and (low[j + 2] in _NUMBER or low[j + 2] in _TENS):
+                return uncertain(start, j + 3)
+        elif low[j] in _TENS:
+            value = _TENS[low[j]]
+            after = j + 2 if low[j + 1] == "-" else j + 1
+            if low[after] in CARDINAL[1:10]:
+                value += int(_NUMBER[low[after]])
+                j = after
+            scalar = str(value)
+        next_pos = j + 1 if scalar else j
+        if low[next_pos] in ("pi", "π"):
+            j = next_pos + 1
+            factor = symbol(j)
+            j += bool(factor)
+            if low[j : j + 2] != ["divided", "by"] or not (den := integer(j + 2)):
+                return None
+            exp = scalar + "π" + factor + "/" + den
+            j += 3
+        elif scalar:
+            if len(scalar) > 4:
+                return None
+            exp = scalar
+            j += 1
+            if low[j] in ("st", "nd", "rd", "th") and tokens[j].start() == tokens[j - 1].end():
+                j += 1
+            j += low[j] == "power"
+            if (
+                low[j] in ("point", "million", "billion", "hundred", "thousand")
+                or low[j] in _NUMBER
+            ):
+                return None
+        else:
+            exp, j = atom(j)
+            if not exp or not (explicit or signed or low[j] in _POWERS):
+                return None
+            if low[j] in _POWERS:
+                exp += "^" + _POWERS[low[j]]
+                j += 1
+        if low[j] == "/" and exp.isdigit() and (denominator := integer(j + 1)):
+            exp += "/" + denominator
+            j += 2
+        if compound(j):
+            next_base, after = atom(j + 1)
+            if not (
+                low[j] in ("plus", "minus")
+                and next_base
+                and low[after : after + 2] == ["to", "the"]
+            ):
+                return uncertain(start, j + 1)
+        if signed:
+            exp = "-" + exp
+        return (base + "^" + (exp if exp.isdigit() else "(" + exp + ")"), j)
+
+    def uncertain(start, end):
+        end = min(end, len(tokens))
+        # Do not rewrite a suffix of an unresolved phrase as a separate term.
+        limit = min(len(tokens), end + 6)
+        while end < limit and words[end] not in ",.?!;:":
+            end += 1
+        doubts.append(text[tokens[start].start() : tokens[end - 1].end()])
+        return "", end
+
+    def compound(pos):
+        return low[pos] in (
+            "squared",
+            "cubed",
+            "plus",
+            "minus",
+            "over",
+            "divided",
+            "raised",
+        ) or low[pos : pos + 2] == ["to", "the"]
+
+    def phrase(i):
+        j = i + 1 if low[i] == "the" else i
+        if (
+            low[j] in ("square", "cube")
+            and low[j + 1 : j + 3] == ["of", "negative"]
+            and (n := integer(j + 3))
+        ):
+            if low[j + 4] not in ("point", "hundred", "thousand") and low[j + 4] not in _NUMBER:
+                return "(-" + n + ")^" + ("2" if low[j] == "square" else "3"), j + 4
+        if low[i : i + 2] == ["log", "base"] and (base := integer(i + 2)) and low[i + 3] == "of":
+            arg, end = atom(i + 4)
+            if arg:
+                if compound(end) or low[end] == "times":
+                    return uncertain(i, end + 1)
+                return "log_" + base + "(" + arg + ")", end
+        order = i + 1 if low[i : i + 2] == ["big", "o"] else i
+        if (words[order] == "O" or order > i) and low[order + 1] == "of":
+            arg, end = atom(order + 2)
+            if arg and low[end] in _POWERS:
+                arg += "^" + _POWERS[low[end]]
+                end += 1
+            if arg and low[end] in ("plus", "minus", "log", "times", "divided", "over"):
+                return uncertain(i, end + 1)
+            if arg:
+                return "O(" + arg + ")", end
+        if low[i] in ("f", "g", "h", "p") and low[i + 1] == "of":
+            arg, end = atom(i + 2)
+            if arg and compound(end):
+                return uncertain(i, end + 1)
+            if arg and low[i] == "p" and low[end] == "given" and (given := symbol(end + 1)):
+                return "P(" + arg + "|" + given + ")", end + 2
+            if arg and low[i] != "p":
+                return low[i] + "(" + arg + ")", end
+        negative = low[i] == "negative"
+        base, j = atom(i + 1 if negative else i)
+        if not base:
+            return None
+        if low[j] in _POWERS:
+            if negative:
+                return uncertain(i, j + 1)
+            if low[max(0, i - 2) : i] == ["divided", "by"]:
+                return uncertain(max(0, i - 3), j + 1)
+            return base + "^" + _POWERS[low[j]], j + 1
+        if negative and not base.isdigit():
+            return None
+        if match := power(j, "(-" + base + ")" if negative else base, i):
+            return match
+        if "_" in base and not negative:
+            return base, j
+        return None
+
+    i = 0
+    while i < len(tokens):
+        match = phrase(i)
+        if not match:
+            i += 1
+            continue
+        term, end = match
+        if term:
+            edits.append((tokens[i].start(), tokens[end - 1].end(), term))
+        i = end
+    result = []
+    pos = 0
+    for start, end, value in edits:
+        result.extend((text[pos:start], value))
+        pos = end
+    return "".join(result) + text[pos:], tuple(doubts)
+
+
+_INFIX = {
+    "plus": "+",
+    "minus": "−",
+    "times": "×",
+    "divided by": "÷",
+    "equal to": "=",
+    "is equal to": "=",
+    "equals": "=",
+}
+_SAID = re.compile(r"\s+(" + "|".join(_INFIX) + r")\s+", re.I)
+
+
+def arithmetic(text):
+    """Transcribe only a closed, completely parsed statement. Never evaluate it."""
+    parts = _SAID.split(text)
+    if len(parts) < 3:
+        return None
+    for i, term in enumerate(parts):
+        if i % 2:
+            parts[i] = _INFIX[term.lower()]
+        elif term.lower() in CARDINAL:
+            parts[i] = str(CARDINAL.index(term.lower()))
+    candidate = " ".join(parts)
+    spans = technical_spans(candidate)
+    if len(spans) == 1 and spans[0].kind == "formula" and spans[0].text == candidate:
+        return candidate
+    return None

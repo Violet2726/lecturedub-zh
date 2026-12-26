@@ -9,50 +9,7 @@ from lecturedub_zh.semantics import audit
 from lecturedub_zh.translate import _infer, _source_text, _load, _masked, _restore, warnings
 from lecturedub_zh.subtitles import Cue
 
-PAIRS = [
-    ("x is less than y.", "x 小于 y。", "y 小于 x。", "relation"),
-    ("x is greater than 3.", "3 < x。", "3 > x。", "relation"),
-    ("Keep x less than or equal to 2.", "保持 x ≤ 2。", "保持 x < 2。", "relation"),
-    ("Sample at most five times.", "最多采样五次。", "至少采样五次。", "relation"),
-    ("The threshold is at least 10.", "阈值至少为十。", "阈值至多为十。", "relation"),
-    ("x is not greater than 5.", "x 不大于 5。", "x 不小于 5。", "relation"),
-    ("x is not equal to 2.", "x ≠ 2。", "x 等于 2。", "relation"),
-    ("Increase from 8 to 16.", "从八增至十六。", "从十六增至八。", "range"),
-    ("Wait for 50 ms.", "等待五十毫秒。", "等待五十秒。", "unit"),
-    ("The speed is 3 m/s.", "速度为每秒三米。", "速度为每秒三千米。", "unit"),
-    ("Keep 0.25% of the data.", "保留百分之零点二五的数据。", "保留 0.25 的数据。", "unit"),
-    ("Use 1e-4 as the threshold.", "用 1e-4 作阈值。", "用 1e4 作阈值。", "scientific"),
-    ("The offset is -7.", "偏移量是负七。", "偏移量是七。", "sign"),
-    ("Open /tmp/data.csv.", "打开 /tmp/data.csv。", "打开 /etc/data.csv。", "path"),
-    ("Keep main.py unchanged.", "保持 main.py 不变。", "保持 main.js 不变。", "file"),
-    ("Pass --seed 42.", "传入 --seed 42。", "传入 --size 42。", "option"),
-    ("Print batch_size.", "输出 batch_size。", "输出 batch_count。", "identifier"),
-    ("Do not delete the file.", "不要删除该文件。", "删除该文件。", "negation"),
-    ("You don't have to close the window.", "你不必关闭窗口。", "你不能关闭窗口。", "modality"),
-    (
-        "This works only if the input is sorted.",
-        "只有输入有序时才可行。",
-        "输入有序就可行。",
-        "only_if",
-    ),
-    (
-        "It works if and only if both hold.",
-        "当且仅当两者都成立时才可行。",
-        "只要两者都成立就可行。",
-        "iff",
-    ),
-    ("Compute P(A | B).", "计算 P(A|B)。", "计算 P(B|A)。", "conditional"),
-    ("Use x_i + x_j.", "用 x_i + x_j。", "用 x_i + x_i。", "subscript"),
-    ("Subtract x - y.", "计算 x - y。", "计算 y - x。", "expression"),
-    (
-        "Consider e to the negative x squared.",
-        "考虑 e^(-x²)。",
-        "考虑 e 乘以负 x 的平方。",
-        "power",
-    ),
-    ("Use O(n log n).", "使用 O(n log n)。", "使用 O(n²)。", "complexity"),
-    ("When n is zero.", "当 n 为零时。", "当 m 为零时。", "variable"),
-]
+from scripts.verify_translation import PAIRS
 
 
 class SemanticChecks(unittest.TestCase):
@@ -78,7 +35,7 @@ class SemanticChecks(unittest.TestCase):
         cues = [Cue(0, 4500, "P(A|B) = P(A∩B)/P(B).")]
         with (
             TemporaryDirectory() as tmp,
-            patch("lecturedub_zh.translate._engine", side_effect=AssertionError),
+            patch("lecturedub_zh.translate.Translator", side_effect=AssertionError),
         ):
             result, _ = _load(cues, {}, Path(tmp))
         self.assertEqual(result[0].text, "P(A|B) = P(A∩B)/P(B)。")
@@ -104,10 +61,98 @@ class SemanticChecks(unittest.TestCase):
         for text in ("<x1/><x0/>", "<x0/><x0/>", "<x0/>", "<x1/>", "<x0/><x1/><x2/>"):
             self.assertIsNone(_restore(text, saved))
         model = Mock()
-        model.create_chat_completion.side_effect = [
-            {"choices": [{"finish_reason": "stop", "message": {"content": x}}]}
-            for x in ("运行 python3 train.py --size 42。", "运行 python3 <x0/> <x1/> 42。")
+        model.generate.side_effect = [
+            "运行 python3 train.py --size 42。",
+            "运行 python3 <x0/> <x1/> 42。",
         ]
         repaired = _infer(model, source, {}, None, 7)
         self.assertEqual(repaired["text"], "运行 python3 train.py --seed 42。")
         self.assertFalse(repaired["notes"])
+
+    def test_closed_statements_keep_display_and_pronunciation_without_mt(self):
+        from lecturedub_zh.language import spoken
+
+        examples = [
+            (
+                "x squared plus y squared equals r squared.",
+                "x^2 + y^2 等于 r^2。",
+                "x 的平方加 y 的平方等于 r 的平方。",
+            ),
+            ("f of x times g of y.", "f(x) × g(y)。", "f x 乘以 g y。"),
+            ("P of A given B.", "P(A|B)。", "在 B 条件下，A 的概率。"),
+            ("log base 2 of q sub i.", "log_2(q_i)。", "以二为底，q 下标 i 的对数。"),
+            ("Big O of n squared.", "O(n^2)。", "大 O，n 的平方。"),
+            ("two to the power twenty-one.", "2^21。", "二的二十一次方。"),
+            ("x to the negative one half.", "x^(-1/2)。", "x 的幂，指数是负二分之一。"),
+            ("two to the negative 10.", "2^(-10)。", "二的负十次方。"),
+            ("sigma squared.", "σ^2。", "西格玛的平方。"),
+        ]
+        model = Mock()
+        for src, text, speech in examples:
+            with self.subTest(source=src):
+                result = _infer(model, src, {}, None, 4)
+                self.assertEqual(result["text"], text)
+                self.assertEqual(result["notes"], [])
+                self.assertEqual(spoken(text), speech)
+        model.generate.assert_not_called()
+        model.source_loss.assert_not_called()
+
+    def test_unknown_scope_remains_open_and_auditable(self):
+        from lecturedub_zh.language import spoken
+
+        for text in (
+            "log base 2 of 1 divided by p.",
+            "log base 2 of 3 to the fifth.",
+            "f of x squared.",
+            "e to the negative x squared plus y squared.",
+            "x divided by sigma squared.",
+            "Two to the power one hundred and one.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_source_text(text), text)
+                self.assertIn("scope", {r["code"] for r in audit(text, "有待核查。")})
+        code = "Use \x60x squared\x60 in test.py."
+        self.assertEqual(_source_text(code), code)
+        self.assertEqual(spoken("theta.py"), "theta 点 P Y。")
+        self.assertIn("西塔", spoken("sin(theta)"))
+        self.assertIn("下标", spoken(_source_text("q sub i")))
+
+    def test_embedded_examples_keep_spacing_punctuation_and_spelling(self):
+        from lecturedub_zh.language import spoken
+        from lecturedub_zh.subtitles import compact, import_subtitles
+        from lecturedub_zh.translate import _fraction_hints, _powers, _render_math, terms_for
+
+        code = '\x60print("<i>  one half &amp; x^2")\x60'
+        source = f"Run {code} with a-half.py --a-half /a-half/a-half.txt."
+        self.assertEqual(_source_text(source), source)
+        self.assertEqual(_fraction_hints(source), {})
+        self.assertEqual(_powers(source), {})
+        self.assertEqual(compact(source), source)
+        self.assertNotIn("one", terms_for(source, {"one": "一"}))
+        subtitles = f"1\n00:00:00,000 --> 00:00:03,000\n{source}\n"
+        self.assertEqual(import_subtitles(subtitles, 3000)[0].text, source)
+        self.assertIn("双引号", spoken(code))
+        self.assertNotIn("平方", spoken(code))
+        self.assertIn("脱字符", spoken(code))
+        self.assertEqual(_render_math("One third.", "\x60三分之一\x60"), "\x60三分之一\x60")
+        text = "Consider e to the negative x squared."
+        self.assertEqual(terms_for(_source_text(text), {}), {"e^(-x^2)": "e^(-x^2)"})
+        self.assertEqual(_render_math(text, "看 e^(-x^2)"), "看 e^(-x^2)")
+        self.assertEqual(_render_math("x squared", "看 x^2+y"), "看 x^2+y")
+        self.assertEqual(_source_text("A third of them."), "1/3 of them.")
+
+    def test_operator_changes_and_longer_power_prefixes_are_not_equivalent(self):
+        for src, good, wrong in [
+            ("x squared", "x 的二次方", "x^20"),
+            ("x - y", "x 减去 y", "x 加 y"),
+            ("f of x times g of y.", "f(x) × g(y)。", "f(x) - g(y)。"),
+            ("x + 2", "x 加上 2", "x+20"),
+            ("log base 2 of q sub i", "log_2(q_i)", "log_3(q_i)"),
+            ("1e3", "1e3", "1e-3"),
+        ]:
+            with self.subTest(src=src):
+                self.assertFalse(audit(_source_text(src), good))
+                self.assertTrue(audit(_source_text(src), wrong))
+        source = "It is not going to necessarily run at all."
+        self.assertTrue(audit(source, "未必就会完全跑不起来。"))
+        self.assertFalse(audit(source, "它未必能运行。"))

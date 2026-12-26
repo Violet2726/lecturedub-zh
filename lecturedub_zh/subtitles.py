@@ -8,6 +8,7 @@ from html import unescape
 from pathlib import Path
 
 from .common import DubError
+from .notation import prose
 
 
 @dataclass(frozen=True)
@@ -51,11 +52,15 @@ def parse_time(value: str):
     return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(ms.ljust(3, "0"))
 
 
-def compact(text: str):
+def _compact(text: str):
     text = re.sub(r"</?(?:[ibu]|font(?:\s+[^>]*)?)>", "", text, flags=re.I)
     text = re.sub(r"\{\\[^}]*\}", "", text)
     text = re.sub(r"(?<=[\u3400-\u9fff，。；：？！、])\s+(?=[\u3400-\u9fff])", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text)
+
+
+def compact(text: str):
+    return prose(text, _compact).strip()
 
 
 def parse_srt(data: str, duration: int) -> list[Cue]:
@@ -275,10 +280,13 @@ def import_subtitles(data: str, duration: int) -> list[Cue]:
         line = " ".join(lines[1:])
         # Do not remove '<', '>' or angle brackets used in programming lessons.
         if vtt:
-            line = re.sub(
-                r"</?(?:c(?:\.[\w.-]+)?|v|lang|ruby|rt)(?:\s+[^>]*)?>|<[\d:.]+>", "", line
+            line = prose(
+                line,
+                lambda s: re.sub(
+                    r"</?(?:c(?:\.[\w.-]+)?|v|lang|ruby|rt)(?:\s+[^>]*)?>|<[\d:.]+>", "", s
+                ),
             )
-        line = compact(unescape(line))
+        line = compact(prose(line, unescape))
         if re.fullmatch(r"(?:\[[^\]]+\]|\([^)]*\)|[♪♫\s]+)", line) and re.search(
             r"(?i)\b(?:applause|laughter|music|silence|cheering|laughs|sighs)\b|[♪♫]", line
         ):

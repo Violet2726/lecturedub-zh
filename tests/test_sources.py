@@ -91,7 +91,7 @@ and y &gt; 0.
             job = Job(cfg)
             with (
                 patch("lecturedub_zh.recognize._recognize", side_effect=AssertionError),
-                patch("lecturedub_zh.translate._engine", side_effect=AssertionError),
+                patch("lecturedub_zh.translate.Translator", side_effect=AssertionError),
             ):
                 self.assertEqual(asr(job)["generated"], 0)
                 self.assertEqual(translate(job)["generated"], 0)
@@ -110,3 +110,177 @@ and y &gt; 0.
                 with self.assertRaisesRegex(DubError, "同时被修改"):
                     translate(job)
                 self.assertEqual(job.zh.read_text(), manual)
+
+
+class AcousticWindows(unittest.TestCase):
+    def test_cover_every_sample_and_respect_long_and_short_inputs(self):
+        import numpy as np
+        from lecturedub_zh.recognize import _windows, RATE
+
+        for size in [1, RATE, 29 * RATE + 15981, 30 * RATE, 75 * RATE + 37, 361 * RATE + 1]:
+            x = np.zeros(size, "float32")
+            spans = list(_windows(x))
+            self.assertEqual((spans[0][0], spans[-1][1]), (0, len(x)))
+            self.assertTrue(all(b == c for (_, b), (c, _) in zip(spans, spans[1:])))
+            self.assertTrue(all(0 < b - a <= 30 * RATE for a, b in spans))
+        raw = np.full(RATE * 75, 0.08, "float32")
+        raw[RATE * 23 : RATE * 24] = 0
+        cuts = list(_windows(raw))
+        self.assertTrue(23 < cuts[0][1] / RATE < 24)
+
+    def test_unspoken_edges_or_repetitions_cannot_pass(self):
+        import numpy as np
+        from types import SimpleNamespace as Obj
+        from lecturedub_zh.recognize import _uncertain, RATE
+
+        window = np.zeros(6 * RATE, dtype="float32")
+        window[RATE : 5 * RATE] = 0.2
+        seg = Obj(
+            seek=2040,
+            text="Hello, Python.",
+            words=[Obj(start=21.4, end=25.4)],
+            avg_logprob=-0.1,
+            no_speech_prob=0.01,
+            compression_ratio=1.0,
+            tokens=[1, 2],
+        )
+        self.assertFalse(_uncertain(seg, window))
+        for issue in [
+            dict(avg_logprob=float("nan")),
+            dict(no_speech_prob=0.61),
+            dict(avg_logprob=-1.1),
+            dict(compression_ratio=3.6),
+            dict(tokens=[1] * 445),
+            dict(words=[]),
+            dict(words=[Obj(start=22.5, end=25.4)]),
+            dict(words=[Obj(start=21.4, end=24.4)]),
+            dict(words=[Obj(start=21.4, end=26.4)]),
+            dict(words=[Obj(start=21.4, end=26.54)]),
+        ]:
+            self.assertTrue(_uncertain(Obj(**{**vars(seg), **issue}), window))
+
+    def test_rescan_owns_only_its_interval_and_keeps_the_rest_in_order(self):
+        import numpy as np
+        from unittest.mock import Mock
+        from types import SimpleNamespace as Obj
+        from lecturedub_zh.recognize import _batch, RATE
+
+        pcm = np.zeros(48 * RATE, dtype="float32")
+        pcm[26 * RATE : 27 * RATE] = 0.1
+        pipeline = Mock()
+        window = [
+            Obj(seek=0, text="No, no, no.", words=[], no_speech_prob=0.9),
+            Obj(
+                seek=2400,
+                text="Second.",
+                words=[Obj(word=" Second.", start=26, end=27)],
+                no_speech_prob=0.01,
+                avg_logprob=-0.1,
+                compression_ratio=1,
+                tokens=[2],
+            ),
+        ]
+        pipeline.transcribe.return_value = (iter(window), None)
+        decoded = [
+            dict(start=22500, end=23500, text="First."),
+            dict(start=26000, end=27000, text="Second."),
+        ]
+        with (
+            patch.dict(
+                "sys.modules",
+                {"faster_whisper": Obj(BatchedInferencePipeline=lambda model: pipeline)},
+            ),
+            patch("lecturedub_zh.recognize._decode", return_value=decoded) as recovery,
+        ):
+            words, rescans = _batch(object(), pcm, [(0, 24 * RATE), (24 * RATE, 48 * RATE)], pcm)
+        self.assertEqual(words, decoded)
+        self.assertEqual(rescans, [[0, 24000]])
+        self.assertEqual(recovery.call_args.args[-2:], (0, 28 * RATE))
+        self.assertTrue(pipeline.transcribe.call_args.kwargs["word_timestamps"])
+        self.assertTrue(pipeline.transcribe.call_args.kwargs["without_timestamps"])
+
+
+class SubtitleTiming(unittest.TestCase):
+    def test_unique_verbatim_match_required(self):
+        from lecturedub_zh.recognize import _matched_times
+
+        cues = [Cue(200, 700, "Open the file."), Cue(900, 2200, "Now press Enter.")]
+        words = [
+            dict(text=t, start=200 + i * 300, end=435 + i * 300)
+            for i, t in enumerate("Open the file now press Enter".split())
+        ]
+        matched = _matched_times(cues, words, 0, 4000)
+        self.assertEqual([q.text for q in matched], [q.text for q in cues])
+        self.assertEqual(matched[1].start, 1060)
+        self.assertIsNone(_matched_times(cues, words[:4] + words[5:], 0, 4000))
+        self.assertIsNone(_matched_times(cues, words + words, 0, 4000))
+        self.assertIsNone(_matched_times(cues, words, 900, 4000))
+        wrong = [dict(x) for x in words]
+        wrong[0]["text"] = "Delete"
+        self.assertIsNone(_matched_times(cues, wrong, 0, 4000))
+
+    def test_expanded_tail_repairs_once_and_local_edits_win(self):
+        import numpy as np
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            supplied = [Cue(100, 6000, "Open the file."), Cue(6000, 8900, "Now press Enter.")]
+            job = Job(
+                dict(
+                    input="example",
+                    run=tmp,
+                    output=tmp,
+                    media=dict(duration=9000),
+                    english=[q.json() for q in supplied],
+                    chinese=None,
+                )
+            )
+            x = np.zeros(9 * 16000, "float32")
+            x[3200:31000] = 0.15
+            sf.write(job.asr_wav, x, 16000)
+            words = [
+                dict(text=t, start=200 + i * 300, end=435 + i * 300)
+                for i, t in enumerate("Open the file now press Enter".split())
+            ]
+            with (
+                patch("lecturedub_zh.recognize._decode", return_value=words) as recover,
+                patch("lecturedub_zh.recognize.speech.model") as loaded,
+            ):
+                stats = asr(job)
+                self.assertEqual(stats["timing"][1]["before_ms"], [6000, 8900])
+                self.assertEqual(stats["timing"][1]["after_ms"], [1060, 2030])
+                updated = read_srt(job.en, job.duration)
+                self.assertEqual([q.text for q in updated], [q.text for q in supplied])
+                self.assertEqual(updated[1].start, 1060)
+                self.assertTrue(asr(job)["cached"])
+                self.assertEqual(job.cfg["english"], [q.json() for q in supplied])
+                manual = [updated[0], Cue(1190, 2200, "Then press Enter.")]
+                job.en.write_text(srt(manual))
+                self.assertEqual(asr(job)["timing"], [])
+                self.assertEqual(read_srt(job.en, job.duration), manual)
+                recover.assert_called_once()
+                loaded.assert_called_once()
+
+    def test_good_track_or_all_silence_never_needs_an_asr_model(self):
+        import numpy as np
+        import soundfile as sf
+
+        for signal in (0.0, 0.075):
+            with tempfile.TemporaryDirectory() as tmp:
+                supplied = [Cue(100, 2300, "We have the correct text.")]
+                job = Job(
+                    dict(
+                        input="test",
+                        run=tmp,
+                        output=tmp,
+                        media=dict(duration=3000),
+                        english=[c.json() for c in supplied],
+                    )
+                )
+                sf.write(job.asr_wav, np.full(48000, signal, dtype="float32"), 16000)
+                with patch("lecturedub_zh.recognize.speech.model", side_effect=AssertionError):
+                    result = asr(job)
+                self.assertEqual(read_srt(job.en, job.duration), supplied)
+                self.assertEqual(bool(result["timing"]), not signal)
+                if not signal:
+                    self.assertIsNone(result["timing"][0]["after_ms"])

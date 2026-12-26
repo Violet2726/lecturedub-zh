@@ -65,6 +65,7 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 <div class="split"><b id="position"></b><span id="feedback" class="status"></span></div>
 <div lang="en" id="en" dir="auto"></div>
 <div id="evidence" hidden></div>
+<div id="originalTime" class="small" hidden></div>
 <div class="split"><label for="editor" class="small">中文字幕</label><button id="reset" class="link">还原本句</button></div>
 <textarea id="editor" rows="2" spellcheck="false"></textarea>
 <div class="row timing">
@@ -187,6 +188,13 @@ function display(reveal = false) {
    body.textContent = "原文线索　" + fact.expected + "\n译文线索　" + (fact.observed || "未找到对应内容");
    proof.append(head, body);
  }
+ const checked = $("originalTime");
+ checked.hidden = !r.timing.length;
+ checked.textContent = r.timing.map(x => {
+   const span = t => t.map(clock).join(" – ");
+   return "英文第 " + x.index + " 条　" + span(x.before_ms) +
+     (x.after_ms ? " 已按原声校准为 " + span(x.after_ms) : " 未确认对应人声，保留原时段");
+ }).join(" · ");
  $("script").textContent = (draft ? "预计朗读　" : "合成朗读　") + r.spoken;
  $("heard").textContent = r.heard ? "机器回听　" + r.heard : "";
  updateTime(); controls(); mark(reveal);

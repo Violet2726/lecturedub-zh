@@ -6,7 +6,7 @@ from collections import Counter
 from functools import lru_cache
 import re
 
-from .notation import UNITS, number, technical_spans
+from .notation import CARDINAL, UNITS, arithmetic, formulas, number, technical_spans, verbal_math
 
 
 # Longest phrases win. The same relation may swap operands in a fluent translation.
@@ -64,7 +64,6 @@ _RELATION = re.compile(
     ),
     re.I,
 )
-CARDINAL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 _CARD = {word: number(str(i)) for i, word in enumerate(CARDINAL)}
 _CN = r"零〇一二两三四五六七八九十百千万亿"
 _VALUE = rf"(?:\d+\s*/\s*\d+|[{_CN}]+分之[{_CN}]+|[-−]?\d+(?:\.\d+)?|负?[{_CN}]+(?:点[{_CN}]+)?|{'|'.join(CARDINAL)}|[A-Za-zα-ω])"
@@ -145,6 +144,13 @@ def _tight(text):
     return re.sub(r"\s+", "", text).replace("−", "-").replace("％", "%")
 
 
+def _math_key(text):
+    """Compare rendered operator/operand sequences rather than character prefixes."""
+    text = _tight(text).replace("的二次方", "的平方").replace("的三次方", "的立方")
+    text = re.sub("的(?=平方|立方)", "", text)
+    return text.replace("减去", "减").replace("加上", "加").replace("圆周率", "派")
+
+
 def _without_literals(text, spans, *, quantities=False):
     pieces = []
     start = 0
@@ -194,6 +200,7 @@ def audit(source, target):
                 )
             )
 
+    source = arithmetic(source.strip().rstrip(".")) or source
     src, dst = technical_spans(source), technical_spans(target)
     literals = Counter((s.kind, s.text.strip("`")) for s in dst if s.kind in _KEYS)
     for span in src:
@@ -217,7 +224,8 @@ def audit(source, target):
     en = _without_literals(source, src)
     zh = _without_literals(target, dst)
     compact = _tight(zh)
-    target_readings = {_tight(span.reading) for span in dst}
+    target_readings = {_math_key(span.reading) for span in dst}
+    target_math = _math_key(formulas(zh)) if any(s.kind == "formula" for s in src) else ""
     # Unit symbols, identifiers and command switches are not free variables.
     exposed = _without_literals(source, src, quantities=True)
     for var in dict.fromkeys(
@@ -230,6 +238,28 @@ def audit(source, target):
         "没|不|未|非|无|别|莫|勿|难以|免|严禁|禁止|≠|!=", zh
     ):
         add("negation", "否定含义需核对", neg[0], zh[:80])
+    # Compare the scope of a negated modal with the polarity of its predicate.
+    # Non-necessity, for example, cannot license negating the predicate again.
+    modal = re.search(
+        r"\b(?:not|\w+n['’]t)\b(?:\s+\w+){0,3}\s+necessarily\b|"
+        r"\b(?:need not|not required to|don['’]t have to|do not have to)\b",
+        negated,
+        re.I,
+    )
+    if modal:
+        clause = re.split(r"[,.;!?]", negated[modal.end() :], maxsplit=1)[0]
+        zh_modal = re.search("不一定|未必|不见得|并非一定|不必|无需|不需要|没必要", zh)
+        if zh_modal:
+            predicate = re.split("[，。；！？,.;!?]", zh[zh_modal.end() :], maxsplit=1)[0]
+            if re.search(
+                r"\b(?:not|never|without|\w+n['’]t)\b", clause, re.I
+            ) is None and re.search("不能|不会|没有|不再|无法|不起|不成", predicate):
+                add(
+                    "polarity",
+                    "情态词后的否定范围需核对",
+                    modal[0] + clause,
+                    zh_modal[0] + predicate,
+                )
     for span in src:
         if (
             re.fullmatch(r"[-−]\d+(?:\.\d+)?", span.text)
@@ -269,35 +299,32 @@ def audit(source, target):
                 candidates.extend(s + distance + "/" + time for s in amounts)
         if not any(s in compact for s in candidates):
             add("unit", "数值与单位需核对", m[0], zh[:80])
-    if scope := re.search(
-        r"\bnegative\s+(?:[a-z]|\d+|" + "|".join(CARDINAL) + r")\s+(?:squared|cubed)\b"
-        r"|\bto the (?:power (?:of )?)?[^,.?!]{1,32}\b(?:divided by|over)\b",
-        en,
-        re.I,
-    ):
-        add("scope", "口述幂次或负号范围有歧义", scope[0], zh[:80])
+    _, ambiguous = verbal_math(en)
+    if ambiguous:
+        add("scope", "口述幂次或负号范围有歧义", ambiguous[0], zh[:80])
     for span in src:
         value = _tight(span.text)
         if (
             span.kind == "scientific"
-            and _tight(span.reading) not in target_readings
-            and _tight(span.reading) not in compact
+            and _math_key(span.reading) not in target_readings
+            and _math_key(span.reading) not in _math_key(compact)
         ):
             add("scientific", "科学计数法需核对", span.text, zh[:80])
-        if (
-            span.kind != "formula"
-            or value in compact
-            or _tight(span.reading) in compact
-            or _tight(span.reading) in target_readings
+        if span.kind != "formula":
+            continue
+        reading = _math_key(span.reading)
+        if reading in target_readings or re.search(
+            rf"(?<![{_CN}点\d])" + re.escape(reading) + rf"(?![{_CN}点\d])", target_math
         ):
             continue
         if re.search(r"\b(?:P|Pr)\(.*\|", value):
             add("conditional", "条件概率方向需核对", span.text, zh[:80])
         elif re.search(r"\b[fgh]\(", value):
-            if not all(token in compact for token in re.findall(r"\b[fgh]\([^()]+\)", value)):
-                add("function", "函数与实参需核对", span.text, zh[:80])
-        elif re.search(r"\^\(|\^\{|[⁻⁺][⁰¹²³⁴⁵⁶⁷⁸⁹]|-.*(?:\^|[²³])", value):
+            add("function", "函数与实参需核对", span.text, zh[:80])
+        elif re.search(r"\^|[⁰¹²³⁴⁵⁶⁷⁸⁹]", value):
             add("power", "指数范围需核对", span.text, zh[:80])
+        elif "log_" in value:
+            add("logarithm", "对数底数与实参需核对", span.text, zh[:80])
         elif re.search(r"_[a-zA-Z0-9{]|[₀-₉]", value):
             if any(
                 part not in compact
@@ -306,9 +333,8 @@ def audit(source, target):
                 add("subscript", "下标需核对", span.text, zh[:80])
         elif re.search(r"\bO\(", value):
             add("complexity", "复杂度记号需核对", span.text, zh[:80])
-        elif re.search(r"[+\-×÷*/]", value) and not re.fullmatch(r"-?\d+(?:[./]\d+)?", value):
-            if any(s.kind == "formula" and re.search(r"[+\-−×÷*/]", s.text) for s in dst):
-                add("expression", "运算顺序需核对", span.text, zh[:80])
+        elif re.search(r"[+\-×÷*/]", value) and not re.fullmatch(r"[-+]?\d+(?:[./]\d+)?", value):
+            add("expression", "运算顺序需核对", span.text, zh[:80])
     if re.search(
         r"\b(?:not required to|need not|do not have to|don['’]t have to)\b", en, re.I
     ) and (

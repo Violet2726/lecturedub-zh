@@ -54,8 +54,16 @@ def main():
             from .review import publish_review
 
             publish_review(job, stage)
-        data["worker_peak_rss_mib"] = round(
-            resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1
+        worker = resource.getrusage(resource.RUSAGE_SELF)
+        children = resource.getrusage(resource.RUSAGE_CHILDREN)
+        data.update(
+            worker_peak_rss_mib=round(worker.ru_maxrss / 1024, 1),
+            child_peak_rss_mib=round(children.ru_maxrss / 1024, 1),
+            major_faults=worker.ru_majflt + children.ru_majflt,
+            # Linux accounts block I/O in 512-byte units. Cached reads do not
+            # count here, nor does this measure the Windows host's disk traffic.
+            block_read_mib=round((worker.ru_inblock + children.ru_inblock) / 2048, 2),
+            block_write_mib=round((worker.ru_oublock + children.ru_oublock) / 2048, 2),
         )
         write(result, data)
     except KeyboardInterrupt:

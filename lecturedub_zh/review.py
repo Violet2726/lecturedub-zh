@@ -64,11 +64,30 @@ def _draft(job):
     return dict(video_ms=job.duration, count=len(rows), lines=rows)
 
 
+def _source_timing(job, report):
+    checks = read(job.run / "asr.json", {}).get("timing")
+    if not checks:
+        return
+    from .subtitles import Cue, overlaps
+
+    intervals = [Cue(*(r["after_ms"] or r["before_ms"]), "") for r in checks]
+    lines = report["lines"]
+    targets = [Cue(r["start"], r["end"], r["chinese"]) for r in lines]
+    for row, ids in zip(lines, overlaps(targets, intervals), strict=True):
+        if ids:
+            row["source_timing"] = [checks[i] for i in ids]
+            if any(not checks[i]["after_ms"] for i in ids):
+                row["notes"].append("英文字幕时段内未检测到人声，请核对时间")
+    report["review"] = [r["index"] for r in lines if r["notes"]]
+    report["source_timing"] = checks
+
+
 def publish_review(job, stage):
     # Keep the last finished report intact until mux succeeds. A draft can play
     # only the source audio or the current timeline, never a previous MP4.
     report = _draft(job) if stage == "translate" else read(job.run / "review.json")
     job.ensure_current()
+    _source_timing(job, report)
     if stage == "mux":
         from .captions import paired
         from .subtitles import read_srt
@@ -120,6 +139,7 @@ def make_page(job: Job, report, stage):
                 "zh": row["chinese"],
                 "flags": row["notes"],
                 "evidence": row.get("translation_checks", []),
+                "timing": row.get("source_timing", []),
                 "spoken": row["spoken"],
                 "heard": row["qc"].get("transcript", ""),
                 "suspect": row["qc"].get("suspect", False),

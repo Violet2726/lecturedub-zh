@@ -35,8 +35,8 @@ LABELS = {
     "extract": "提取音频",
     "separate": "人声分离",
     "asr": "英语识别",
-    "translate": "翻译",
     "reference": "选择音色参考",
+    "translate": "翻译",
     "tts": "中文克隆配音",
     "check": "配音回听识别",
     "retry": "疑难句重读",
@@ -52,7 +52,9 @@ def parser():
     )
     p.add_argument("input", type=Path, help="本地英文视频，或包含一组未加密 .m4s 音视频轨的目录")
     p.add_argument("-o", "--output", type=Path, help="任务目录，默认 jobs/文件名-内容哈希")
-    p.add_argument("--english", type=Path, help="优先导入英文 SRT 或 VTT，跳过识别")
+    p.add_argument(
+        "--english", type=Path, help="导入英文 SRT 或 VTT，跳过全片识别，仅核查人声缺失的时间段"
+    )
     p.add_argument("--chinese", type=Path, help="导入已有中文 SRT 或 VTT，跳过翻译")
     p.add_argument("--no-separate", action="store_true", help="干声录音直接识别，不保留背景声")
     p.add_argument("--reference", type=Path, help="另选一段经授权的干净参考音频，建议 4–8 秒")
@@ -187,8 +189,10 @@ def finalize_config(args):
 def choose_device(stage, job):
     if stage in ("tts", "retry") or (stage == "separate" and not job.cfg.get("no_separate")):
         return "cuda", False
-    if (stage == "asr" and job.cfg.get("english")) or (
-        stage == "translate" and job.cfg.get("chinese")
+    if (
+        stage in ("asr", "translate")
+        and job.cfg.get("chinese")
+        and (stage == "translate" or job.cfg.get("english"))
     ):
         return None, False
     if stage == "translate":
@@ -208,6 +212,7 @@ def child(stage, job, gpu, device=None):
     before = gpu.used()
     peak = before
     samples = utilization = utilization_count = 0
+    hottest = None
     t0 = time.monotonic()
     wall0 = time.time()
     cpu0 = os.times()
@@ -240,6 +245,10 @@ def child(stage, job, gpu, device=None):
             if active is not None:
                 utilization += active
                 utilization_count += 1
+            if samples % 10 == 0:
+                temperature = gpu.temperature()
+                if temperature is not None:
+                    hottest = max(hottest or 0, temperature)
             value = gpu.used()
             if value is not None:
                 peak = value if peak is None else max(peak, value)
@@ -270,6 +279,7 @@ def child(stage, job, gpu, device=None):
         after_mib=gpu.used(),
         samples=samples,
         gpu_util_mean_pct=round(utilization / utilization_count, 1) if utilization_count else None,
+        gpu_temperature_max_c=hottest,
         cpu_seconds=round(cpu_s, 3),
         mean_cpu_cores=round(cpu_s / max(0.001, time.monotonic() - t0), 3),
         returncode=proc.returncode,

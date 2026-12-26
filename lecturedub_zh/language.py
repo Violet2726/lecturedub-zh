@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .common import DubError
-from .notation import _DIGITS, formulas, number, technical_spans
+from .notation import _DIGITS, formulas, number, technical_spans, prose
 
 _HAN = r"\u3400-\u9fff"
 
@@ -55,8 +55,7 @@ def _pronounce_terms(text, readings):
     )
 
 
-def spoken(text, readings=None):
-    """Create the exact TTS script without changing the visible cue."""
+def _prepare(text, readings):
     text = _pronounce_terms(text, readings)
     text = re.sub(r"[「」『』“”\"《》]", "", text)
     text = re.sub(r"(?<![A-Za-z0-9_])C\+\+(?!\+)", "C plus plus", text)
@@ -75,7 +74,12 @@ def spoken(text, readings=None):
         lambda m: "".join(_DIGITS[int(c)] for c in m[1]) + "年",
         text,
     )
-    text = formulas(text)
+    return text
+
+
+def spoken(text, readings=None):
+    """Create the exact TTS script without changing the visible cue."""
+    text = formulas(prose(text, lambda s: _prepare(s, readings)))
     text = re.sub(r"(?i)(?<![a-zA-Z0-9_])(python|pip)([23])\b", r"\1 \2", text)
     text = re.sub(r"([A-Za-z0-9])\.(?=[A-Za-z])", r"\1 点 ", text)
     text = re.sub(

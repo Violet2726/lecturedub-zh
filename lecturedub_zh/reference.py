@@ -153,6 +153,14 @@ def reference(job: Job):
     else:
         cues = [Cue(**x) for x in read(job.cache / "asr.json")["original"]]
         start, end, text = _pick(job, cues)
+    if job.cfg.get("stop_after") == "translate":
+        # A transcript preview needs the speaker's pace, not a WAV. The source
+        # may even be a silent video with a supplied English script.
+        return dict(
+            summary="已确定参考区间，暂不提取音色",
+            cached=False,
+            reference=dict(start=start, end=end, text=text, external=bool(custom)),
+        )
     x = reference_samples(src, start, end)
     with atomic(job.reference) as tmp:
         sf.write(tmp, x, RATE, subtype="PCM_16")

@@ -206,13 +206,15 @@ class Reuse(unittest.TestCase):
         en = [Cue(0, 3000, "One."), Cue(3000, 6000, "Two."), Cue(6000, 9000, "Three.")]
         self.job.en.write_text(srt(en))
 
-        def fake(engine, text, terms, context, seconds):
+        def fake(engine, text, terms, context, seconds, *, pace, contextual):
             if text == "Two." and fail:
                 raise RuntimeError("deliberate interrupt")
             return {"text": text + "译文", "notes": []}
 
         with (
-            mock.patch("lecturedub_zh.translate._engine", return_value=object()),
+            mock.patch(
+                "lecturedub_zh.translate.Translator", return_value=mock.Mock(calls=0, scored=0)
+            ),
             mock.patch("lecturedub_zh.translate._infer", side_effect=fake),
             mock.patch("lecturedub_zh.translate._group_candidate", return_value=None) as group,
         ):

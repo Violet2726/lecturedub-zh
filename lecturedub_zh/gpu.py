@@ -37,6 +37,13 @@ class Gpu:
                 return int(rates[0])
         return None
 
+    def temperature(self):
+        value = ct.c_uint()
+        if self.lib and hasattr(self.lib, "nvmlDeviceGetTemperature"):
+            if not self.lib.nvmlDeviceGetTemperature(self.handle, 0, ct.byref(value)):
+                return value.value
+        return None
+
     def used(self):
         if self.lib:
             m = Memory()
