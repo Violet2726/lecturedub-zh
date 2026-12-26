@@ -1,28 +1,129 @@
-"""Self-contained, serverless companion for the finished video and subtitles."""
+"""Time-linked bilingual evidence, published only for the matching media."""
 
 import json
 from pathlib import Path
 
-from .common import Job, read, write_text
+from .common import DubError, Job, digest, read, sha, write, write_text
+from .language import reading_notes, spoken
+from .translate import translation_notes
 
 
-def make_page(job: Job):
-    report = read(job.path / "review.json")
+def annotate(item, english, glossary, info=None):
+    """The same checks run on text before synthesis and on the chosen recording."""
+    notes, evidence = translation_notes(english, item["text"], glossary)
+    qc = item.get("qc") or {}
+    notes.extend(reading_notes(item["text"], item["spoken"], qc.get("transcript", "")))
+    row = dict(
+        index=item["index"],
+        start=item["start"],
+        end=item["end"],
+        english=english,
+        translation_checks=evidence,
+        chinese=item["text"],
+        spoken=item["spoken"],
+        qc=qc,
+        notes=notes,
+    )
+    if info is None:
+        return row
+    if qc.get("limit"):
+        notes.append("达到生成上限")
+    if qc.get("critical"):
+        notes.extend(qc["critical"])
+    elif qc.get("suspect"):
+        notes.append("回听文字差异较大")
+    if qc.get("pitch_deviation_st", 0) > 5.5:
+        notes.append("音高与原声差距较大")
+    if info["speed"] > 1.45:
+        notes.append("语速偏快")
+    if item["end"] - item["start"] - info["fitted_ms"] > 1250:
+        notes.append("句尾留白较长")
+    return dict(
+        **row,
+        take=item["take"],
+        raw_key=item["key"],
+        **{
+            k: info[k]
+            for k in ("raw_ms", "fitted_ms", "speed", "pause_removed_ms", "pause_added_ms")
+        },
+        speech_end=item["start"] + info["fitted_ms"],
+    )
+
+
+def _draft(job):
+    from .captions import paired
+    from .subtitles import read_srt
+
+    en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
+    rows = []
+    for cue, page in zip(zh, paired(zh, en), strict=True):
+        item = dict(
+            index=page.index, **cue.json(), spoken=spoken(cue.text, job.cfg.get("readings"))
+        )
+        rows.append(annotate(item, page.en, job.cfg.get("glossary", {})))
+    return dict(video_ms=job.duration, count=len(rows), lines=rows)
+
+
+def publish_review(job, stage):
+    # Keep the last finished report intact until mux succeeds. A draft can play
+    # only the source audio or the current timeline, never a previous MP4.
+    report = _draft(job) if stage == "translate" else read(job.run / "review.json")
+    job.ensure_current()
+    if stage == "mux":
+        from .captions import paired
+        from .subtitles import read_srt
+
+        en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
+        expected = [(p.start, p.end, p.en, p.zh) for p in paired(zh, en)]
+        recorded = [(r["start"], r["end"], r["english"], r["chinese"]) for r in report["lines"]]
+        if recorded != expected:
+            raise DubError("当前字幕与复核记录不同，请重新运行。", kind="conflict")
+        report["files"] = {
+            "en.srt": sha(job.en),
+            "zh.srt": sha(job.zh),
+            "dubbed.mp4": read(job.cache / "mux.json")["file"]["sha256"],
+            ".cache/mandarin.wav": read(job.cache / "alignment.json")["file"]["sha256"],
+        }
+        report.pop("digest", None)
+        report["digest"] = digest(report)
+        write(job.path / "review.json", report)
+    make_page(job, report, stage)
+
+
+def checked_report(folder, *, timeline=False):
+    report = read(folder / "review.json", {})
+    checksum = report.pop("digest", None)
+    if not report.get("lines") or checksum != digest(report):
+        raise DubError("成片复核记录不完整，请先重新执行配音。", kind="cache")
+    files = report["files"]
+    paths = ["en.srt", "zh.srt", "dubbed.mp4"]
+    if timeline:
+        paths.append(".cache/mandarin.wav")
+    for name in paths:
+        path = folder / name
+        if not path.is_file() or path.is_symlink() or sha(path) != files.get(name):
+            raise DubError(f"{name} 与成片复核记录不符，请先重新执行配音。", kind="conflict")
+    return report
+
+
+def make_page(job: Job, report, stage):
     data = {
         "name": job.source.name,
         "length": job.duration,
+        "stage": stage,
         "rows": [
             {
                 "a": row["start"],
                 "b": row["end"],
-                "end": row["speech_end"],
+                "end": row.get("speech_end", row["end"]),
                 "en": row["english"],
                 "zh": row["chinese"],
                 "flags": row["notes"],
                 "evidence": row.get("translation_checks", []),
                 "spoken": row["spoken"],
                 "heard": row["qc"].get("transcript", ""),
-                "speed": row["speed"],
+                "suspect": row["qc"].get("suspect", False),
+                "speed": row.get("speed"),
             }
             for row in report["lines"]
         ],
@@ -30,8 +131,25 @@ def make_page(job: Job):
     encoded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
     template = Path(__file__).with_name("review.html").read_text(encoding="utf-8")
     formatter = Path(__file__).with_name("srt_export.js").read_text(encoding="utf-8")
-    content = template.replace("/*LECTUREDUB_ZH_FORMAT*/", formatter).replace(
-        "/*LECTUREDUB_ZH_DATA*/", encoded
+    if stage == "mux":
+        player = (
+            '<video id="video" src="dubbed.mp4" controls preload="metadata" playsinline '
+            'aria-label="中文配音视频"></video>'
+        )
+    else:
+        label, path = (
+            ("原声 · 尚未合成", "source.flac")
+            if stage == "translate"
+            else ("中文配音 · 待混音", "mandarin.wav")
+        )
+        player = (
+            f'<div class="audioOnly"><b>{label}</b><audio id="video" controls preload="metadata" '
+            f'src=".cache/{path}" aria-label="{label}"></audio></div>'
+        )
+    content = (
+        template.replace("<!--LECTUREDUB_ZH_PLAYER-->", player)
+        .replace("/*LECTUREDUB_ZH_FORMAT*/", formatter)
+        .replace("/*LECTUREDUB_ZH_DATA*/", encoded)
     )
     dest = job.path / "review.html"
     if not dest.exists() or dest.read_bytes() != content.encode():

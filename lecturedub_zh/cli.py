@@ -342,6 +342,8 @@ def orchestrate(job, t0):
             write(job.run / "metrics.json", info)
             if stage == job.cfg["stop_after"]:
                 info["status"] = "paused"
+                if stage in ("translate", "align"):
+                    print(f"校对 {job.path / 'review.html'}")
                 break
         else:
             info["status"] = "complete"

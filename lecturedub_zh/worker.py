@@ -48,10 +48,12 @@ def main():
             data["english_sha256"] = sha(job.en)
         if stage == "translate":
             data["chinese_sha256"] = sha(job.zh)
-        if stage == "mux":
-            from .review import make_page
+        if stage == "mux" or (
+            stage in ("translate", "align") and job.cfg.get("stop_after") == stage
+        ):
+            from .review import publish_review
 
-            make_page(job)
+            publish_review(job, stage)
         data["worker_peak_rss_mib"] = round(
             resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1
         )

@@ -27,8 +27,7 @@ from .common import (
 from .captions import compose, prepare_files
 from .subtitles import Cue, read_srt
 from .synthesize import metadata, wav
-from .translate import _source_text, warnings
-from .semantics import audit
+from .review import annotate
 
 FIT = "speech-wsola-48-pause-v2"
 MUX = "dub-aac48-video-origin-v3"
@@ -263,44 +262,6 @@ def _timeline(job, lines):
     return record(dest)
 
 
-def _annotations(item, info, english):
-    evidence = audit(_source_text(english), item["text"]) if english else []
-    notes = warnings(english, item["text"]) if english else ["未对应英文"]
-    from .language import reading_notes
-
-    qc = item.get("qc") or {}
-    notes.extend(reading_notes(item["text"], item["spoken"], qc.get("transcript", "")))
-    if qc.get("limit"):
-        notes.append("达到生成上限")
-    if qc.get("critical"):
-        notes.extend(qc["critical"])
-    elif qc.get("suspect"):
-        notes.append("回听文字差异较大")
-    if qc.get("pitch_deviation_st", 0) > 5.5:
-        notes.append("音高与原声差距较大")
-    if info["speed"] > 1.45:
-        notes.append("语速偏快")
-    if item["end"] - item["start"] - info["fitted_ms"] > 1250:
-        notes.append("句尾留白较长")
-    return dict(
-        index=item["index"],
-        start=item["start"],
-        end=item["end"],
-        english=english,
-        translation_checks=evidence,
-        chinese=item["text"],
-        spoken=item["spoken"],
-        take=item["take"],
-        raw_key=item["key"],
-        **{k: info[k] for k in ("raw_ms", "fitted_ms", "speed")},
-        speech_end=item["start"] + info["fitted_ms"],
-        pause_removed_ms=info["pause_removed_ms"],
-        pause_added_ms=info["pause_added_ms"],
-        qc=qc,
-        notes=notes,
-    )
-
-
 def align(job: Job):
     items = read(job.run / "selected.json")
     zh = read_srt(job.zh, job.duration)
@@ -308,7 +269,6 @@ def align(job: Job):
         raise DubError("运行期间字幕已被修改，请重新执行。已完成的语音会被复用。")
     en = read_srt(job.en, job.duration)
     from .captions import paired
-    from .translate import terminology_notes
 
     pairs = list(paired(zh, en))
     aligned, keys, report, generated = [], [], [], []
@@ -323,8 +283,7 @@ def align(job: Job):
         aligned.append((item["start"], path))
         keys.append((item["start"], info["audio"]["sha256"]))
         english = pairs[i].en
-        row = _annotations(item, info, english)
-        row["notes"].extend(terminology_notes(english, item["text"], job.cfg.get("glossary", {})))
+        row = annotate(item, english, job.cfg.get("glossary", {}), info)
         report.append(row)
         progress("对齐", i + 1, len(items))
     mix_key = digest(keys, job.duration)
@@ -335,7 +294,6 @@ def align(job: Job):
     flags = [r["index"] for r in report if r["notes"]]
     metrics = dict(video_ms=job.duration, count=len(items), review=flags, lines=report)
     write(job.run / "review.json", metrics)
-    write(job.path / "review.json", metrics)
     return dict(
         summary=f"新对齐 {len(generated)}/{len(items)} 条，建议复核 {len(flags)} 条",
         generated=len(generated),

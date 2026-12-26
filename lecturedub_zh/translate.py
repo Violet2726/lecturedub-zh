@@ -1,4 +1,4 @@
-"""Translate locally, checkpoint each cue, and never discard a user correction."""
+"""Translate local semantic groups atomically, preserving user corrections."""
 
 from __future__ import annotations
 
@@ -94,14 +94,14 @@ def _fraction_expression(source):
     return " ".join(ops.get(p.lower(), p) for p in parts) + "。"
 
 
-def _science_notes(en, zh):
+def _science_notes(en, zh, evidence):
     notes = []
     tight = re.sub(r"\s+", "", zh)
     for token, words in _fraction_hints(en).items():
         if token not in tight and words not in tight and not (token == "1/2" and "一半" in tight):
             notes.append("分子分母需核对")
             break
-    notes.extend(item["message"] for item in audit(_source_text(en), zh))
+    notes.extend(item["message"] for item in evidence)
     return notes
 
 
@@ -324,8 +324,8 @@ def units(text):
     return value
 
 
-def warnings(en, zh):
-    issues = _science_notes(en, zh)
+def warnings(en, zh, *, evidence=None):
+    issues = _science_notes(en, zh, audit(_source_text(en), zh) if evidence is None else evidence)
     numeric_text = _render_math(en, zh)
     for token, words in _powers(en).items():
         numeric_text = numeric_text.replace(token, words)
@@ -945,13 +945,22 @@ def _merge(previous, current, new, source, old_source):
     return rows, kept
 
 
-def _flags(english, chinese):
+def translation_notes(source, text, glossary):
+    if not source:
+        return ["未对应英文"], []
+    evidence = audit(_source_text(source), text)
+    notes = warnings(source, text, evidence=evidence)
+    notes.extend(terminology_notes(source, text, glossary))
+    return notes, evidence
+
+
+def _flags(english, chinese, glossary):
     flags = []
     for i, (cue, ids) in enumerate(zip(chinese, overlaps(chinese, english), strict=True), 1):
         source = " ".join(english[j].text for j in ids)
-        notes = warnings(source, cue.text) if source else ["未对应英文"]
+        notes, evidence = translation_notes(source, cue.text, glossary)
         if notes:
-            flags.append(dict(line=i, notes=notes, evidence=audit(_source_text(source), cue.text)))
+            flags.append(dict(line=i, notes=notes, evidence=evidence))
     return flags
 
 
@@ -990,7 +999,7 @@ def translate(job: Job):
             total=len(target),
             generated=0,
             cached=previous == supplied,
-            flags=_flags(en, target),
+            flags=_flags(en, target, user),
         )
     device = job.cfg.get("mt_device", "auto")
     key = digest(VERSION, device, sources, glossary)
@@ -1000,7 +1009,7 @@ def translate(job: Job):
             total=len(target),
             generated=0,
             cached=True,
-            flags=_flags(en, target),
+            flags=_flags(en, target, user),
         )
     automatic, n = _load(en, glossary, job.cache_dir("translations"), device)
     final, kept = automatic, 0
@@ -1025,7 +1034,7 @@ def translate(job: Job):
     job.save_user_file(job.zh, data)
     snapshot = [x.json() for x in automatic]
     write(tag, dict(key=key, en=sources, auto=snapshot, digest=digest(key, sources, snapshot)))
-    flags = _flags(en, final)
+    flags = _flags(en, final, user)
     return dict(
         summary=f"新翻译 {n}/{len(en)} 条，保留手改 {kept} 条，提示核对 {len(flags)} 条",
         total=len(final),

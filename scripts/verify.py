@@ -18,7 +18,6 @@ from lecturedub_zh.common import (
     ROOT,
     video_packets,
     digest,
-    valid,
     AUDIO_THREADS,
     MODELS,
     SR,
@@ -34,6 +33,7 @@ from lecturedub_zh.common import (
     write,
 )
 from lecturedub_zh.offline import local_environment, deny_ip
+from lecturedub_zh.review import checked_report
 from lecturedub_zh.subtitles import parse_time, read_srt
 from lecturedub_zh.captions import compose, prepare_files, ass
 
@@ -469,9 +469,9 @@ def check_frames(movie, pages, layout, times=None):
             return check(directory, False)
 
 
-def check_captions(job, zh, times=None):
+def check_captions(job, zh, times, video_sha256):
     tag = read(job.cache / "mux.json", {})
-    if not valid(job.mp4, tag.get("file")):
+    if tag.get("file", {}).get("sha256") != video_sha256:
         raise DubError("成片与生成记录不同。")
     if job.cfg["subtitles"] == "existing":
         if tag.get("captions") is not None:
@@ -503,8 +503,10 @@ def verify(job, example=None):
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
+    report = checked_report(job.path, timeline=True)
+    files = report["files"]
     times, result["frame_timing"] = check_timing(job)
-    captions = check_captions(job, zh, times)
+    captions = check_captions(job, zh, times, files["dubbed.mp4"])
     if captions:
         result["decoder"] = captions["pixels"].pop("decoder")
     else:
@@ -534,8 +536,7 @@ def verify(job, example=None):
         fs = timeline.samplerate
         if fs != SR or timeline.channels != 1 or len(timeline) != round(job.duration * fs / 1000):
             raise DubError("不正确的时间轴长度。")
-        report = read(job.path / "review.json")
-        if not report or len(report["lines"]) != len(zh):
+        if len(report["lines"]) != len(zh):
             raise DubError("质检清单与字幕条数不符。")
         starts, ends, speeds, mismatches = [], [], [], []
         qc_edits = qc_units = 0
@@ -584,7 +585,11 @@ def verify(job, example=None):
         speech_check_error=round(qc_edits / qc_units, 5) if qc_units else None,
         audio_rms_dbfs=round(float(levels["dbfs"]), 2),
         audio_peak=round(levels["peak"], 5),
-        sha256={"video": sha(job.mp4), "zh_srt": sha(job.zh), "source": sha(job.source)},
+        sha256={
+            "video": files["dubbed.mp4"],
+            "zh_srt": files["zh.srt"],
+            "source": job.cfg["sha256"],
+        },
     )
     if (
         result["decoded_mix_sync"]["abs_offset_ms"]["p95"] > 40

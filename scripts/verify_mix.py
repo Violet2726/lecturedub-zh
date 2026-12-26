@@ -17,7 +17,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
-from lecturedub_zh.common import ROOT, DubError, failure_kind, read, sha, write
+from lecturedub_zh.common import ROOT, DubError, failure_kind, write
+from lecturedub_zh.review import checked_report
 from lecturedub_zh.offline import local_environment, deny_ip, verify_offline
 from lecturedub_zh.subtitles import read_srt
 
@@ -27,10 +28,8 @@ def check(folder):
     from lecturedub_zh.quality import compare, transcribe
 
     start = time.monotonic()
-    report = read(folder / "review.json")
+    report = checked_report(folder)
     path = folder / "dubbed.mp4"
-    if not report or not path.is_file():
-        raise DubError("找不到完整的 review.json 和 dubbed.mp4。")
     rows = report["lines"]
     subs = read_srt(folder / "zh.srt", report["video_ms"])
     if [(c.start, c.end, c.text) for c in subs] != [
@@ -51,7 +50,7 @@ def check(folder):
         device=speech_backend.device(),
         model="faster-whisper-large-v2",
         audio="MP4 first AAC",
-        video_sha256=sha(path),
+        video_sha256=report["files"]["dubbed.mp4"],
         total=len(rows),
         edits=edits,
         units=units,

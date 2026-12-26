@@ -15,7 +15,7 @@ header{display:flex;align-items:center;gap:16px;padding:15px 3%;background:var(-
 #name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;color:var(--muted)}
 .right{margin-left:auto;flex-shrink:0}
 .main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(350px,1fr);gap:22px;max-width:1680px;margin:auto;padding:24px 3% 32px}
-.card{border:1px solid var(--border);border-radius:16px;background:var(--paper);overflow:hidden}
+.main>section,.card{min-width:0}.card{border:1px solid var(--border);border-radius:16px;background:var(--paper);overflow:hidden}
 video{display:block;width:100%;aspect-ratio:16/9;background:#10191e;max-height:49vh;object-fit:contain}
 .controls,.row,.split{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.split{justify-content:space-between}.controls{padding:14px 18px;border-bottom:1px solid var(--border)}
 .time{font-variant-numeric:tabular-nums;font-family:Consolas,monospace;font-size:13px;color:var(--muted)}
@@ -34,40 +34,55 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 #tabs{gap:3px}#tabs button{border-radius:7px;font-size:13px;padding:5px 9px}.empty{padding:32px 16px;text-align:center;color:var(--muted)}
 #notice{line-height:1.6;padding:10px 18px;background:#fff1d8}#pick{display:none}
 #heard,#script{overflow-wrap:anywhere;margin-top:4px}#saveHint{padding:10px 0 0;color:var(--accent)}[hidden]{display:none!important}
+.audioOnly{padding:32px 24px;background:#f3f8f6}.audioOnly audio{width:100%;display:block;margin-top:10px}
+.timing{gap:8px 14px;font-size:13px;color:var(--muted)}.timing input{padding:6px;border:1px solid #bfceca;border-radius:6px;background:white;color:var(--ink)}
+.comparison{border-top:1px solid var(--border);padding-top:9px;margin-top:13px}
+#evidence{margin:-4px 0 14px;padding:6px 12px 10px;border-left:3px solid #c98626;background:#fff8e9;color:#593c1b;overflow-wrap:anywhere;font-size:14px}
+#evidence strong{display:block;margin:3px 0 2px}#evidence code{white-space:pre-wrap;font-size:14px;color:var(--ink)}
+#feedback{overflow-wrap:anywhere}#saveHint:empty{display:none}#saveHint.invalid{color:#922f1b}
+#source.active{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+#search::placeholder{color:#687980}#list .sentence{white-space:pre-wrap}.item .warn{max-width:100%;white-space:normal}
 @media(max-width:920px){.main{grid-template-columns:1fr;padding:12px 3%;gap:10px}.rail{height:65vh;min-height:380px;position:static}.title{display:none}.brand{font-size:18px}.edit,.controls{padding:14px}#times{flex-basis:100%;text-align:left}video{max-height:none}header{gap:8px;padding-block:10px}}
-@media(max-width:520px){.brand svg{width:24px;height:24px}.brand{gap:4px}.btn{padding:6px 10px}#en,textarea{font-size:15px}#feedback{font-size:12px}.status{font-size:12px}.item{padding:11px 13px}}
+@media(max-width:520px){#name{display:none}.audioOnly{padding:16px 12px}.controls{gap:6px}.brand svg{width:24px;height:24px}.brand{gap:4px}.btn{padding:6px 10px}#en,textarea{font-size:15px}#feedback{font-size:12px}.status{font-size:12px}.item{padding:11px 13px}}
 </style>
 </head>
 <body>
 <header>
 <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#096d60"/><path d="M8 18v5m6-12v18m6-14v10m6-16v22m6-14v6" fill="none" stroke="#e9fff6" stroke-width="3" stroke-linecap="round"/></svg>LectureDub-ZH</div>
-<span class="title">字幕校对</span><span id="name"></span>
+<span class="title" id="title">字幕校对</span><span id="name"></span>
 <button id="export" class="btn primary right">导出 SRT</button>
 </header>
 <main class="main">
 <section>
 <div class="card">
-<video id="video" src="dubbed.mp4" controls preload="metadata" playsinline aria-label="中文配音视频"></video>
-<div id="notice" hidden>请把此页与 dubbed.mp4 放在同一个目录，或<button class="link" id="choose">选择本地视频</button>。<input type="file" id="pick" accept="video/*"></div>
+<!--LECTUREDUB_ZH_PLAYER-->
+<div id="notice" hidden><span id="error"></span> <button class="link" id="choose">选择本地媒体</button><input type="file" id="pick" accept="video/*,audio/*"></div>
 <div class="controls">
-<button id="prev" class="btn">上一句</button><button id="play" class="btn primary">播放本句</button><button id="next" class="btn">下一句</button>
+<button id="prev" class="btn">上一句</button><button id="play" class="btn primary">播放本句</button><button id="source" class="btn">听原声</button><button id="next" class="btn">下一句</button>
 <span class="time right" id="times"></span>
 </div>
 <div class="edit">
 <div class="split"><b id="position"></b><span id="feedback" class="status"></span></div>
 <div lang="en" id="en" dir="auto"></div>
+<div id="evidence" hidden></div>
 <div class="split"><label for="editor" class="small">中文字幕</label><button id="reset" class="link">还原本句</button></div>
 <textarea id="editor" rows="2" spellcheck="false"></textarea>
-<div id="script" class="small"></div><div id="heard" class="small"></div><div id="saveHint" role="status"></div>
+<div class="row timing">
+<label>起点 <input id="start" class="time" size="12" maxlength="16" spellcheck="false"></label>
+<label>终点 <input id="end" class="time" size="12" maxlength="16" spellcheck="false"></label>
+<span id="duration" class="small"></span>
+</div>
+<div id="saveHint" role="status"></div>
+<div class="comparison"><div id="script" class="small"></div><div id="heard" class="small"></div></div>
 </div>
 </div>
-<div class="info">本地校对 · 视频中的声音和字幕来自上一次合成。编辑后导出并替换任务目录的 zh.srt，再执行原命令。修改仅保存在当前页面，刷新前请先导出。</div>
+<div class="info"><span id="tip"></span> 修改只保存在当前页面，请导出 SRT 后替换任务目录里的 zh.srt，再运行原命令。编辑不会立即改变回放、朗读稿或检测结果。</div>
 </section>
 <section class="card rail" aria-label="逐句校对">
 <div class="tools">
 <div class="split"><h1>字幕列表</h1><span class="time" id="length"></span></div>
-<input type="search" id="search" placeholder="搜索中英文内容" aria-label="搜索中英文内容">
-<div class="row" id="tabs"><button data-filter="all" class="on"></button><button data-filter="flag"></button><button data-filter="edit"></button></div>
+<input type="search" id="search" placeholder="搜索原文、译文、读音或提示" aria-label="搜索原文、译文、读音或提示">
+<div class="row" id="tabs"><button data-filter="all" class="on"></button><button data-filter="flag"></button><button data-filter="meaning"></button><button data-filter="voice"></button><button data-filter="edit"></button></div>
 </div>
 <div id="list"></div>
 </section>
@@ -75,101 +90,213 @@ textarea{display:block;width:100%;resize:vertical;min-height:78px;font-size:17px
 <script type="application/json" id="payload">/*LECTUREDUB_ZH_DATA*/</script>
 <script>
 "use strict";
-const $ = id => document.getElementById(id);
-const data=JSON.parse($("payload").textContent),rows=data.rows,edits=rows.map(r=>r.zh);
-let idx=0,filter="all",stopAt=null,dirty=false,url="";
-const v=$("video"),el=$("editor");
-const pad=(n,l=2)=>String(n).padStart(l,"0");
 /*LECTUREDUB_ZH_FORMAT*/
-const stamp = subtitleStamp;
-const changed=i=>edits[i]!==rows[i].zh;
-const clipText=i=>edits[i].replace(/\r?\n/g," ").trim();
-const countDirty=()=>rows.reduce((n,r,i)=>n+Number(changed(i)),0);
-function badge(text,cn){const e=document.createElement("span");e.className=cn;e.textContent=text;return e}
-function counts(){
- const tabs=$("tabs").children;
- tabs[0].textContent="全部 "+rows.length;
- tabs[1].textContent="待核对 "+rows.filter(r=>r.flags.length).length;
- tabs[2].textContent="已修改 "+countDirty();
- for(const b of tabs){b.classList.toggle("on",filter===b.dataset.filter);b.setAttribute("aria-pressed",String(b.classList.contains("on")))}
- $("reset").disabled=!changed(idx);
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("payload").textContent), rows = data.rows;
+const draft = data.stage === "translate", video = $("video"), editor = $("editor");
+const clock = ms => subtitleStamp(ms, true);
+const times = rows.map(r => ({a:clock(r.a), b:clock(r.b)})), edits = rows.map(r => r.zh);
+const changed = i => edits[i] !== rows[i].zh || parseStamp(times[i].a) !== rows[i].a || parseStamp(times[i].b) !== rows[i].b;
+const original = draft ? video : new Audio();
+if (!draft) { original.preload = "none"; original.src = ".cache/source.flac"; }
+let idx = 0, filter = "all", visible = [], dirty = false, selectedFile = "";
+let clip = null, request = 0, missing = video;
+const filters = {
+ all: ["全部", () => true],
+ flag: ["待核对", r => r.flags.length],
+ meaning: ["语义", r => r.evidence.length],
+ voice: ["回听", r => r.suspect],
+ edit: ["已修改", (_, i) => changed(i)]
+};
+function badge(text, cn) {
+ const e = document.createElement("span");
+ e.className = cn; e.textContent = text; return e;
 }
-function list(){
- const frag=document.createDocumentFragment(),query=$("search").value.toLowerCase().trim();
- rows.forEach((r,i)=>{
- if((filter==="flag"&&!r.flags.length)||(filter==="edit"&&!changed(i)))return;
- if(query&&!(edits[i]+" "+r.en).toLowerCase().includes(query))return;
- const button=document.createElement("button");button.className="item"+(idx===i?" selected":"");button.dataset.i=i;
- const top=document.createElement("div");top.className="row";
- top.append(badge(pad(i+1,3),"id"),badge(stamp(r.a),"time"));
- if(changed(i))top.append(badge("已修改","status"));
- if(r.flags.length)top.append(badge(r.flags[0],"status warn"));
- top.append(badge(r.speed.toFixed(2)+"×","time right"));
- button.append(top,badge(clipText(i)||"请补充字幕","sentence"));
- button.onclick=()=>select(i,true,false);frag.append(button);
+function controls() {
+ for (const b of $("tabs").children) {
+   const id = b.dataset.filter, [title, test] = filters[id];
+   b.hidden = draft && id === "voice";
+   b.textContent = title + " " + rows.filter(test).length;
+   b.classList.toggle("on", filter === id);
+   b.setAttribute("aria-pressed", String(filter === id));
+ }
+ $("reset").disabled = !changed(idx);
+ $("prev").disabled = !visible.some(i => i < idx);
+ $("next").disabled = !visible.some(i => i > idx);
+}
+function list() {
+ const frag = document.createDocumentFragment(), query = $("search").value.toLowerCase().trim();
+ visible = [];
+ rows.forEach((r, i) => {
+   if (!filters[filter][1](r, i)) return;
+   if (query && ![edits[i], r.en, r.spoken, r.heard, ...r.flags].join(" ").toLowerCase().includes(query)) return;
+   visible.push(i);
+   const button = document.createElement("button");
+   button.className = "item" + (idx === i ? " selected" : ""); button.dataset.i = i;
+   const top = document.createElement("div"); top.className = "row";
+   const start = parseStamp(times[i].a);
+   top.append(badge(String(i+1).padStart(3,"0"),"id"), badge(Number.isNaN(start) ? "时间无效" : subtitleStamp(start),"time"));
+   if (changed(i)) top.append(badge("已修改","status"));
+   if (r.flags.length) top.append(badge(r.flags[0],"status warn"));
+   if (r.speed != null) top.append(badge(r.speed.toFixed(2)+"×","time right"));
+   button.append(top, badge(edits[i].replace(/[\r\n]+/g," ").trim() || "请补充字幕","sentence"));
+   button.onclick = () => select(i, true, false);
+   frag.append(button);
  });
- if(!frag.childNodes.length)frag.append(badge("当前筛选没有匹配的字幕。","empty"));
- $("list").replaceChildren(frag);counts();
+ if (!visible.length) frag.append(badge("当前筛选没有匹配的字幕。","empty"));
+ $("list").replaceChildren(frag); controls();
 }
-function mark(reveal){
- const old=$("list").querySelector(".selected");if(old)old.classList.remove("selected");
- const item=$("list").querySelector('[data-i="'+idx+'"]');
- if(item){item.classList.add("selected");if(reveal){
- const rail=$("list"),a=item.getBoundingClientRect(),b=rail.getBoundingClientRect();
- if(a.top<b.top||a.bottom>b.bottom)rail.scrollTop+=a.top-b.top-rail.clientHeight*.30;
- }}
+function mark(reveal) {
+ const rail = $("list"), old = rail.querySelector(".selected");
+ if (old) old.classList.remove("selected");
+ const item = rail.querySelector('[data-i="'+idx+'"]');
+ if (!item) return;
+ item.classList.add("selected");
+ if (reveal) {
+   const a = item.getBoundingClientRect(), b = rail.getBoundingClientRect();
+   if (a.top<b.top || a.bottom>b.bottom) rail.scrollTop += a.top-b.top-rail.clientHeight*.30;
+ }
 }
-function display(reveal=false){
- const r=rows[idx];el.value=edits[idx];$("en").textContent=r.en||"字幕分段已调整";
- $("position").textContent="第 "+(idx+1)+" / "+rows.length+" 句";
- $("times").textContent=stamp(r.a)+" – "+stamp(r.b);
- $("feedback").textContent=r.flags.length?r.flags.join(" · "):"时长 "+((r.b-r.a)/1000).toFixed(1)+" 秒";
- $("feedback").className="status"+(r.flags.length?" warn":"");
- $("script").textContent="合成时朗读稿　"+r.spoken;
- $("heard").textContent=r.heard?"机器回听　"+r.heard:"";
- $("prev").disabled=idx===0;$("next").disabled=idx===rows.length-1;
- counts();mark(reveal);
+function hint(text, invalid = false) {
+ $("saveHint").textContent = text; $("saveHint").classList.toggle("invalid", invalid);
 }
-function select(i,play=false,reveal=true){
- if(i<0||i>=rows.length)return;
- idx=i;display(reveal);v.pause();stopAt=null;
- if(!v.error){v.currentTime=rows[i].a/1000;if(play){stopAt=Math.max(rows[i].end,rows[i].b);v.play().catch(()=>{$("notice").hidden=false})}}
+function updateTime() {
+ try {
+   const {a, b} = cueTime(times, idx, data.length);
+   $("duration").textContent = ((b-a)/1000).toFixed(3) + " 秒";
+   $("times").textContent = subtitleStamp(a) + " – " + subtitleStamp(b);
+   hint(changed(idx) ? "本句已修改，导出后需重新运行才能复核。" : "");
+   return {a, b};
+ } catch (e) {
+   $("duration").textContent = ""; $("times").textContent = "";
+   hint(e.message, true); return null;
+ }
 }
-$("play").onclick=()=>select(idx,true);
-$("prev").onclick=()=>select(idx-1,true);
-$("next").onclick=()=>select(idx+1,true);
-$("reset").onclick=()=>{edits[idx]=rows[idx].zh;dirty=true;list();display(true)};
-$("search").oninput=list;
-$("tabs").onclick=e=>{if(e.target.dataset.filter){filter=e.target.dataset.filter;list()}};
-el.oninput=()=>{edits[idx]=el.value;dirty=true;$("saveHint").textContent="";list()};
-v.onplay=()=>{function tick(){
- if(v.paused)return;
- if(stopAt!==null&&v.currentTime*1000>=stopAt-5){v.pause();stopAt=null;return}
- requestAnimationFrame(tick)
- }requestAnimationFrame(tick)};
-v.onpause=()=>{if(v.paused&&!v.seeking)stopAt=null};
-v.ontimeupdate=()=>{
- if(v.paused||stopAt!==null||document.activeElement===el)return;
- const ms=v.currentTime*1000,i=rows.findIndex(r=>r.a<=ms&&r.b>ms);
- if(i!==-1&&i!==idx){idx=i;display(true)}
+function display(reveal = false) {
+ const r = rows[idx];
+ editor.value = edits[idx]; $("start").value = times[idx].a; $("end").value = times[idx].b;
+ $("en").textContent = r.en || "未找到同时段英文";
+ $("position").textContent = "第 " + (idx+1) + " / " + rows.length + " 句";
+ $("feedback").textContent = r.flags.length ? r.flags.join(" · ") : "暂无提示";
+ $("feedback").className = "status" + (r.flags.length ? " warn" : "");
+ const proof = $("evidence");
+ proof.replaceChildren(); proof.hidden = !r.evidence.length;
+ for (const fact of r.evidence) {
+   const head = document.createElement("strong"), body = document.createElement("code");
+   head.textContent = (fact.level === "conflict" ? "检测到冲突 · " : "待确认 · ") + fact.message;
+   body.textContent = "原文线索　" + fact.expected + "\n译文线索　" + (fact.observed || "未找到对应内容");
+   proof.append(head, body);
+ }
+ $("script").textContent = (draft ? "预计朗读　" : "合成朗读　") + r.spoken;
+ $("heard").textContent = r.heard ? "机器回听　" + r.heard : "";
+ updateTime(); controls(); mark(reveal);
+}
+function stop() {
+ request++; clip = null; video.pause();
+ if (original !== video) original.pause();
+ $("source").classList.remove("active");
+}
+function mediaError(media) {
+ missing = media;
+ $("error").textContent = media === original ? "原声不可用。请保留任务中的 .cache/source.flac。" : "请在任务目录中打开本页，或重新选择媒体。";
+ $("notice").hidden = false;
+}
+function play(media) {
+ stop();
+ const range = updateTime();
+ if (!range) return;
+ const id = request;
+ clip = media;
+ const end = media === original || parseStamp(times[idx].b) !== rows[idx].b
+   ? range.b : Math.max(range.b, rows[idx].end);
+ function tick() {
+   if (request !== id || media.paused) return;
+   if (media.currentTime*1000 >= end-5) { stop(); return; }
+   requestAnimationFrame(tick);
+ }
+ media.currentTime = range.a/1000;
+ $("source").classList.toggle("active", media === original);
+ media.play().then(() => {
+   if (request === id) requestAnimationFrame(tick);
+ }).catch(e => {
+   if (request === id && e.name !== "AbortError") { stop(); mediaError(media); }
+ });
+}
+function select(i, listen = false, reveal = true) {
+ if (!Number.isInteger(i) || i < 0 || i >= rows.length) return;
+ stop(); idx = i; display(reveal);
+ if (listen) play(video);
+ else if (!video.error) video.currentTime = rows[idx].a / 1000;
+}
+$("play").onclick = () => play(video);
+$("source").onclick = () => play(original);
+$("prev").onclick = () => select(visible.findLast(i => i < idx), true);
+$("next").onclick = () => select(visible.find(i => i > idx), true);
+$("reset").onclick = () => {
+ edits[idx] = rows[idx].zh; times[idx] = {a:clock(rows[idx].a), b:clock(rows[idx].b)};
+ dirty = true; list(); display(true);
 };
-v.onerror=()=>{$("notice").hidden=false};if(v.error)v.onerror();
-$("choose").onclick=()=>$("pick").click();
-$("pick").onchange=()=>{
- const file=$("pick").files[0];if(!file)return;if(url)URL.revokeObjectURL(url);
- url=URL.createObjectURL(file);v.src=url;$("notice").hidden=true;
+$("search").oninput = list;
+$("tabs").onclick = e => {
+ const id = e.target.dataset.filter;
+ if (!id) return;
+ filter = id; list();
+ if (!visible.includes(idx) && visible.length) select(visible[0]);
 };
-$("export").onclick=()=>{
- const bad=edits.findIndex((t,i)=>!/[a-zA-Z0-9\u3400-\u9fff]/.test(t)||t.includes("-->"));
- if(bad>=0){select(bad);$("saveHint").textContent="请为第 "+(bad+1)+" 句输入有效的字幕文字。";el.focus();return}
- const srt=buildSrt(rows,edits);
- const a=document.createElement("a");const blob=URL.createObjectURL(new Blob([srt],{type:"application/x-subrip;charset=utf-8"}));
- a.href=blob;a.download="zh.srt";a.click();setTimeout(()=>URL.revokeObjectURL(blob),5000);
- dirty=false;$("saveHint").textContent="已请求导出。请用下载的文件替换任务目录中的 zh.srt，再运行原命令。";
+const fields = [editor, $("start"), $("end")];
+let refresh;
+for (const field of fields) field.oninput = () => {
+ edits[idx] = editor.value;
+ times[idx] = {a:$("start").value, b:$("end").value};
+ dirty = true; updateTime(); $("reset").disabled = !changed(idx);
+ cancelAnimationFrame(refresh);
+ const edited = idx;
+ refresh = requestAnimationFrame(() => {
+   const selected = $("list").querySelector(".selected");
+   if (edited !== idx || !selected || filter === "edit" || $("search").value || field !== editor) { list(); return; }
+   selected.querySelector(".sentence").textContent = edits[idx].replace(/[\r\n]+/g," ").trim() || "请补充字幕";
+   const top = selected.querySelector(".row"), status = top.querySelector(".status:not(.warn)");
+   if (changed(idx) && !status) top.children[1].after(badge("已修改", "status"));
+   if (!changed(idx) && status) status.remove();
+   controls();
+ });
 };
-window.addEventListener("beforeunload",e=>{if(dirty&&countDirty()){e.preventDefault();e.returnValue=""}});
-$("name").textContent=data.name;$("length").textContent=stamp(data.length);
-list();display();
+for (const media of new Set([video, original])) {
+ media.onerror = () => mediaError(media);
+ media.onpause = () => {
+   if (clip === media && media.paused && !media.seeking) { clip = null; $("source").classList.remove("active"); }
+ };
+ if (media.error) mediaError(media);
+}
+video.onplay = () => { if (original !== video && !original.paused) original.pause(); };
+video.ontimeupdate = () => {
+ if (video.paused || clip || fields.includes(document.activeElement)) return;
+ const ms = video.currentTime*1000, i = rows.findIndex(r => r.a <= ms && r.b > ms);
+ if (i !== -1 && i !== idx) { idx = i; display(true); }
+};
+$("choose").onclick = () => $("pick").click();
+$("pick").onchange = () => {
+ const file = $("pick").files[0]; if (!file) return;
+ stop(); if (selectedFile) URL.revokeObjectURL(selectedFile);
+ selectedFile = URL.createObjectURL(file); missing.src = selectedFile; $("notice").hidden = true;
+};
+$("export").onclick = () => {
+ let srt;
+ try { srt = buildSrt(times, edits, data.length); }
+ catch (e) { select(e.index); hint(e.message, true); return; }
+ const a = document.createElement("a");
+ const blob = URL.createObjectURL(new Blob([srt], {type:"application/x-subrip;charset=utf-8"}));
+ a.href = blob; a.download = "zh.srt"; a.click(); setTimeout(() => URL.revokeObjectURL(blob), 5000);
+ dirty = false; hint("已请求导出。请确认下载成功，再替换任务目录中的 zh.srt。");
+};
+window.addEventListener("beforeunload", e => {
+ if (dirty && rows.some((_, i) => changed(i))) { e.preventDefault(); e.returnValue = ""; }
+});
+$("name").textContent = data.name; $("length").textContent = subtitleStamp(data.length);
+$("source").hidden = draft;
+$("title").textContent = draft ? "译稿校对" : data.stage === "align" ? "配音预听" : "成片校对";
+$("tip").textContent = draft ? "正在校对译文，点击句子播放原声。" : "点击句子播放中文，选择“听原声”对照英文。";
+list(); display();
 </script>
 </body>
 </html>

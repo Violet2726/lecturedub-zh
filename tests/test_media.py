@@ -11,6 +11,7 @@ import soundfile as sf
 
 from lecturedub_zh.common import ROOT, Job, SR, ff, probe, record, source_info, write
 from lecturedub_zh.render import align, fit, mux, shorten_pauses
+from lecturedub_zh.review import publish_review
 from lecturedub_zh.separate import extract, separate
 from lecturedub_zh.subtitles import Cue, srt
 from lecturedub_zh.synthesize import make_plan, wav, available
@@ -417,6 +418,7 @@ class Media(unittest.TestCase):
         self.assertEqual(result["unpaired"], [])
         self.assertTrue(result["copied_original"])
         self.assertTrue(mux(job)["cached"])
+        publish_review(job, "mux")
         checks = verify(job)
         self.assertTrue(checks["original_audio_identical"])
         self.assertFalse(checks["video_payload_identical"])
@@ -431,6 +433,11 @@ class Media(unittest.TestCase):
             self.assertEqual(len(prepared), 5 * SR)
         zh_audio = record(job.cache / "mandarin.wav")
         job.en.write_text(job.en.read_text().replace("Test one.", "First sample."))
+        from lecturedub_zh.common import DubError
+
+        with self.assertRaises(DubError):
+            publish_review(job, "mux")
+        self.assertTrue(align(job)["cached"])
         self.assertFalse(mux(job)["cached"])
         self.assertEqual(zh_audio, record(job.cache / "mandarin.wav"))
         self.assertTrue(mux(job)["cached"])
@@ -439,6 +446,7 @@ class Media(unittest.TestCase):
         job.cfg["subtitles"] = "existing"
         self.assertFalse(mux(job)["cached"])
         self.assertTrue(mux(job)["cached"])
+        publish_review(job, "mux")
         checks = verify(job)
         self.assertTrue(checks["video_payload_identical"])
         self.assertEqual(checks["subtitle_tracks"], 0)
