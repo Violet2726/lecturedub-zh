@@ -311,7 +311,7 @@ def join_phrases(cues: list[Cue]) -> list[Cue]:
 
 def supplied_tracks(src, media, english, chinese):
     """Resolve explicitly supplied tracks, an exact sidecar or one tagged English stream."""
-    from .common import ff
+    from .common import ff, video_input
 
     implicit = english is None
     if implicit:
@@ -325,10 +325,7 @@ def supplied_tracks(src, media, english, chinese):
                 data = path.read_text(encoding="utf-8-sig")
             elif key == "english" and (stream := media.get("english_stream")) is not None:
                 data = ff(
-                    "-protocol_whitelist",
-                    "file,pipe",
-                    "-i",
-                    src,
+                    *video_input(src, media),
                     "-map",
                     f"0:{stream}",
                     "-c:s",

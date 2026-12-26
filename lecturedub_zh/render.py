@@ -21,6 +21,7 @@ from .common import (
     read,
     record,
     valid,
+    video_input,
     write,
 )
 from .captions import compose, prepare_files
@@ -30,7 +31,7 @@ from .translate import _source_text, warnings
 from .semantics import audit
 
 FIT = "speech-wsola-48-pause-v2"
-MUX = "dub-aac48-2"
+MUX = "dub-aac48-video-origin-v3"
 
 
 def _retime(x, speed):
@@ -350,7 +351,7 @@ def align(job: Job):
 
 def _encode(job, tmp, backend, directory, burn):
     """Mix once. Copy compatible streams whenever their content is unchanged."""
-    args = ["-protocol_whitelist", "file,pipe", "-i", job.source, "-i", job.cache / "mandarin.wav"]
+    args = [*video_input(job.source, job.info), "-i", job.cache / "mandarin.wav"]
     if backend == "nvdec+nvenc":
         args[:0] = ["-hwaccel", "cuda"]
     graph = "[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[voice];"
@@ -412,15 +413,30 @@ def _encode(job, tmp, backend, directory, burn):
         args += ["-metadata", "copyright=" + job.info["copyright"]]
     if backend == "copy":
         args += ["-c:v", "copy"]
+        if lead := job.info.get("decode_lead"):
+            count, step = lead
+            args += [
+                "-bsf:v",
+                f"setts=pts=PTS:dts='if(lt(N,{count}),(N-{count})*{step:.9f}/TB,DTS)'",
+            ]
     else:
         if backend in ("nvdec+nvenc", "nvenc"):
             args += ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", 17, "-b:v", 0]
         else:
             args += ["-c:v", "libx264", "-preset", "veryfast", "-threads:v", THREADS, "-crf", 18]
-        vf = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+        vf = "setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2"
         if burn:
             vf += ",ass=filename=captions.ass:fontsdir=fonts"
-        args += ["-vf", vf, "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"]
+        args += [
+            "-vf",
+            vf,
+            "-pix_fmt",
+            "yuv420p",
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base:v",
+            "filter",
+        ]
     ff(*args, "-movflags", "+faststart", tmp.resolve(), cwd=directory)
 
 
@@ -439,12 +455,16 @@ def _validate(path, job):
     audio_ms = round(float(audio[0].get("duration") or meta["format"]["duration"]) * 1000)
     if abs(video_ms - job.duration) > 150 or abs(audio_ms - job.duration) > 70:
         raise DubError(f"封装后时长错误，视频 {video_ms} ms，音频 {audio_ms} ms。")
+    starts = [round(float(stream.get("start_time") or 0) * 1000, 3) for stream in video + audio]
+    if any(abs(value) > 5 for value in starts):
+        raise DubError(f"封装后轨道起点偏移 {starts} ms。", kind="media")
     frames = int(video[0].get("nb_frames", 0))
     if job.info["frames"] and frames != job.info["frames"]:
         raise DubError(f"输出帧数 {frames} 与原片不一致。")
     return dict(
         video_ms=video_ms,
         audio_ms=audio_ms,
+        stream_start_ms=starts,
         frames=frames,
         codec=video[0]["codec_name"],
         audio_tracks=len(audio),

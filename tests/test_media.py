@@ -262,6 +262,86 @@ class Media(unittest.TestCase):
                 )
                 self.assertEqual(_recognize(job, "recording"), ([], 1))
 
+    def test_video_origin_vfr_and_audio_offsets(self):
+        from scripts.verify import check_timing
+
+        (ROOT / "work/tmp").mkdir(exist_ok=True, parents=True)
+        for video, audio, base in ((0.32, 0, 0), (0, 0.24, 0), (0, 0, 2.8)):
+            with (
+                self.subTest(video=video, audio=audio, origin=base),
+                tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as name,
+            ):
+                root = Path(name)
+                src = root / "offset.mkv"
+                ff(
+                    "-itsoffset",
+                    video,
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=480x270:r=25:d=4",
+                    "-itsoffset",
+                    audio,
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "aevalsrc='0.25*sin(2*PI*400*t)*between(t,1,1.1)':s=32000:d=4",
+                    "-vf",
+                    "select='not(mod(n,3))+between(n,30,70)',setsar=4/3",
+                    "-c:v",
+                    "libx264",
+                    "-threads:v",
+                    2,
+                    "-fps_mode",
+                    "passthrough",
+                    "-c:a",
+                    "pcm_s16le",
+                    "-output_ts_offset",
+                    base,
+                    src,
+                )
+                info = source_info(src)
+                self.assertEqual(info["duration"], 4000)
+                self.assertEqual(info["offset"], round((audio - video) * 1000))
+                self.assertAlmostEqual(info["aspect"], (480 / 270) * 4 / 3)
+                job = Job(
+                    dict(
+                        input=str(src),
+                        output=name,
+                        run=name,
+                        media=info,
+                        sha256=record(src)["sha256"],
+                        no_separate=True,
+                        subtitles="existing",
+                        keep_original=True,
+                        bg_db=-4,
+                    )
+                )
+                extract(job)
+                sample, rate = sf.read(job.cache / "source.flac", dtype="float32")
+                self.assertEqual(len(sample), 4 * rate)
+                self.assertAlmostEqual(
+                    np.flatnonzero(abs(sample[:, 0]) > 0.04)[0] / rate,
+                    1 + audio - video,
+                    delta=0.002,
+                )
+                cue = Cue(200, 3300, "画面同步。")
+                job.zh.write_text(srt([cue]))
+                job.en.write_text(srt([Cue(cue.start, cue.end, "In sync.")]))
+                write(job.run / "selected.json", [cue.json()])
+                write(job.cache / "separate.json", {"key": "test"})
+                sf.write(job.cache / "mandarin.wav", np.sin(np.arange(4 * SR) * 0.04) * 0.2, SR)
+                for mode in ("existing", "bilingual"):
+                    job.cfg["subtitles"] = mode
+                    result = mux(job)
+                    self.assertEqual(result["media"]["stream_start_ms"], [0.0, 0.0, 0.0])
+                    self.assertEqual(result["copied_video"], mode == "existing")
+                    times, summary = check_timing(job)
+                    self.assertEqual(summary["frames"], 61)
+                    self.assertLessEqual(summary["max_abs_error_ms"], 1)
+                    self.assertEqual(set(np.round(np.diff(times)).astype(int)), {40, 80, 120})
+                    self.assertAlmostEqual(source_info(job.mp4)["aspect"], info["aspect"], places=4)
+
     def test_detect_real_mix_delay(self):
         rng = np.random.default_rng(45)
         source = np.zeros(4 * SR, dtype="float32")

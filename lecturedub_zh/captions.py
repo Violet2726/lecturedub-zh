@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
-from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest
+from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest, video_input
 from .notation import technical_spans
 from .subtitles import Cue, clean_english, overlaps, read_srt
 
@@ -381,8 +381,7 @@ def _scan(job, hardware):
         "-filter_threads",
         "2",
         *options,
-        "-i",
-        job.source,
+        *video_input(job.source, job.info),
         "-map",
         f"0:{job.info['video']}",
         "-vf",
@@ -413,7 +412,7 @@ def _screen_text(job):
     # Cache only the rectangles. Audio edits and caption timing changes
     # never need a second decode of the source video.
     path = job.cache / "screen.json"
-    key = digest("screen-v1", job.cfg["sha256"])
+    key = digest("screen-v2", job.cfg["sha256"])
     old = read(path, {})
     if old.get("key") == key and isinstance(old.get("frames"), list):
         return old["frames"]

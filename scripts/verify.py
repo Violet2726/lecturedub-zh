@@ -294,24 +294,61 @@ def mix_sync(timeline, pcm, lines, levels=None):
     )
 
 
-def frame_numbers(path, pages):
-    pts = command(
+def video_pts(path, stream="v:0"):
+    """Presentation order, excluding preroll packets marked discard by the demuxer."""
+    import numpy as np
+
+    data = command(
         [
             TOOLS / "ffprobe",
             "-v",
             "error",
+            "-protocol_whitelist",
+            "file,pipe",
             "-select_streams",
-            "v:0",
+            stream,
             "-show_entries",
-            "packet=pts_time",
+            "packet=pts_time,flags",
             "-of",
             "csv=p=0",
             path,
         ]
-    ).decode()
-    times = sorted(float(t.split(",")[0]) * 1000 for t in pts.splitlines() if re.match(r"^-?\d", t))
-    if not times:
-        raise DubError("未获得视频时间戳。")
+    )
+
+    def values():
+        for line in data.splitlines():
+            pts, _, flags = line.partition(b",")
+            if pts and pts != b"N/A" and b"D" not in flags.split(b",", 1)[0]:
+                yield float(pts) * 1000
+
+    times = np.fromiter(values(), dtype="float64")
+    if not len(times) or not np.isfinite(times).all():
+        raise DubError("未获得有效视频时间戳。", kind="media")
+    times.sort()
+    return times
+
+
+def check_timing(job):
+    import numpy as np
+
+    source = video_pts(job.source, job.info["video"])
+    target = video_pts(job.mp4)
+    if len(source) != len(target):
+        raise DubError(f"视频包数量变化，原片 {len(source)}，成片 {len(target)}。", kind="media")
+    errors = np.abs(target - (source - source[0]))
+    if errors.max() > 2:
+        i = int(np.argmax(errors))
+        raise DubError(f"第 {i + 1} 帧相对源时间偏移 {errors[i]:.3f} ms。", kind="media")
+    return target, dict(
+        frames=len(source),
+        first_ms=round(float(target[0]), 3),
+        max_abs_error_ms=round(float(errors.max()), 3),
+    )
+
+
+def frame_numbers(path, pages, times=None):
+    if times is None:
+        times = video_pts(path)
     nums = []
     for page in pages:
         a = bisect.bisect_left(times, page.start - 5)
@@ -330,7 +367,7 @@ def _selector(ids):
     return f"if(lt(n,{ids[mid]}),{_selector(ids[:mid])},{_selector(ids[mid:])})"
 
 
-def check_frames(movie, pages, layout):
+def check_frames(movie, pages, layout, times=None):
     """One complete decode, with one isolated mask per language and visible page."""
     import numpy as np
 
@@ -340,7 +377,7 @@ def check_frames(movie, pages, layout):
     roi = min(h, 2 * round(0.30 * h))
     if not pages:
         raise DubError("没有可验证的字幕。")
-    ids = frame_numbers(movie, pages)
+    ids = frame_numbers(movie, pages, times)
     crop = f"crop={w}:{roi}:0:{h - roi}"
     timed = [replace(p, start=i * 1000, end=(i + 1) * 1000) for i, p in enumerate(pages)]
     script, _ = ass(layout, timed)
@@ -450,7 +487,7 @@ def check_frames(movie, pages, layout):
             return check(directory, False)
 
 
-def check_captions(job, zh):
+def check_captions(job, zh, times=None):
     tag = read(job.cache / "mux.json", {})
     if not valid(job.mp4, tag.get("file")):
         raise DubError("成片与生成记录不同。")
@@ -465,7 +502,7 @@ def check_captions(job, zh):
         pages=len(pages),
         max_lines=lines,
         unpaired=sorted({p.index for p in pages if not p.en}),
-        pixels=check_frames(job.mp4, pages, layout),
+        pixels=check_frames(job.mp4, pages, layout, times),
     )
 
 
@@ -484,7 +521,8 @@ def verify(job, example=None):
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
-    captions = check_captions(job, zh)
+    times, result["frame_timing"] = check_timing(job)
+    captions = check_captions(job, zh, times)
     if captions:
         result["decoder"] = captions["pixels"].pop("decoder")
     else:

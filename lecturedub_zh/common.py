@@ -230,6 +230,79 @@ def probe(path: Path) -> dict:
     )
 
 
+def _video_clock(path, track, container, start):
+    """Measure presentation duration and recover a missing initial decode clock."""
+    if track.get("duration"):
+        return float(track["duration"]), None
+
+    def packets(interval):
+        raw = command(
+            [
+                TOOLS / "ffprobe",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-select_streams",
+                track["index"],
+                "-read_intervals",
+                interval,
+                "-show_entries",
+                "packet=pts_time,dts_time,duration_time",
+                "-of",
+                "json",
+                path,
+            ]
+        )
+        return json.loads(raw).get("packets", [])
+
+    # Matroska can report an absolute container end even when the video starts
+    # later or is shorter. Read the tail packets without decoding pictures.
+    hint = float(container.get("duration") or 0)
+    tail = packets(f"{max(0, hint - 8):.6f}%")
+    if not tail and hint > 8:
+        tail = packets("%")
+    if not tail or not any("pts_time" in p for p in tail):
+        raise DubError("无法确定视频轨道的首尾时间，请重新封装后重试。", kind="media")
+    last = max(tail, key=lambda p: float(p.get("pts_time", "-inf")))
+    span = float(last.get("duration_time", 0))
+    if not span:
+        rate = track.get("avg_frame_rate", "0/0")
+        if rate not in {"0/0", "N/A", "0/1"}:
+            span = 1 / float(Fraction(rate))
+    end = float(last["pts_time"]) + span
+    lead = None
+    delay = track.get("has_b_frames", 0)
+    if delay and tail[-1].get("dts_time") and "matroska" in container.get("format_name", ""):
+        # MP4 derives duration from the decode clock. With VFR, filling unknown
+        # DTS from nominal FPS can lose the final frames. Only fill the absent
+        # prefix when both its first known DTS and the decode tail are known.
+        head = packets(f"%+#{delay + 1}")
+        if (
+            len(head) == delay + 1
+            and all("dts_time" not in p for p in head[:delay])
+            and abs(float(head[delay].get("dts_time", "inf")) - start) < 0.001
+        ):
+            decode_end = float(tail[-1]["dts_time"]) + float(tail[-1].get("duration_time", span))
+            missing = end - decode_end
+            if 0 < missing and missing < end - start:
+                lead = (delay, round(missing / delay, 9))
+    return end - start, lead
+
+
+def video_input(source, media):
+    # FFmpeg already subtracts format.start_time unless -copyts is set.
+    # Move only the remaining gap, also for stream-copy and embedded captions.
+    shift = media.get("video_shift_us", 0)
+    return [
+        "-protocol_whitelist",
+        "file,pipe",
+        *(["-itsoffset", f"{shift / 1e6:.6f}"] if shift else []),
+        "-i",
+        source,
+    ]
+
+
 def source_info(path: Path) -> dict:
     meta = probe(path)
     vid = next(
@@ -243,11 +316,17 @@ def source_info(path: Path) -> dict:
     aud = next((s for s in meta["streams"] if s["codec_type"] == "audio"), None)
     if not vid or not aud:
         raise DubError("输入必须有视频和音频流。")
-    length = float(vid.get("duration") or meta["format"].get("duration") or 0)
-    if not 0 < length < float("inf"):
-        raise DubError("未能读取视频时长。请用 FFmpeg 重新封装后重试。")
-    v0 = float(vid.get("start_time") or 0)
-    a0 = float(aud.get("start_time") or 0)
+    try:
+        origin = float(meta["format"].get("start_time") or 0)
+        v0 = float(vid.get("start_time", origin))
+        a0 = float(aud.get("start_time", origin))
+        length, decode_lead = _video_clock(path, vid, meta["format"], v0)
+    except (KeyError, ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
+        raise DubError("视频时间戳无效，请重新封装后重试。", kind="media") from exc
+    if not 0.001 <= length < float("inf") or not all(
+        abs(t) < float("inf") for t in (origin, v0, a0)
+    ):
+        raise DubError("未能读取视频时长。请用 FFmpeg 重新封装后重试。", kind="media")
     tags = meta["format"].get("tags", {})
     if not vid.get("width") or not vid.get("height"):
         raise DubError("视频宽高无效。")
@@ -281,6 +360,8 @@ def source_info(path: Path) -> dict:
         copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),
+        video_shift_us=round((origin - v0) * 1e6),
+        decode_lead=decode_lead,
         aspect=aspect,
         display_height=vid["width"] if rotated else vid["height"],
         frames=int(vid.get("nb_frames", 0)),
