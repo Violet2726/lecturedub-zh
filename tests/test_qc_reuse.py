@@ -120,3 +120,75 @@ class StableVoice(unittest.TestCase):
         self.assertEqual([item.args[1] for item in model.speak.call_args_list], [42, 43])
         with self.assertRaises(DubError):
             trim(np.full(SR, float("nan")))
+
+
+class BatchAssessment(unittest.TestCase):
+    def test_full_window_on_one_edit_uncertain_and_long_recordings(self):
+        import numpy as np
+
+        batch = [
+            ("first", "一。"),
+            ("missing", "测试。"),
+            ("short", "你好。"),
+            ("long", "这是很长的录音。"),
+        ]
+        audio = [np.zeros(16000, dtype=np.float32) for _ in range(3)] + [
+            np.zeros(16000 * 20, dtype=np.float32)
+        ]
+        stats = {"batched": 0, "full_window": 0}
+        with (
+            patch.object(quality, "_wave", side_effect=audio),
+            patch.object(
+                quality, "_short_transcripts", return_value=["一。", None, "你早。"]
+            ) as fast,
+            patch.object(
+                quality, "transcribe", side_effect=["测试。", "你早。", batch[3][1]]
+            ) as full,
+        ):
+            values = list(quality._listen_batch(object(), batch, stats))
+        self.assertEqual(stats, {"batched": 3, "full_window": 3})
+        self.assertEqual(len(fast.call_args.args[1]), 3)
+        self.assertEqual(full.call_count, 3)
+        self.assertIs(full.call_args.args[1], audio[-1])
+        self.assertEqual(values[2]["edits"], 1)
+        self.assertEqual(values[2]["transcript"], "你早。")
+        self.assertEqual(values[3]["edits"], 0)
+
+    def test_one_asset_one_check_and_bad_json_repaired(self):
+        from pathlib import Path
+        from lecturedub_zh.common import read, write
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="none", output=tmp, run=tmp, media=dict(duration=7000)))
+            item = dict(index=1, spoken="测试。", key="shared")
+            rows = [item, dict(item, index=2)]
+            info = dict(audio={"sha256": "audio", "bytes": 122}, limit=False, ms=500)
+            checked = dict(transcript="测试", units=2, edits=0, suspect=False, error=0.0)
+            with (
+                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality.speech, "model", return_value=object()) as model,
+                patch.object(quality, "_listen", return_value=checked) as listen,
+            ):
+                self.assertEqual(quality._assess(job, rows), 1)
+                self.assertEqual(quality._assess(job, rows), 0)
+                listen.assert_called_once()
+                self.assertEqual(rows[0]["qc"], rows[1]["qc"])
+                path = next((Path(tmp) / ".cache/listen").glob("*.json"))
+                data = read(path)
+                data["result"]["edits"] = 19
+                write(path, data)
+                self.assertEqual(quality._assess(job, rows), 1)
+                self.assertEqual(rows[1]["qc"]["edits"], 0)
+                self.assertEqual(model.call_count, 2)
+
+    def test_retry_cannot_replace_an_unrelated_recording(self):
+        from lecturedub_zh.common import DubError, write
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="none", output=tmp, run=tmp, media=dict(duration=7000)))
+            row = dict(index=1, key="base", text="本句。", start=0, end=2000, spoken="本句。")
+            write(job.run / "selected.json", [row])
+            for alt in (dict(row, key="wrong"), dict(row, index=2), dict(row, index=0)):
+                write(job.run / "retry-lines.json", [alt])
+                with self.assertRaises(DubError):
+                    quality.recheck(job)

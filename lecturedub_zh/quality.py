@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import re
 import math
+import time
 from .reference import median_pitch
 from .language import spoken
 from .notation import number
 
-from .common import MIN_TEMPO, Job, digest, progress, read, write
+from .common import MIN_TEMPO, DubError, Job, digest, progress, read, write
 from . import speech_backend as speech
 from .synthesize import metadata, wav
 
-VERSION = "whisper-v2-17a1b1d4-zh-3"
+VERSION = "whisper-v2-17a1b1d4-zh-4"
+PROMPT = "以下是简体中文讲解。"
+PADDING = (2560, 3200)
+SHORT_FRAMES = 1600
 
 
 def _normal(text):
@@ -110,61 +114,195 @@ def transcribe(recognizer, audio):
     import numpy as np
 
     chunks, _ = recognizer.transcribe(
-        np.pad(audio, (2560, 3200)),
+        np.pad(audio, PADDING),
         language="zh",
         beam_size=3,
         temperature=0,
         vad_filter=False,
-        initial_prompt="以下是简体中文讲解。",
+        initial_prompt=PROMPT,
         condition_on_previous_text=False,
     )
     return "".join(chunk.text for chunk in chunks).strip()
 
 
-def _listen(recognizer, path, text):
+def _wave(path):
     import soundfile as sf
     from scipy.signal import resample_poly
 
     x, sr = sf.read(path, dtype="float32")
-    x = resample_poly(x, 16000, sr).astype("float32")
+    return resample_poly(x, 16000, sr).astype("float32")
+
+
+def _listen(recognizer, path, text):
+    x = _wave(path)
     return {**compare(text, transcribe(recognizer, x)), "pitch_hz": median_pitch(x, 16000)}
 
 
-def _assess(job, rows):
+def _batch_size():
+    """Reserve room for the encoder, beam search, and the full-window safety pass."""
+    if speech.device() != "cuda":
+        return 1
+    from .gpu import Gpu
+
+    gpu = Gpu()
+    try:
+        free = gpu.free() or 0
+    finally:
+        gpu.close()
+    if free >= 5600:
+        return 8
+    if free >= 3300:
+        return 6
+    if free >= 2850:
+        return 4
+    return 1
+
+
+def _short_transcripts(recognizer, waves):
+    """One independent beam per recording. No expected text enters the decoder.
+
+    Shortening the zero padding saves attention work but can provoke repeated
+    tokens. An uncertain or unfinished result is never used to score a take.
+    """
+    import numpy as np
+    from faster_whisper.tokenizer import Tokenizer
+    from faster_whisper.transcribe import get_suppressed_tokens
+
+    tokenizer = Tokenizer(
+        recognizer.hf_tokenizer, recognizer.model.is_multilingual, task="transcribe", language="zh"
+    )
+    prompt = recognizer.get_prompt(
+        tokenizer, previous_tokens=tokenizer.encode(" " + PROMPT), without_timestamps=False
+    )
+    features = []
+    for audio in waves:
+        mel = recognizer.feature_extractor(np.pad(audio, PADDING))[:, :-1]
+        if mel.shape[-1] > SHORT_FRAMES:
+            raise DubError("回听批次超出短音频时间窗。", kind="internal")
+        features.append(np.pad(mel, ((0, 0), (0, SHORT_FRAMES - mel.shape[-1]))))
+    encoded = recognizer.encode(np.stack(features))
+    limit = 148
+    results = recognizer.model.generate(
+        encoded,
+        [prompt] * len(features),
+        beam_size=3,
+        patience=1,
+        length_penalty=1,
+        repetition_penalty=1,
+        no_repeat_ngram_size=0,
+        max_length=limit,
+        return_scores=True,
+        return_no_speech_prob=True,
+        suppress_blank=True,
+        suppress_tokens=get_suppressed_tokens(tokenizer, [-1]),
+        max_initial_timestamp_index=50,
+    )
+    texts = []
+    for result in results:
+        tokens = result.sequences_ids[0]
+        avg = result.scores[0] * len(tokens) / (len(tokens) + 1)
+        if (
+            not tokens
+            or len(tokens) + len(prompt) >= limit - 1
+            or result.no_speech_prob > 0.6
+            or not math.isfinite(avg)
+            or avg <= -1
+        ):
+            texts.append(None)
+            continue
+        # A pair of time stamps followed by an unfinished fragment requires a
+        # seek and another decoding pass in faster-whisper's normal algorithm.
+        boundary = tokenizer.timestamp_begin
+        partial = any(a >= boundary and b >= boundary for a, b in zip(tokens, tokens[1:]))
+        complete = len(tokens) >= 2 and tokens[-2] < boundary <= tokens[-1]
+        texts.append(None if partial and not complete else tokenizer.decode(tokens).strip())
+    if len(texts) != len(waves):
+        raise DubError("回听返回的录音条数与输入不一致。", kind="inference")
+    return texts
+
+
+def _listen_batch(recognizer, batch, stats):
+    waves = [_wave(path) for path, _ in batch]
+    candidates = [None] * len(batch)
+    short = [i for i, x in enumerate(waves) if len(x) + sum(PADDING) <= SHORT_FRAMES * 160]
+    if len(short) > 1:
+        texts = _short_transcripts(recognizer, [waves[i] for i in short])
+        for i, text in zip(short, texts, strict=True):
+            candidates[i] = text
+        stats["batched"] += len(short)
+    for (path, script), audio, text in zip(batch, waves, candidates, strict=True):
+        qc = compare(script, text) if text else None
+        # Accept the shorter window only for an exact pronunciation match.
+        # Any discrepancy, including a single syllable, gets the original pass.
+        if not qc or qc["suspect"] or qc["edits"]:
+            stats["full_window"] += 1
+            qc = compare(script, transcribe(recognizer, audio))
+        yield {**qc, "pitch_hz": median_pitch(audio, 16000)}
+
+
+def _saved(folder, key):
+    entry = read(folder / (key + ".json"), {})
+    data = entry.get("result")
+    if isinstance(data, dict) and entry.get("digest") == digest(key, data):
+        return data
+    return None
+
+
+def _assess(job, rows, stats=None):
     folder = job.cache_dir("listen")
-    recognizer = None
-    fresh = 0
+    if stats is None:
+        stats = {}
+    stats.update(full_window=0, batched=0, batch_size=0, load_seconds=0)
+    device = speech.device()
+    pending, results, links = {}, {}, []
+    for item in rows:
+        info = metadata(job, item)
+        key = digest(VERSION, info["audio"], item["spoken"], device)
+        links.append((key, info))
+        if key in results or key in pending:
+            continue
+        result = _saved(folder, key)
+        if result is None and job.cfg.get("speech_device") == "auto":
+            other = "cpu" if device == "cuda" else "cuda"
+            result = _saved(folder, digest(VERSION, info["audio"], item["spoken"], other))
+        if result is None:
+            pending[key] = (wav(job, item), item["spoken"])
+        else:
+            results[key] = result
+    if pending:
+        width = min(len(pending), _batch_size())
+        stats["batch_size"] = width
+        start = time.monotonic()
+        recognizer = speech.model()
+        stats["load_seconds"] = round(time.monotonic() - start, 3)
+        start = time.monotonic()
+        keys = list(pending)
+        for i in range(0, len(keys), width):
+            ids = keys[i : i + width]
+            batch = [pending[k] for k in ids]
+            if len(batch) == 1:
+                heard = [_listen(recognizer, *batch[0])]
+                stats["full_window"] += 1
+            else:
+                heard = _listen_batch(recognizer, batch, stats)
+            for j, (key, result) in enumerate(zip(ids, heard, strict=True), 1):
+                results[key] = result
+                write(folder / (key + ".json"), dict(result=result, digest=digest(key, result)))
+                progress("回听", i + j, len(keys))
+        stats["listen_seconds"] = round(time.monotonic() - start, 3)
+
     ref_pitch = None
-    if job.reference.exists():
+    if job.reference.is_file():
         import soundfile as sf
 
         ref_pitch = median_pitch(*sf.read(job.reference, dtype="float32"))
-    for i, item in enumerate(rows, 1):
-        info = metadata(job, item)
-        key = digest(VERSION, info["audio"], item["spoken"], speech.device())
-        path = folder / (key + ".json")
-        result = read(path, {})
-        # A prior automatic CPU fallback need not invalidate an identical recording.
-        accepted_key = key
-        if result.get("key") != key and job.cfg.get("speech_device") == "auto":
-            other = "cuda" if speech.device() == "cpu" else "cpu"
-            previous = digest(VERSION, info["audio"], item["spoken"], other)
-            saved = read(folder / (previous + ".json"), {})
-            if saved.get("key") == previous:
-                result, accepted_key = saved, previous
-        if result.get("key") != accepted_key:
-            if recognizer is None:
-                recognizer = speech.model()
-            result = _listen(recognizer, wav(job, item), item["spoken"])
-            result["key"] = key
-            write(path, result)
-            fresh += 1
-            progress("回听", i, len(rows))
+    for item, (key, info) in zip(rows, links, strict=True):
+        result = results[key]
         item["qc"] = {**result, "limit": info["limit"]}
         item["raw_ms"] = info["ms"]
         pitch = result.get("pitch_hz")
         if pitch and ref_pitch and info["ms"] >= 1500:
-            # Account for local intonation while retaining a stable speaker reference.
+            # Pitch depends on the edited timeline, transcription on the audio alone.
             expected = ref_pitch
             if not job.cfg.get("reference") and job.asr_wav.is_file():
                 original, sr = sf.read(
@@ -174,7 +312,7 @@ def _assess(job, rows):
                 if local and 0.64 * ref_pitch < local < 1.56 * ref_pitch:
                     expected = math.sqrt(local * ref_pitch)
             item["qc"]["pitch_deviation_st"] = round(abs(12 * math.log2(pitch / expected)), 2)
-    return fresh
+    return len(pending)
 
 
 def _timing(item):
@@ -210,7 +348,8 @@ def _rank(item):
 
 def check(job: Job):
     rows = read(job.run / "plan.json")
-    n = _assess(job, rows)
+    stats = {}
+    n = _assess(job, rows, stats)
     retry = []
     for item in rows:
         if not _bad(item):
@@ -224,13 +363,24 @@ def check(job: Job):
         generated=n,
         retry_count=len(retry),
         cached=not n,
+        **stats,
     )
 
 
 def recheck(job: Job):
     alternatives = read(job.run / "retry-lines.json")
     rows = read(job.run / "selected.json")
-    n = _assess(job, alternatives)
+    for alt in alternatives:
+        pos = alt["index"] - 1
+        if not 0 <= pos < len(rows):
+            raise DubError("重读记录的句号越界。请重新运行。", kind="cache")
+        original = rows[pos]
+        if alt["key"] != digest(original["key"], "reread") or any(
+            alt[k] != original[k] for k in ("start", "end", "text", "spoken", "index")
+        ):
+            raise DubError("重读记录与本次配音稿不一致。请重新运行。", kind="cache")
+    stats = {}
+    n = _assess(job, alternatives, stats)
     replaced = []
     for alt in alternatives:
         index = alt["index"] - 1
@@ -246,4 +396,5 @@ def recheck(job: Job):
         replaced=replaced,
         review=remaining,
         cached=not n,
+        **stats,
     )

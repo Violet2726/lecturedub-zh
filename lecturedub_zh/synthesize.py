@@ -50,6 +50,8 @@ def make_plan(job):
 
 
 def wav(job, item):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item["key"]):
+        raise DubError("无效的配音缓存键，请重新运行。", kind="cache")
     return job.cache / "tts" / (item["key"] + ".wav")
 
 
@@ -59,7 +61,12 @@ def metadata(job, item):
 
 def available(job, item):
     old = metadata(job, item)
-    return old.get("key") == item["key"] and valid(wav(job, item), old.get("audio"))
+    return (
+        old.get("key") == item["key"]
+        and type(old.get("ms")) is int
+        and old["ms"] > 0
+        and valid(wav(job, item), old.get("audio"))
+    )
 
 
 def trim(x, pad_ms=42):
@@ -142,11 +149,16 @@ def _run(job: Job, rows):
     job.cache_dir("tts")
     queue = {r["key"]: r for r in rows if not available(job, r)}
     generated = []
+    load_s = 0
+    generate_s = 0
     if queue:
         ref = read(job.cache / "reference.json")
         if not valid(job.reference, ref["file"]):
             raise DubError("参考录音已变化，请重新运行以恢复。")
+        started = time.monotonic()
         with VoxCPM(job.reference) as model:
+            load_s = time.monotonic() - started
+            started = time.monotonic()
             for pos, item in enumerate(queue.values(), 1):
                 progress("配音", pos, len(queue), f"（字幕 {item['index']}）")
                 try:
@@ -154,6 +166,7 @@ def _run(job: Job, rows):
                 except DubError as e:
                     raise DubError(f"字幕第 {item['index']} 条。{e}") from e
                 generated.append(item["index"])
+            generate_s = time.monotonic() - started
     return dict(
         summary=f"新合成 {len(queue)} 条，复用 {len(rows) - len(queue)} 条",
         total=len(rows),
@@ -161,6 +174,8 @@ def _run(job: Job, rows):
         generated_lines=sorted(generated),
         cached=not queue,
         device="cuda" if queue else None,
+        load_seconds=round(load_s, 3),
+        generate_seconds=round(generate_s, 3),
     )
 
 

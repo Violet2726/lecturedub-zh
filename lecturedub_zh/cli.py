@@ -209,6 +209,7 @@ def child(stage, job, gpu, device=None):
     peak = before
     samples = utilization = utilization_count = 0
     t0 = time.monotonic()
+    wall0 = time.time()
     cpu0 = os.times()
     runtime_home = ROOT / "work" / "runtime-home"
     runtime_home.mkdir(exist_ok=True)
@@ -263,6 +264,7 @@ def child(stage, job, gpu, device=None):
         stage=stage,
         pid=proc.pid,
         seconds=round(time.monotonic() - t0, 3),
+        wall_seconds=round(time.time() - wall0, 3),
         before_mib=before,
         peak_mib=peak,
         after_mib=gpu.used(),
@@ -286,6 +288,7 @@ def child(stage, job, gpu, device=None):
 
 def orchestrate(job, t0):
     gpu = Gpu()
+    wall0 = time.time() - (time.monotonic() - t0)
     info = {
         "device": gpu.name,
         "version": __version__,
@@ -356,6 +359,7 @@ def orchestrate(job, t0):
         raise
     finally:
         info["seconds"] = round(time.monotonic() - t0, 3)
+        info["wall_seconds"] = round(time.time() - wall0, 3)
         info["rtf"] = round(info["seconds"] * 1000 / job.duration, 5)
         info["peak_mib"] = max(
             (s["peak_mib"] for s in info["stages"] if s["peak_mib"] is not None), default=None
