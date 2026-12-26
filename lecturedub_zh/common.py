@@ -182,13 +182,17 @@ def ff(*args, data=None, cwd=None) -> bytes:
     return command(_ffmpeg_args(args), data, cwd=cwd)
 
 
-@contextmanager
 def ff_stream(*args, cwd=None):
     """Stream a raw FFmpeg output without buffering the whole track or blocking on stderr."""
+    return _stream(_ffmpeg_args(args), cwd=cwd)
+
+
+@contextmanager
+def _stream(args, *, cwd=None):
     with (
         tempfile.TemporaryFile() as errors,
         subprocess.Popen(
-            [str(arg) for arg in _ffmpeg_args(args)],
+            [str(arg) for arg in args],
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -203,7 +207,7 @@ def ff_stream(*args, cwd=None):
             if proc.wait():
                 errors.seek(max(0, errors.tell() - 2000))
                 detail = errors.read().decode("utf-8", "replace")
-                raise CommandError(f"ffmpeg 退出码 {proc.returncode}\n{detail}")
+                raise CommandError(f"{Path(args[0]).name} 退出码 {proc.returncode}\n{detail}")
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -230,60 +234,75 @@ def probe(path: Path) -> dict:
     )
 
 
+def video_packets(path, stream="v:0", interval="%"):
+    """Iterate visible packet clocks without loading a complete ffprobe report."""
+    args = [
+        TOOLS / "ffprobe",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-select_streams",
+        stream,
+        "-read_intervals",
+        interval,
+        "-show_entries",
+        "packet=pts_time,dts_time,duration_time,flags",
+        "-of",
+        "csv=p=0",
+        path,
+    ]
+    with _stream(args) as output:
+        for line in output:
+            fields = line.split(b",", 4)
+            if len(fields) < 4 or b"D" in fields[3]:
+                continue
+            pts, dts, duration = fields[:3]
+            yield (
+                None if pts == b"N/A" else float(pts),
+                None if dts == b"N/A" else float(dts),
+                0.0 if duration == b"N/A" else float(duration),
+            )
+
+
 def _video_clock(path, track, container, start):
     """Measure presentation duration and recover a missing initial decode clock."""
     if track.get("duration"):
         return float(track["duration"]), None
 
-    def packets(interval):
-        raw = command(
-            [
-                TOOLS / "ffprobe",
-                "-v",
-                "error",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-select_streams",
-                track["index"],
-                "-read_intervals",
-                interval,
-                "-show_entries",
-                "packet=pts_time,dts_time,duration_time",
-                "-of",
-                "json",
-                path,
-            ]
-        )
-        return json.loads(raw).get("packets", [])
-
     # Matroska can report an absolute container end even when the video starts
     # later or is shorter. Read the tail packets without decoding pictures.
     hint = float(container.get("duration") or 0)
-    tail = packets(f"{max(0, hint - 8):.6f}%")
-    if not tail and hint > 8:
-        tail = packets("%")
-    if not tail or not any("pts_time" in p for p in tail):
+    last = decode = None
+    for interval in [f"{hint - 8:.6f}%", "%"] if hint > 8 else ["%"]:
+        for pts, dts, duration in video_packets(path, track["index"], interval):
+            if pts is not None and (last is None or pts > last[0]):
+                last = pts, duration
+            decode = dts, duration
+        if last:
+            break
+    if not last:
         raise DubError("无法确定视频轨道的首尾时间，请重新封装后重试。", kind="media")
-    last = max(tail, key=lambda p: float(p.get("pts_time", "-inf")))
-    span = float(last.get("duration_time", 0))
+    span = last[1]
     if not span:
         rate = track.get("avg_frame_rate", "0/0")
         if rate not in {"0/0", "N/A", "0/1"}:
             span = 1 / float(Fraction(rate))
-    end = float(last["pts_time"]) + span
+    end = last[0] + span
     lead = None
     delay = track.get("has_b_frames", 0)
-    if delay and tail[-1].get("dts_time") and "matroska" in container.get("format_name", ""):
+    if delay and decode[0] is not None and "matroska" in container.get("format_name", ""):
         # MP4 derives duration from the decode clock. With VFR, filling unknown
         # DTS from nominal FPS can lose the final frames. Only fill the absent
         # prefix when both its first known DTS and the decode tail are known.
-        head = packets(f"%+#{delay + 1}")
+        head = list(video_packets(path, track["index"], f"%+#{delay + 1}"))
         if (
             len(head) == delay + 1
-            and all("dts_time" not in p for p in head[:delay])
-            and abs(float(head[delay].get("dts_time", "inf")) - start) < 0.001
+            and all(p[1] is None for p in head[:delay])
+            and head[delay][1] is not None
+            and abs(head[delay][1] - start) < 0.001
         ):
-            decode_end = float(tail[-1]["dts_time"]) + float(tail[-1].get("duration_time", span))
+            decode_end = decode[0] + (decode[1] or span)
             missing = end - decode_end
             if 0 < missing and missing < end - start:
                 lead = (delay, round(missing / delay, 9))

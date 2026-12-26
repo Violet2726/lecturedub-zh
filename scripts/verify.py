@@ -16,8 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh.common import (
     ROOT,
-    TOOLS,
-    command,
+    video_packets,
     digest,
     valid,
     AUDIO_THREADS,
@@ -298,28 +297,11 @@ def video_pts(path, stream="v:0"):
     """Presentation order, excluding preroll packets marked discard by the demuxer."""
     import numpy as np
 
-    data = command(
-        [
-            TOOLS / "ffprobe",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-select_streams",
-            stream,
-            "-show_entries",
-            "packet=pts_time,flags",
-            "-of",
-            "csv=p=0",
-            path,
-        ]
-    )
-
     def values():
-        for line in data.splitlines():
-            pts, _, flags = line.partition(b",")
-            if pts and pts != b"N/A" and b"D" not in flags.split(b",", 1)[0]:
-                yield float(pts) * 1000
+        for pts, _, _ in video_packets(path, stream):
+            if pts is None:
+                raise DubError("视频帧缺少显示时间戳。", kind="media")
+            yield pts * 1000
 
     times = np.fromiter(values(), dtype="float64")
     if not len(times) or not np.isfinite(times).all():
