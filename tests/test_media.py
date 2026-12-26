@@ -1,6 +1,8 @@
 """Deterministic tests with generated tones. No model weights or network required."""
 
+import os
 import tempfile
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from lecturedub_zh.render import align, fit, mux, shorten_pauses
 from lecturedub_zh.separate import extract, separate
 from lecturedub_zh.subtitles import Cue, srt
 from lecturedub_zh.synthesize import make_plan, wav, available
-from scripts.verify import mix_sync, verify
+from scripts.verify import check_frames, mix_sync, verify
 
 
 class Media(unittest.TestCase):
@@ -90,6 +92,58 @@ class Media(unittest.TestCase):
             self.assertIn(result["backend"], ("nvdec+nvenc", "nvenc", "libx264"))
             self.assertEqual(result["media"]["codec"], "h264")
             ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-")
+
+    def test_small_subtitle_strokes_and_missing_ink(self):
+        from lecturedub_zh.captions import NOTO, Layout, Page, ass, prepare_files
+        from lecturedub_zh.common import DubError
+
+        # Exercise the open-font CI configuration even on a WSL host with Segoe UI.
+        fonts = {}
+        dejavu = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+        if dejavu.is_file():
+            fonts["LECTUREDUB_ZH_EN_FONT"] = str(dejavu)
+        if NOTO.is_file():
+            fonts["LECTUREDUB_ZH_ZH_FONT"] = str(NOTO)
+        with patch.dict(os.environ, fonts):
+            layout = Layout(16 / 9, 180)
+        pages = [
+            Page(i * 1000, i * 1000 + 1000, "第一条。", word, i + 1)
+            for i, word in enumerate(("Test one.", "Test two.", "I", "x", "1", "i"))
+        ]
+        script, _ = ass(layout, pages)
+        (ROOT / "work/tmp").mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as folder:
+            root = Path(folder)
+            movie = root / "small.mp4"
+            prepare_files(root, layout, script)
+
+            def render(content, bg):
+                (root / "captions.ass").write_text(content, encoding="utf-8")
+                ff(
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c={bg}:s=320x180:r=25:d={len(pages)}",
+                    "-vf",
+                    "ass=filename=captions.ass:fontsdir=fonts",
+                    "-c:v",
+                    "libx264",
+                    "-threads:v",
+                    2,
+                    "-crf",
+                    18,
+                    movie,
+                    cwd=root,
+                )
+                return check_frames(movie, pages, layout)
+
+            visible = render(script, "0x808080")
+            for lang in ("zh", "en"):
+                self.assertEqual(visible[lang]["checked"], len(pages))
+                self.assertGreaterEqual(visible[lang]["min_pixel_match"], 0.86)
+            for tag, background in [(r"\1a&HFF&", "black"), (r"\bord0\shad0", "white")]:
+                with self.subTest(tag=tag), self.assertRaisesRegex(DubError, "en .*实帧"):
+                    render(script.replace(",EN,,0,0,0,,{", ",EN,,0,0,0,,{" + tag), background)
 
     def test_detect_real_mix_delay(self):
         rng = np.random.default_rng(45)

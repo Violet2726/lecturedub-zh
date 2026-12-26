@@ -167,7 +167,8 @@ def source_info(path: Path) -> dict:
     sar = vid.get("sample_aspect_ratio")
     if sar and sar not in {"0:1", "N/A"}:
         aspect *= float(Fraction(sar.replace(":", "/")))
-    if any(int(d.get("rotation", 0)) % 180 for d in vid.get("side_data_list", [])):
+    rotated = any(int(d.get("rotation", 0)) % 180 for d in vid.get("side_data_list", []))
+    if rotated:
         aspect = 1 / aspect
     audio_ms = round(float(aud.get("duration") or 0) * 1000)
     copy_audio = (
@@ -193,6 +194,7 @@ def source_info(path: Path) -> dict:
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),
         aspect=aspect,
+        display_height=vid["width"] if rotated else vid["height"],
         frames=int(vid.get("nb_frames", 0)),
         copy_audio=copy_audio,
         width=vid["width"],

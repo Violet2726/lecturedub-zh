@@ -218,7 +218,7 @@ def _shared(text):
 
 
 class Layout:
-    def __init__(self, aspect):
+    def __init__(self, aspect, height=None):
         if not 0.08 < aspect < 15:
             raise DubError("视频宽高比异常，无法生成双语字幕。")
         self.h = round(720 / min(1, aspect))
@@ -228,8 +228,11 @@ class Layout:
         self.scale = min(1.0, self.w / 940)
         self.zh = Face("zh")
         self.en = Face("en")
-        self.cn_size = 50 * self.scale
-        self.en_size = 37 * self.scale
+        # ASS scales every dimension from PlayResY. At 180p, 37 script units
+        # produce a 9.25 px em and thin strokes can be entirely antialiased.
+        self.pixel = self.h / (height or self.h)
+        self.cn_size = max(50 * self.scale, 18 * self.pixel)
+        self.en_size = max(37 * self.scale, 16 * self.pixel)
 
     def widths(self, a, b):
         return (
@@ -293,6 +296,8 @@ class Layout:
         base = self.cn_size if zh else self.en_size
         if not text:
             return [], base
+        if len(text) <= 3:
+            base = max(base, 18 * self.pixel)
         parts = [text]
         while max(face.width(s) * base / self.width for s in parts) > 1.115:
             k = max(range(len(parts)), key=lambda i: face.width(parts[i]))
@@ -436,11 +441,13 @@ def _screen_text(job):
     return []
 
 
-def _fit_page(rows, boxes, lift):
+def _fit_page(rows, boxes, lift, min_scale):
     # Prefer centered captions. Allow a small horizontal adjustment to leave
     # a terminal prompt at one side readable. Both languages move together.
     best = None
     for scale in (1, 0.94, 0.88, 0.82):
+        if scale < min_scale:
+            break
         edge = _W * 0.455 - max(r[0] for r in rows) * scale
         reach = max(0, min(_W * 0.07, edge))
         lo, hi = _W / 2 - reach, _W / 2 + reach
@@ -501,7 +508,8 @@ def _avoid_text(pages, layout, grid):
         )
         order = [previous, 0, 4, 8, 12] if carry else [0, 4, 8, 12]
         for lift in dict.fromkeys(order):
-            styles = [_fit_page(rows, boxes, lift) for rows, boxes in lines]
+            min_scale = min(1.0, 16 * layout.pixel / layout.en_size)
+            styles = [_fit_page(rows, boxes, lift, min_scale) for rows, boxes in lines]
             if all(styles):
                 result.extend(
                     replace(p, lift_pct=lift, scale=s[1], offset=s[2])
@@ -541,7 +549,7 @@ def ass(layout, pages):
         ("EN", layout.en, layout.en_size, "F7F7F7", 2.0),
     ]:
         styles.append(
-            f"Style: {key},{face.family},{size:.2f},&H00{color},&H00FFFFFF,&H07080808,&H8A000000,{face.bold},0,0,0,100,100,0,0,1,{outline * layout.scale:.2f},{1.10 * layout.scale:.2f},2,0,0,0,1"
+            f"Style: {key},{face.family},{size:.2f},&H00{color},&H00FFFFFF,&H07080808,&H8A000000,{face.bold},0,0,0,100,100,0,0,1,{max(outline * layout.scale, 1.1 * layout.pixel):.2f},{1.10 * layout.scale:.2f},2,0,0,0,1"
         )
     result = [
         "[Script Info]",
@@ -568,6 +576,9 @@ def ass(layout, pages):
             step = round(size * 0.97)
             for segment in reversed(parts):
                 center = round(layout.w * (0.5 + p.offset / _W))
+                if len(segment) <= 3 and size < 24 * layout.pixel:
+                    # A single centred stem (I, l) otherwise straddles two pixels.
+                    center = round(center + layout.pixel / 2, 2)
                 tags = rf"{{\an2\pos({center},{bottom})\fs{size * p.scale:.2f}\q2}}"
                 result.append(
                     f"Dialogue: 0,{_stamp(p.start)},{_stamp(p.end)},{key},,0,0,0,,{tags}{_literal(segment)}"
@@ -592,7 +603,7 @@ def prepare_files(directory, layout, script):
 
 def compose(job, zh):
     """Build one shared plan used for the final render and its offline checks."""
-    layout = Layout(job.info["aspect"])
+    layout = Layout(job.info["aspect"], job.info.get("display_height", job.info["height"]))
     en = read_srt(job.en, job.duration)
     words = read(job.cache / "asr.json", {}).get("words", [])
     pages = _avoid_text(layout.pages(zh, en, words), layout, _screen_text(job))
