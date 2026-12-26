@@ -16,6 +16,7 @@ from .common import (
     digest,
     ff,
     failure_kind,
+    file_identity,
     probe,
     progress,
     read,
@@ -322,6 +323,13 @@ def _encode(job, tmp, backend, directory, burn):
             "[voice][music]amix=inputs=2:duration=first:normalize=0[mix];"
         )
         current, extra = "[mix]", 3
+    video = f"0:{job.info['video']}"
+    if backend == "remux":
+        # Only take video from the verified render. Both audio tracks must
+        # come from their original sources, never a previous AAC mix.
+        args += video_input(job.mp4, {})
+        video = f"{extra}:v:0"
+        extra += 1
     second = []
     if job.cfg["keep_original"]:
         if job.info["copy_audio"]:
@@ -342,7 +350,7 @@ def _encode(job, tmp, backend, directory, burn):
         "-filter_complex",
         graph,
         "-map",
-        f"0:{job.info['video']}",
+        video,
         "-map",
         "[out]",
         *second,
@@ -369,9 +377,9 @@ def _encode(job, tmp, backend, directory, burn):
     ]
     if job.info.get("copyright"):
         args += ["-metadata", "copyright=" + job.info["copyright"]]
-    if backend == "copy":
+    if backend in ("copy", "remux"):
         args += ["-c:v", "copy"]
-        if lead := job.info.get("decode_lead"):
+        if backend == "copy" and (lead := job.info.get("decode_lead")):
             count, step = lead
             args += [
                 "-bsf:v",
@@ -435,6 +443,14 @@ def mux(job: Job):
     if [Cue(x["start"], x["end"], x["text"]) for x in chosen] != zh:
         raise DubError("运行期间字幕已变化，请再次运行。")
     burn = job.cfg["subtitles"] == "bilingual"
+
+    def state():
+        paths = [job.mp4]
+        if burn:
+            paths.append(job.path / "subtitle-layout.json")
+        return [file_identity(p) if p.exists() else None for p in paths]
+
+    previous = state()
     caption_key = None
     detail = {}
     if burn:
@@ -443,23 +459,35 @@ def mux(job: Job):
         detail = dict(
             pages=len(pages), max_lines=lines, unpaired=sorted({p.index for p in pages if not p.en})
         )
+    picture = digest(MUX, job.cfg["sha256"], job.info, caption_key)
     key = digest(
-        MUX,
-        job.cfg["sha256"],
+        picture,
         read(job.cache / "alignment.json"),
         read(job.cache / "separate.json")["key"],
-        job.cfg["bg_db"],
+        None if job.cfg["no_separate"] else job.cfg["bg_db"],
         job.cfg["keep_original"],
-        caption_key,
     )
     tag = job.cache / "mux.json"
     old = read(tag, {})
-    if old.get("key") == key and valid(job.mp4, old.get("file")):
+    ready = old.get("picture") == digest(picture, old.get("file")) and valid(
+        job.mp4, old.get("file")
+    )
+
+    def check_inputs():
         job.ensure_current(publish=True)
+        if previous != state():
+            raise DubError(
+                "封装期间成片或字幕布局已变化，保留现有文件。请重新运行。", kind="conflict"
+            )
+
+    if ready and old.get("key") == key:
+        check_inputs()
         return dict(summary="成片已是最新", cached=True, media=old["media"], **detail)
     backends = ["nvdec+nvenc", "nvenc", "libx264"]
     if not burn and job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
         backends.insert(0, "copy")
+    elif ready:
+        backends.insert(0, "remux")
     fallbacks = []
     with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as directory, atomic(job.mp4) as tmp:
         if burn:
@@ -477,8 +505,14 @@ def mux(job: Job):
                 ):
                     raise
                 fallbacks.append({"backend": backend, "error": str(exc)})
-        job.ensure_current(publish=True)
-    write(tag, dict(key=key, file=record(job.mp4), media=media, captions=caption_key))
+        check_inputs()
+    output = record(job.mp4)
+    write(
+        tag,
+        dict(
+            key=key, file=output, picture=digest(picture, output), media=media, captions=caption_key
+        ),
+    )
     label = f"底部双语字幕 {len(pages)} 屏" if burn else "沿用原片字幕"
     return dict(
         summary=f"中文配音，{label}，{backend}",

@@ -15,7 +15,7 @@ from lecturedub_zh.review import publish_review
 from lecturedub_zh.separate import extract, separate
 from lecturedub_zh.subtitles import Cue, srt
 from lecturedub_zh.synthesize import make_plan, wav, available
-from scripts.verify import check_frames, mix_sync, verify
+from scripts.verify import check_frames, mix_sync, verify, video_hash
 
 
 class Media(unittest.TestCase):
@@ -342,6 +342,18 @@ class Media(unittest.TestCase):
                     self.assertLessEqual(summary["max_abs_error_ms"], 1)
                     self.assertEqual(set(np.round(np.diff(times)).astype(int)), {40, 80, 120})
                     self.assertAlmostEqual(source_info(job.mp4)["aspect"], info["aspect"], places=4)
+                # Already normalized timestamps must not receive the source
+                # offset or its leading decode-time correction a second time.
+                picture = video_hash(job.mp4)
+                job.cfg["keep_original"] = False
+                self.assertEqual(mux(job)["backend"], "remux")
+                np.testing.assert_array_equal(check_timing(job)[0], times)
+                job.cfg["keep_original"] = True
+                result = mux(job)
+                self.assertEqual(result["backend"], "remux")
+                self.assertEqual(result["media"]["stream_start_ms"], [0.0, 0.0, 0.0])
+                self.assertEqual(video_hash(job.mp4), picture)
+                np.testing.assert_array_equal(check_timing(job)[0], times)
 
     def test_detect_real_mix_delay(self):
         rng = np.random.default_rng(45)
@@ -431,18 +443,65 @@ class Media(unittest.TestCase):
         self.assertEqual(tracks[0]["codec_name"], "h264")
         with sf.SoundFile(job.cache / "mandarin.wav") as prepared:
             self.assertEqual(len(prepared), 5 * SR)
+        # A changed recording with identical on-screen captions needs no
+        # video encoder. Verify both that the audio changed and that the
+        # English original was carried over from the source.
+        video = video_hash(job.mp4)
+        prior = record(job.mp4)
+        voice = wav(job, rows[0])
+        audio, sr = sf.read(voice, dtype="float32")
+        sf.write(voice, -audio, sr)
+        write(voice.with_suffix(".json"), dict(audio=record(voice), ms=3000, key=rows[0]["key"]))
+        self.assertEqual(align(job)["generated"], 1)
+        self.assertEqual(mux(job)["backend"], "remux")
+        self.assertEqual(video_hash(job.mp4), video)
+        self.assertNotEqual(record(job.mp4), prior)
+        publish_review(job, "mux")
+        updated = verify(job)
+        self.assertTrue(updated["original_audio_identical"])
+        self.assertEqual(updated["decoded_mix_sync"]["abs_offset_ms"]["max"], 0)
+
+        from lecturedub_zh import render
+        from lecturedub_zh.common import DubError
+
+        before = record(job.mp4)
+        validate = render._validate
+        layout_path = job.path / "subtitle-layout.json"
+
+        def change_layout(path, task):
+            write(layout_path, [{"first": 1, "last": 1, "lift_pct": 5}])
+            return validate(path, task)
+
+        job.cfg["keep_original"] = False
+        with patch.object(render, "_validate", side_effect=change_layout):
+            with self.assertRaisesRegex(DubError, "布局已变化"):
+                mux(job)
+        self.assertEqual(before, record(job.mp4))
+        self.assertTrue(layout_path.is_file())
+        moved = mux(job)
+        self.assertNotEqual(moved["backend"], "remux")
+        self.assertNotEqual(video_hash(job.mp4), video)
+        layout_path.unlink()
+        job.cfg["keep_original"] = True
+        self.assertNotEqual(mux(job)["backend"], "remux")
+        self.assertEqual(video_hash(job.mp4), video)
         zh_audio = record(job.cache / "mandarin.wav")
         job.en.write_text(job.en.read_text().replace("Test one.", "First sample."))
-        from lecturedub_zh.common import DubError
 
         with self.assertRaises(DubError):
             publish_review(job, "mux")
         self.assertTrue(align(job)["cached"])
-        self.assertFalse(mux(job)["cached"])
+        changed = mux(job)
+        self.assertFalse(changed["cached"])
+        self.assertNotEqual(changed["backend"], "remux")
+        self.assertNotEqual(video_hash(job.mp4), video)
         self.assertEqual(zh_audio, record(job.cache / "mandarin.wav"))
         self.assertTrue(mux(job)["cached"])
         job.mp4.write_bytes(b"broken")
-        self.assertFalse(mux(job)["cached"])
+        repaired = mux(job)
+        self.assertFalse(repaired["cached"])
+        self.assertNotEqual(repaired["backend"], "remux")
+        self.assertNotIn("remux", [r["backend"] for r in repaired["fallbacks"]])
         job.cfg["subtitles"] = "existing"
         self.assertFalse(mux(job)["cached"])
         self.assertTrue(mux(job)["cached"])
