@@ -147,6 +147,28 @@ class Bilingual(unittest.TestCase):
         self.assertEqual(changed[1], pages[1])
         self.assertEqual(changed[2], moved[2])
 
+    def test_sustained_legend_and_fleeting_clutter_have_different_costs(self):
+        layout = Layout(16 / 9)
+        legend = [[100, 142, 670, 205]]
+        dense = [[0, 0, 768, 216]]
+
+        def page(i, a, b):
+            return Page(a * 1000, b * 1000, "这里要保留底部的图例。", "Keep the legend visible.", i)
+
+        pages = [page(1, 0, 1), page(2, 1, 5), page(3, 5, 9), page(4, 9, 13), page(5, 13, 14)]
+        moved = _avoid_text(pages, layout, [[]] + [legend] * 12 + [[]])
+        self.assertEqual([p.index for p in moved], [p.index for p in pages])
+        self.assertEqual(moved[0], pages[0])
+        self.assertEqual(moved[-1], pages[-1])
+        self.assertTrue(12 < moved[1].lift_pct <= 20)
+        self.assertEqual(len({p.lift_pct for p in moved[1:4]}), 1)
+        self.assertEqual(_avoid_text(pages, layout, [dense] * 14), pages)
+        brief = [page(1, 0, 1), page(2, 1, 2), page(3, 2, 3)]
+        self.assertEqual(_avoid_text(brief, layout, [[], legend, []]), brief)
+        # A manual position overrides the selected cue only.
+        fixed = apply_layout(moved, [{"first": 3, "last": 3, "lift_pct": 0}])
+        self.assertEqual(fixed, moved[:2] + [pages[2]] + moved[3:])
+
     def test_no_page_breaks_inside_common_math_notation(self):
         from lecturedub_zh.captions import _options
 

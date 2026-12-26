@@ -442,8 +442,6 @@ def _fit_page(rows, boxes, lift, min_scale):
         lo, hi = _W / 2 - reach, _W / 2 + reach
         for half, y, h in rows:
             y -= _H * lift / 100
-            if y - h < -0.08 * _H:
-                return None
             for x0, top, x1, bot in boxes:
                 if top > y + 1 or bot < y - h * scale * 0.91 - 1:
                     continue
@@ -461,57 +459,118 @@ def _fit_page(rows, boxes, lift, min_scale):
     return best
 
 
+def _obstruction(page, rows, grid, lift):
+    """Estimate seconds of overlap. Saturate on dense texture, which can be a graph."""
+    area = visible = 0.0
+    for i in range(page.start // 1000, min(len(grid), (page.end + 999) // 1000)):
+        overlap = 0
+        for half, y, h in rows:
+            y -= _H * lift / 100
+            for x0, top, x1, bottom in grid[i]:
+                height = min(y, bottom) - max(y - h * 0.91, top)
+                if height > 0:
+                    width = min(_W / 2 + half, x1) - max(_W / 2 - half, x0)
+                    overlap += height * max(0, width)
+        if overlap:
+            seconds = (min(page.end, (i + 1) * 1000) - max(page.start, i * 1000)) / 1000
+            area += seconds * overlap
+            visible += seconds
+    # About two full-size Chinese glyphs in this preview occupy 0.5%
+    # of the frame. Do not keep penalizing a texture after saturation.
+    return min(visible, area / (_W * _H * 0.005))
+
+
+def _placements(items, layout, grid):
+    lines = []
+    for p in items:
+        boxes = {tuple(r) for frame in grid[p.start // 1000 : (p.end + 999) // 1000] for r in frame}
+        bottom = layout.bottom
+        rows = []
+        for lang in ("en", "zh"):
+            parts, size = layout.lines(getattr(p, lang), lang)
+            face = getattr(layout, lang)
+            for text in reversed(parts):
+                half = face.width(text) * size / layout.w * _W / 2
+                y = bottom / layout.h * _H - _H / 2
+                rows.append((half, y, size / layout.h * _H))
+                bottom -= round(size * 0.97)
+        lines.append((rows, boxes))
+
+    plain = [(1.0, 0)] * len(items)
+    if not any(boxes for _, boxes in lines):
+        return {0: (0.0, plain)}
+    candidates = {}
+    min_scale = min(1.0, 16 * layout.pixel / layout.en_size)
+    for lift in range(0, 21, 2):
+        if any(y - h - _H * lift / 100 < -0.08 * _H for rows, _ in lines for _, y, h in rows):
+            break
+        styles = [_fit_page(rows, boxes, lift, min_scale) for rows, boxes in lines]
+        if all(styles):
+            candidates[lift] = [(s[1], s[2]) for s in styles]
+        else:
+            candidates[lift] = None
+
+    # Keep a clear solution in the normal subtitle band whenever possible.
+    # On dense slides require a local improvement before trading off
+    # continuity with neighbouring cues.
+    clear = any(place for k, place in candidates.items() if k <= 12)
+    options = {}
+    baseline = ()
+    for lift, styles in candidates.items():
+        risk = 0.0
+        if not styles:
+            if clear:
+                continue
+            losses = [
+                _obstruction(p, rows, grid, lift) for p, (rows, _) in zip(items, lines, strict=True)
+            ]
+            if not lift:
+                baseline = losses
+            elif any(x > b for x, b in zip(losses, baseline, strict=True)):
+                continue
+            risk = sum(losses)
+            styles = plain
+        cost = risk + sum(
+            p.duration / 1000 * (lift / 100 + abs(dx) / _W + 1 - scale)
+            for p, (scale, dx) in zip(items, styles, strict=True)
+        )
+        if not clear and lift and cost >= options[0][0]:
+            continue
+        options[lift] = cost, styles
+    return options or {0: (0.0, plain)}
+
+
 def _avoid_text(pages, layout, grid):
-    """Choose a steady vertical position across the pages of each spoken cue."""
+    """Balance overlap, readability and motion over successive spoken cues."""
     if not grid:
         return pages
-    result = []
-    previous, prev_end = 0, -4000
-    for _, group in groupby(pages, lambda x: x.index):
+    costs = {0: 0.0}
+    path = []
+    prev_end = -4000
+    for _, group in groupby(pages, lambda p: p.index):
         items = list(group)
-        lines = []
-        for p in items:
-            boxes = {
-                tuple(r) for frame in grid[p.start // 1000 : (p.end + 999) // 1000] for r in frame
-            }
-            bottom = layout.bottom
-            rows = []
-            for lang in ("en", "zh"):
-                parts, size = layout.lines(getattr(p, lang), lang)
-                face = getattr(layout, lang)
-                for text in reversed(parts):
-                    half = face.width(text) * size / layout.w * _W / 2
-                    y = bottom / layout.h * _H - _H / 2
-                    rows.append((half, y, size / layout.h * _H))
-                    bottom -= round(size * 0.97)
-            lines.append((rows, boxes))
-        # Keep the prior lift while the same obstructed lower region remains visible.
-        carry = (
-            previous
-            and items[0].start - prev_end < 1300
-            and any(
-                box[2] > _W * 0.23 and box[0] < _W * 0.77 and box[3] > _H * 0.34
-                for _, boxes in lines
-                for box in boxes
+        close = items[0].start - prev_end < 1300
+        choices = _placements(items, layout, grid)
+        current = {}
+        for lift, (local, styles) in choices.items():
+            # Penalize both switching and distance. Release the continuity
+            # constraint across a pause in the narration.
+            cost, prior = min(
+                (v + (1 + abs(lift - y) / 5 if close and lift != y else 0), y)
+                for y, v in costs.items()
             )
-        )
-        order = [previous, 0, 4, 8, 12] if carry else [0, 4, 8, 12]
-        for lift in dict.fromkeys(order):
-            min_scale = min(1.0, 16 * layout.pixel / layout.en_size)
-            styles = [_fit_page(rows, boxes, lift, min_scale) for rows, boxes in lines]
-            if all(styles):
-                result.extend(
-                    replace(p, lift_pct=lift, scale=s[1], offset=s[2])
-                    for p, s in zip(items, styles)
-                )
-                previous = lift
-                break
-        else:
-            # Dense pages may leave no gap. Keep the normal subtitle band.
-            result.extend(items)
-            previous = 0
+            current[lift] = cost + local, prior, styles
+        costs = {y: value[0] for y, value in current.items()}
+        path.append((items, current))
         prev_end = items[-1].end
-    return result
+    lift = min(costs, key=costs.get)
+    result = []
+    for items, options in reversed(path):
+        _, prior, styles = options[lift]
+        for p, (scale, dx) in zip(reversed(items), reversed(styles), strict=True):
+            result.append(replace(p, lift_pct=lift, scale=scale, offset=dx))
+        lift = prior
+    return result[::-1]
 
 
 def _stamp(ms):
