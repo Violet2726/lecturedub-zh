@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
+import errno
 import hashlib
 import json
 import os
@@ -24,9 +25,52 @@ AUDIO_THREADS = min(THREADS, 4)
 class DubError(Exception):
     """Actionable failure, suitable for display by the CLI."""
 
+    def __init__(self, message, *, kind="input"):
+        super().__init__(message)
+        self.kind = kind
+
 
 class CommandError(DubError):
     """An external program exited unsuccessfully, as distinct from a failed media check."""
+
+
+def failure_kind(exc):
+    """Only a diagnosed device failure may trigger a CPU retry."""
+    if isinstance(exc, DubError) and exc.kind != "input":
+        return exc.kind
+    if exc.__cause__ is not None:
+        cause = failure_kind(exc.__cause__)
+        if cause not in ("internal", "input"):
+            return cause
+    text = str(exc).casefold()
+    if isinstance(exc, OSError):
+        if exc.errno in {errno.ENOSPC, errno.EDQUOT}:
+            return "disk_full"
+        if exc.errno == errno.ENOMEM:
+            return "memory"
+        if isinstance(exc, PermissionError):
+            return "permission"
+    if "no space left on device" in text or "disk quota exceeded" in text:
+        return "disk_full"
+    if isinstance(exc, CommandError):
+        return "media"
+    if isinstance(exc, MemoryError):
+        return "memory"
+    if isinstance(exc, (RuntimeError, OSError, DubError)) and any(
+        name in text for name in ("cuda", "cublas", "cudnn", "cufft", "hipblas")
+    ):
+        if any(
+            token in text
+            for token in ("out of memory", "alloc_failed", "failed to allocate", "显存不足")
+        ):
+            return "gpu_memory"
+        if not isinstance(exc, DubError):
+            return "device"
+    if isinstance(exc, OSError):
+        return "io"
+    if isinstance(exc, ImportError):
+        return "dependency"
+    return exc.kind if isinstance(exc, DubError) else "internal"
 
 
 def digest(*items) -> str:
@@ -41,7 +85,10 @@ def sha(path: Path) -> str:
 
 def read(path: Path, default=None):
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if isinstance(default, dict) and not isinstance(data, dict):
+            return default
+        return data
     except (FileNotFoundError, json.JSONDecodeError, UnicodeError):
         return default
 
@@ -71,18 +118,28 @@ def write(path: Path, obj):
     write_text(path, json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
+def file_identity(path):
+    """Cheap mid-run guard. A fresh invocation still hashes the complete input."""
+    s = path.stat()
+    return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+
+
 def record(path: Path) -> dict:
     return {"bytes": path.stat().st_size, "sha256": sha(path)}
 
 
 def valid(path: Path, info, *, full=True) -> bool:
-    return bool(
-        info
-        and path.is_file()
-        and path.stat().st_size == info.get("bytes")
-        and info["bytes"] > 0
-        and (not full or sha(path) == info.get("sha256"))
-    )
+    if not isinstance(info, dict) or type(info.get("bytes")) is not int or info["bytes"] <= 0:
+        return False
+    try:
+        return (
+            not path.is_symlink()
+            and path.is_file()
+            and path.stat().st_size == info["bytes"]
+            and (not full or sha(path) == info.get("sha256"))
+        )
+    except FileNotFoundError:
+        return False
 
 
 def command(args, data=None, *, cwd=None) -> bytes:
@@ -253,6 +310,8 @@ class Job:
         self.path = Path(config["output"])
         self.run = Path(config["run"])
         self.cache = self.path / ".cache"
+        if self.cache.is_symlink():
+            raise DubError("任务缓存目录不能是符号链接。", kind="conflict")
         self.cache.mkdir(exist_ok=True)
         self.info = config["media"]
         self.duration = self.info["duration"]
@@ -266,6 +325,8 @@ class Job:
 
     def cache_dir(self, name):
         path = self.cache / name
+        if path.is_symlink() or not path.resolve().is_relative_to(self.cache.resolve()):
+            raise DubError(f"缓存子目录越界 {path}", kind="conflict")
         path.mkdir(exist_ok=True, parents=True)
         return path
 

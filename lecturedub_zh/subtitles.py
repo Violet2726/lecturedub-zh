@@ -360,7 +360,8 @@ def accept_track(job, path, incoming, previous):
             return current
         if [c.json() for c in current] != previous:
             raise DubError(
-                f"{path.name} 和外部字幕同时被修改。已保留两份，请先合并或用 -o 另建任务。"
+                f"{path.name} 和外部字幕同时被修改。已保留两份，请先合并或用 -o 另建任务。",
+                kind="conflict",
             )
     job.save_user_file(path, srt(rows))
     return rows

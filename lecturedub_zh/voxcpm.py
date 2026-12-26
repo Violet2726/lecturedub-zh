@@ -141,7 +141,7 @@ class VoxCPM:
                 self.session, _REF(actual), _REF(device), _REF(name), _REF(description)
             )
             if actual.value != b"cuda" or device.value != 0:
-                raise DubError("配音未获得预期的 CUDA 设备。")
+                raise DubError("配音未获得预期的 CUDA 设备。", kind="device")
             return self
         except BaseException:
             self.stack.close()

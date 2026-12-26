@@ -87,3 +87,63 @@ class ResourcePolicy(unittest.TestCase):
         set_env(env, "cuda")
         self.assertNotIn("mt-libs", env["LD_LIBRARY_PATH"])
         self.assertTrue(env["LD_LIBRARY_PATH"].endswith("local-libs"))
+
+
+class FailureReporting(unittest.TestCase):
+    def test_fallback_only_for_device_faults(self):
+        import errno
+        from lecturedub_zh.common import CommandError, DubError, failure_kind
+
+        for exc, expected in (
+            (OSError(errno.ENOSPC, "full"), "disk_full"),
+            (OSError(errno.EDQUOT, "full"), "disk_full"),
+            (PermissionError("denied"), "permission"),
+            (FileNotFoundError("gone"), "io"),
+            (MemoryError(), "memory"),
+            (CommandError("ffmpeg: No space left on device"), "disk_full"),
+            (CommandError("bad stream"), "media"),
+            (RuntimeError("CUDA error: out of memory"), "gpu_memory"),
+            (RuntimeError("cuBLAS failed: CUBLAS_STATUS_ALLOC_FAILED"), "gpu_memory"),
+            (RuntimeError("CUDA driver not available"), "device"),
+            (DubError("bad captions"), "input"),
+            (DubError("checksum", kind="cache"), "cache"),
+            (TypeError("program bug"), "internal"),
+        ):
+            with self.subTest(exc=exc):
+                self.assertEqual(failure_kind(exc), expected)
+        for code in (2, 3, 127, -signal.SIGKILL, -signal.SIGSEGV):
+            worker = Mock(return_value=code)
+            self.assertEqual(run_device("cuda", True, worker), code)
+            worker.assert_called_once_with("cuda")
+
+    def test_reject_changed_source_and_both_editable_inputs(self):
+        import tempfile
+        from pathlib import Path
+        from lecturedub_zh.common import DubError, Job, file_identity, sha, write
+        from lecturedub_zh.worker import _check_inputs
+
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "input.mp4"
+            source.write_bytes(b"video")
+            job = Job(
+                dict(
+                    input=str(source),
+                    source_stat=file_identity(source),
+                    output=folder,
+                    run=folder,
+                    media={"duration": 5000},
+                )
+            )
+            job.en.write_text("English.")
+            job.zh.write_text("中文。")
+            write(job.run / "asr.json", dict(english_sha256=sha(job.en)))
+            write(job.run / "translate.json", dict(chinese_sha256=sha(job.zh)))
+            _check_inputs(job, "tts")
+            for p in (job.en, job.zh, source):
+                original = p.read_bytes()
+                p.write_bytes(b"x" * len(original))
+                with self.subTest(path=p.name), self.assertRaises(DubError) as raised:
+                    _check_inputs(job, "mux")
+                self.assertEqual(raised.exception.kind, "conflict")
+                self.assertEqual(p.read_bytes(), b"x" * len(original))
+                p.write_bytes(original)

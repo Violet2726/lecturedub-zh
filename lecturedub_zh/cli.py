@@ -13,7 +13,19 @@ import time
 from pathlib import Path
 
 from . import __version__, speech_backend as speech
-from .common import THREADS, ROOT, TOOLS, DubError, Job, read, sha, source_info, write
+from .common import (
+    THREADS,
+    ROOT,
+    TOOLS,
+    DubError,
+    Job,
+    failure_kind,
+    file_identity,
+    read,
+    sha,
+    source_info,
+    write,
+)
 from .gpu import Gpu
 from .mt_backend import CUDA_LIBS, present
 from .paths import local_path, explorer_path
@@ -98,9 +110,12 @@ def finalize_config(args):
         raise DubError("找不到项目内 FFmpeg，请先执行 ./install.sh。")
     from .subtitles import supplied_tracks
 
+    source_stat = file_identity(src)
     media = source_info(src)
     supplied = supplied_tracks(src, media, args.english, args.chinese)
     fingerprint = sha(src)
+    if source_stat != file_identity(src):
+        raise DubError("读取时片源已变化，请待写入完成后再处理。", kind="conflict")
     out = (
         (args.output or ROOT / "jobs" / (original.stem[:50] + "-" + fingerprint[:8]))
         .expanduser()
@@ -109,8 +124,33 @@ def finalize_config(args):
     if out.exists() and not out.is_dir():
         raise DubError("输出路径必须是目录。")
     out.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "job.json",
+        "runs",
+        ".cache",
+        "dubbed.mp4",
+        "en.srt",
+        "zh.srt",
+        "review.json",
+        "review.html",
+        "last-run.json",
+    ):
+        if (out / name).is_symlink():
+            raise DubError(f"任务中的 {name} 是符号链接，已停止写入。", kind="conflict")
+    if (
+        src == out / "dubbed.mp4"
+        or args.reference
+        and args.reference.resolve() == out / ".cache/reference.wav"
+    ):
+        raise DubError("输入和输出文件重名，请改用另一个任务目录。", kind="conflict")
     identity = out / "job.json"
     previous = read(identity)
+    if identity.exists() and (
+        not isinstance(previous, dict) or not {"sha256", "no_separate"} <= previous.keys()
+    ):
+        raise DubError(
+            "job.json 已损坏，无法确认片源。保留原目录，请用 -o 选择新目录。", kind="conflict"
+        )
     if not previous and any(out.iterdir()):
         raise DubError(f"该目录已有其他文件，未覆盖。请指定空目录或原任务目录 {out}")
     if previous and (
@@ -132,6 +172,7 @@ def finalize_config(args):
         "output": str(out),
         "run": str(run),
         "sha256": fingerprint,
+        "source_stat": source_stat,
         "media": media,
         "glossary": glossary,
         "readings": readings,
@@ -166,7 +207,7 @@ def choose_device(stage, job):
 def child(stage, job, gpu, device=None):
     before = gpu.used()
     peak = before
-    samples = 0
+    samples = utilization = utilization_count = 0
     t0 = time.monotonic()
     cpu0 = os.times()
     runtime_home = ROOT / "work" / "runtime-home"
@@ -194,6 +235,10 @@ def child(stage, job, gpu, device=None):
     )
     try:
         while proc.poll() is None:
+            active = gpu.utilization()
+            if active is not None:
+                utilization += active
+                utilization_count += 1
             value = gpu.used()
             if value is not None:
                 peak = value if peak is None else max(peak, value)
@@ -222,6 +267,7 @@ def child(stage, job, gpu, device=None):
         peak_mib=peak,
         after_mib=gpu.used(),
         samples=samples,
+        gpu_util_mean_pct=round(utilization / utilization_count, 1) if utilization_count else None,
         cpu_seconds=round(cpu_s, 3),
         mean_cpu_cores=round(cpu_s / max(0.001, time.monotonic() - t0), 3),
         returncode=proc.returncode,
@@ -229,7 +275,12 @@ def child(stage, job, gpu, device=None):
     if device:
         result["device"] = device
     if proc.returncode and not result.get("error"):
-        result["error"] = f"{stage} 子进程异常退出，状态码 {proc.returncode}"
+        result["error_kind"] = "disk_full" if proc.returncode == 3 else "process"
+        result["error"] = (
+            "任务磁盘空间不足，无法保存运行记录。"
+            if proc.returncode == 3
+            else f"{stage} 子进程异常退出，状态码 {proc.returncode}"
+        )
     return result
 
 
@@ -262,13 +313,18 @@ def orchestrate(job, t0):
             def execute(dev):
                 result = child(stage, job, gpu, dev)
                 info["stages"].append(result)
-                return 2 if result.get("input_error") else result["returncode"]
+                rc = result["returncode"]
+                if rc == 1 and result.get("error_kind") not in ("device", "gpu_memory"):
+                    return 2
+                return rc
 
             if speech.run_device(device, can_retry, execute) == 130:
                 raise KeyboardInterrupt
             rec = info["stages"][-1]
             if rec.get("error"):
-                raise DubError(f"{label}失败。{rec['error']}")
+                raise DubError(
+                    f"{label}失败。{rec['error']}", kind=rec.get("error_kind", "process")
+                )
             if stage == "check":
                 retry = bool(rec.get("retry_count"))
             print(
@@ -296,16 +352,23 @@ def orchestrate(job, t0):
     except BaseException as exc:
         info["status"] = "failed"
         info["error"] = str(exc)
+        info["error_kind"] = failure_kind(exc)
         raise
     finally:
         info["seconds"] = round(time.monotonic() - t0, 3)
+        info["rtf"] = round(info["seconds"] * 1000 / job.duration, 5)
         info["peak_mib"] = max(
             (s["peak_mib"] for s in info["stages"] if s["peak_mib"] is not None), default=None
         )
         info["finished"] = dt.datetime.now().astimezone().isoformat()
         gpu.close()
-        write(job.run / "metrics.json", info)
-        write(job.path / "last-run.json", info)
+        try:
+            write(job.run / "metrics.json", info)
+            write(job.path / "last-run.json", info)
+        except OSError as exc:
+            if info["status"] not in ("failed", "interrupted"):
+                raise
+            print(f"运行记录写入失败。{exc}", file=sys.stderr)
         print(f"总耗时 {info['seconds']:.2f} 秒。记录 {job.run / 'metrics.json'}")
 
 
@@ -331,7 +394,7 @@ def main():
             job.lock_fd = lock.fileno()
             orchestrate(job, t0)
     except (DubError, OSError) as exc:
-        print(f"错误：{exc}", file=sys.stderr)
+        print(f"错误 [{failure_kind(exc)}] {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("已中断。再次运行相同命令可继续。", file=sys.stderr)

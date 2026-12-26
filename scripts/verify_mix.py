@@ -17,7 +17,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
-from lecturedub_zh.common import ROOT, DubError, read, sha, write
+from lecturedub_zh.common import ROOT, DubError, failure_kind, read, sha, write
 from lecturedub_zh.offline import local_environment, deny_ip, verify_offline
 from lecturedub_zh.subtitles import read_srt
 
@@ -77,9 +77,10 @@ def main():
         verify_offline()
         try:
             check(folder)
-        except DubError as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
+        except Exception as exc:
+            kind = failure_kind(exc)
+            print(f"[{kind}] {exc}", file=sys.stderr)
+            return 1 if kind in ("gpu_memory", "device") else 2
         return 0
     local_environment()
     deny_ip()

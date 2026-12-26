@@ -23,6 +23,20 @@ class Gpu:
         except (OSError, AttributeError):
             self.lib = None
 
+    def free(self):
+        if self.lib:
+            m = Memory()
+            if not self.lib.nvmlDeviceGetMemoryInfo(self.handle, ct.byref(m)):
+                return int(m.free // 2**20)
+        return None
+
+    def utilization(self):
+        if self.lib and hasattr(self.lib, "nvmlDeviceGetUtilizationRates"):
+            rates = (ct.c_uint * 2)()
+            if not self.lib.nvmlDeviceGetUtilizationRates(self.handle, ct.byref(rates)):
+                return int(rates[0])
+        return None
+
     def used(self):
         if self.lib:
             m = Memory()

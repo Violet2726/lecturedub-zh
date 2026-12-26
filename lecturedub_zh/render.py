@@ -15,6 +15,7 @@ from .common import (
     atomic,
     digest,
     ff,
+    failure_kind,
     probe,
     progress,
     read,
@@ -437,7 +438,11 @@ def mux(job: Job):
                 media = _validate(tmp, job)
                 break
             except DubError as exc:
-                if backend == backends[-1]:
+                if backend == backends[-1] or failure_kind(exc) in (
+                    "disk_full",
+                    "permission",
+                    "io",
+                ):
                     raise
                 fallbacks.append({"backend": backend, "error": str(exc)})
     write(tag, dict(key=key, file=record(job.mp4), media=media, captions=caption_key))

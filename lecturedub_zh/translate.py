@@ -841,14 +841,14 @@ def _merge(previous, current, new, source, old_source):
         or len(new) != len(source)
         or any(min(c.end, s.end) <= max(c.start, s.start) for c, s in zip(new, source, strict=True))
     ):
-        raise DubError(conflict)
+        raise DubError(conflict, kind="conflict")
     edits = _anchors(previous, current)
     if (
         len(edits) != len(previous)
         or len(edits) != len(current)
         or any(i != j for i, j in edits.items())
     ):
-        raise DubError(conflict)
+        raise DubError(conflict, kind="conflict")
     matches = _anchors(old_source, source)
     rows, kept = list(new), 0
     for i, base in enumerate(previous):
@@ -856,7 +856,7 @@ def _merge(previous, current, new, source, old_source):
         if edit == base:
             continue
         if i not in matches:
-            raise DubError(f"原第 {i + 1} 条。{conflict}")
+            raise DubError(f"原第 {i + 1} 条。{conflict}", kind="conflict")
         j = matches[i]
         candidate = new[j]
         timing = edit if (edit.start, edit.end) != (base.start, base.end) else candidate
@@ -894,7 +894,8 @@ def translate(job: Job):
         payload = old.get("imported") or old.get("auto")
         if not payload or old.get("digest") != digest(old.get("key"), old.get("en"), payload):
             raise DubError(
-                "译稿来源记录损坏，已保留 zh.srt。请核对原稿后用 --chinese 明确指定中文稿。"
+                "译稿来源记录损坏，已保留 zh.srt。请核对原稿后用 --chinese 明确指定中文稿。",
+                kind="cache",
             )
     sources = [c.json() for c in en]
     supplied = job.cfg.get("chinese") or old.get("imported")
@@ -930,7 +931,9 @@ def translate(job: Job):
             previous = [Cue(**x) for x in old["auto"]]
             old_source = [Cue(**x) for x in old["en"]]
         except (KeyError, TypeError, ValueError) as exc:
-            raise DubError("翻译记录损坏。已保留手改字幕，请用 --chinese 明确指定中文稿。") from exc
+            raise DubError(
+                "翻译记录损坏。已保留手改字幕，请用 --chinese 明确指定中文稿。", kind="cache"
+            ) from exc
         final, kept = _merge(previous, target, automatic, en, old_source)
     data = srt(final)
     parse_srt(data, job.duration)
@@ -938,7 +941,9 @@ def translate(job: Job):
         read_srt(job.en, job.duration) != en
         or (read_srt(job.zh, job.duration) if job.zh.exists() else []) != target
     ):
-        raise DubError("翻译期间字幕已变更，保留手改稿。重新运行将复用已完成的翻译组。")
+        raise DubError(
+            "翻译期间字幕已变更，保留手改稿。重新运行将复用已完成的翻译组。", kind="conflict"
+        )
     job.save_user_file(job.zh, data)
     snapshot = [x.json() for x in automatic]
     write(tag, dict(key=key, en=sources, auto=snapshot, digest=digest(key, sources, snapshot)))

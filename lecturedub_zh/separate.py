@@ -115,7 +115,9 @@ def _blocks(job, source, key):
                     from demucs.hf import load_safetensors_model
 
                     if not torch.cuda.is_available():
-                        raise DubError("当前环境未检测到 CUDA，请在 WSL 中检查 nvidia-smi。")
+                        raise DubError(
+                            "当前环境未检测到 CUDA，请在 WSL 中检查 nvidia-smi。", kind="device"
+                        )
                     model = load_safetensors_model(MODELS / "sep" / "955717e8.safetensors").eval()
                     torch.backends.cuda.matmul.allow_tf32 = True
                 import numpy as np

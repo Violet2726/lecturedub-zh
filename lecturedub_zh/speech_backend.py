@@ -36,14 +36,14 @@ def model():
 
 
 def run_device(device, auto, run):
-    """The caller waits for each worker. Code 2 is a bad input, not a device failure."""
+    """Workers reserve 1 for device faults. Never retry input, file or code errors."""
     rc = run(device)
     if device == "cuda" and rc == -signal.SIGABRT:
         print("CUDA 进程异常中止，将在新进程中重试一次。", flush=True)
         rc = run("cuda")
     if rc in (130, -signal.SIGINT, -signal.SIGTERM):
         return 130
-    if device == "cuda" and auto and rc not in (0, 2):
+    if device == "cuda" and auto and rc in (1, -signal.SIGABRT):
         print("CUDA 工作进程已退出，将在独立的 CPU 进程中继续。", flush=True)
         rc = run("cpu")
     return 130 if rc in (-signal.SIGINT, -signal.SIGTERM) else rc
