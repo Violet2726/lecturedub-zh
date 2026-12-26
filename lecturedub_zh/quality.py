@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 import math
 from .reference import median_pitch
-from .language import number, spoken
+from .language import spoken
+from .notation import number
 
 from .common import MIN_TEMPO, Job, digest, progress, read, write
 from . import speech_backend as speech

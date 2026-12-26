@@ -11,19 +11,13 @@ from functools import lru_cache
 from pathlib import Path
 
 from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest
+from .notation import technical_spans
 from .subtitles import Cue, clean_english, overlaps, read_srt
 
 CLOSE = "，。、；：！？：」』）】”’…,.!?:;)]%"
 OPEN = "《〈「『（【“‘(["
 HAN = re.compile(r"[\u3400-\u9fff]")
 LATIN = re.compile(r"[\w.+#@:/\\-]+", re.ASCII)
-FORMULA = re.compile(
-    r"(?<![A-Za-z0-9_])(?:O|log(?:_\d+)?|sin|cos|tan|sqrt|[a-zA-Z]\s*\^)\s*"
-    r"\((?:[^()]{1,48}|[^()]{0,16}\([^()]{1,16}\)[^()]{0,16})\)"
-    r"|(?<![A-Za-z0-9_])(?:[α-ωa-zA-Z]|\d+(?:\.\d+)?)(?:_[a-zA-Z0-9]+)?"
-    r"(?:\s*\^\s*[-−]?(?:\d+|[a-zA-Z])|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
-    r"|\d+(?:\.\d+)?[eE][+-]?\d+|\d+\s*/\s*\d+"
-)
 FOCUS = re.compile(
     r"\b(?:but|so|or|and|if|which|because|when|where|while|though|that|as|then|even|however|instead|since)\b",
     re.I,
@@ -174,24 +168,24 @@ def _boundary(text, k, zh):
     return 0.72
 
 
-def _options(text, face, zh, ideal=0.5):
+def _options(text, face, zh, ideal=0.5, *, balanced=True):
     """Balanced cuts with a bias toward punctuation and clause boundaries."""
     if not text:
         return []
     width = max(0.001, face.width(text))
-    protected = {i for m in FORMULA.finditer(text) for i in range(m.start() + 1, m.end())}
+    protected = {i for m in technical_spans(text) for i in range(m.start + 1, m.end)}
     options = []
     for k in range(1, len(text)):
         if k in protected or text[k].isspace():
             continue
-        if abs(k / len(text) - ideal) > 0.38:
+        if balanced and abs(k / len(text) - ideal) > 0.38:
             continue
         cost = _boundary(text, k, zh)
         if cost is None:
             continue
         a, b = text[:k].strip(), text[k:].strip()
         f = face.width(a) / width
-        if not 0.17 <= f <= 0.83:
+        if balanced and not 0.17 <= f <= 0.83:
             continue
         options.append((cost + 3.75 * (f - ideal) ** 2, f, a, b))
     return sorted(options, key=lambda item: item[0])[:16]
@@ -294,17 +288,18 @@ class Layout:
         while max(face.width(s) * base / self.width for s in parts) > 1.115:
             k = max(range(len(parts)), key=lambda i: face.width(parts[i]))
             s = parts[k]
-            candidates = _options(s, face, zh)
-            if candidates:
-                _, _, a, b = candidates[0]
-            elif len(s) > 1:
-                a, b = s[: len(s) // 2], s[len(s) // 2 :]
-            else:
+            candidates = _options(s, face, zh, balanced=False)
+            if not candidates:
+                # Preserve identifiers and complete expressions. Scale this line
+                # only as far as a readable font permits.
                 break
+            _, _, a, b = candidates[0]
             parts[k : k + 1] = [a, b]
             if len(parts) > 6:
                 raise DubError("单条字幕过长，无法清晰显示。请拆成较短的字幕。")
         size = min(base, self.width / max(0.01, max(face.width(s) for s in parts)))
+        if size < max(12 * self.pixel, base * 0.42):
+            raise DubError("单个标识符或公式超出可读宽度，请调整该条字幕的表达。")
         return parts, size
 
 

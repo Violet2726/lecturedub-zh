@@ -7,7 +7,8 @@ import os
 import re
 
 from .common import THREADS, MODELS, DubError, Job, digest, progress, read, write
-from .language import number, numeral as _numeral, spoken
+from .language import spoken
+from .notation import number, numeral as _numeral
 from .subtitles import Cue, compact, overlaps, read_srt, srt
 
 VERSION = "hy-mt3-03e24699-q8-science-v5"

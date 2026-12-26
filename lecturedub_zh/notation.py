@@ -1,0 +1,536 @@
+"""Parse common technical spans once for speech, translation checks and layout.
+
+No expression is executed. Unsupported tokens stay visible for human review.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+import re
+
+_DIGITS = "零一二三四五六七八九"
+_SUPER = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+_SUB = "₀₁₂₃₄₅₆₇₈₉"
+_GREEK = {
+    "α": "阿尔法",
+    "β": "贝塔",
+    "γ": "伽马",
+    "δ": "德尔塔",
+    "Δ": "德尔塔",
+    "ε": "艾普西龙",
+    "ζ": "泽塔",
+    "θ": "西塔",
+    "λ": "兰姆达",
+    "μ": "缪",
+    "π": "派",
+    "σ": "西格玛",
+    "φ": "斐",
+    "ω": "欧米伽",
+    "Ω": "欧米伽",
+}
+_OPERATORS = {
+    "<=": "小于等于",
+    ">=": "大于等于",
+    "!=": "不等于",
+    "==": "等于",
+    "≤": "小于等于",
+    "≥": "大于等于",
+    "≠": "不等于",
+    "≈": "约等于",
+    "=": "等于",
+    ">": "大于",
+    "<": "小于",
+    "×": "乘以",
+    "·": "乘以",
+    "*": "乘以",
+    "÷": "除以",
+    "/": "除以",
+    "+": "加",
+    "-": "减",
+    "−": "减",
+    "±": "加减",
+    "→": "趋于",
+    "∩": "交",
+    "∪": "并",
+    "∈": "属于",
+    "∉": "不属于",
+    "⇒": "推出",
+    "≡": "恒等于",
+    "∝": "正比于",
+}
+
+
+def numeral(n, *, leading=True):
+    if n < 0:
+        return "负" + numeral(-n)
+    if n >= 10**12:
+        return str(n)
+    for divisor, label in ((10**8, "亿"), (10000, "万")):
+        if n >= divisor:
+            high, low = divmod(n, divisor)
+            head = numeral(high, leading=leading) + label
+            if not low:
+                return head
+            return head + ("零" if low < divisor // 10 else "") + numeral(low, leading=False)
+    if n < 10:
+        return _DIGITS[n]
+    for divisor, name in [(1000, "千"), (100, "百"), (10, "十")]:
+        high, low = divmod(n, divisor)
+        if not high:
+            continue
+        first = "" if leading and divisor == 10 and high == 1 else _DIGITS[high]
+        return (
+            first
+            + name
+            + (("零" if low < divisor // 10 else "") + numeral(low, leading=False) if low else "")
+        )
+
+
+def number(token):
+    """Read a signed decimal string. Keep long identifiers and leading zeros digit by digit."""
+    sign = "负" if token.startswith(("-", "−")) else ""
+    whole, _, decimal = token.lstrip("−-").partition(".")
+
+    def digits(value):
+        return "".join(_DIGITS[int(c)] for c in value)
+
+    if len(whole) > 12 or len(whole) > 1 and whole.startswith("0"):
+        body = digits(whole)
+    else:
+        body = numeral(int(whole))
+    return sign + body.replace("二千", "两千") + ("点" + digits(decimal) if decimal else "")
+
+
+_SYMBOLS = {
+    **_GREEK,
+    "∞": "无穷大",
+    "ℝ": "实数集",
+    "ℕ": "自然数集",
+    "ℤ": "整数集",
+    "ℚ": "有理数集",
+    "ℂ": "复数集",
+    "η": "伊塔",
+    "ρ": "柔",
+    "τ": "陶",
+    "ν": "纽",
+    "κ": "卡帕",
+    "ξ": "克西",
+    "ψ": "普赛",
+    "ϕ": "斐",
+    "Φ": "斐",
+    "Σ": "西格玛",
+}
+UNITS = {
+    "GB": "吉字节",
+    "KB": "千字节",
+    "MB": "兆字节",
+    "TB": "太字节",
+    "KiB": "K i B",
+    "MiB": "M i B",
+    "GiB": "G i B",
+    "MHz": "兆赫兹",
+    "GHz": "吉赫兹",
+    "kHz": "千赫兹",
+    "Hz": "赫兹",
+    "ms": "毫秒",
+    "μs": "微秒",
+    "µs": "微秒",
+    "ns": "纳秒",
+    "s": "秒",
+    "cm": "厘米",
+    "mm": "毫米",
+    "km": "千米",
+    "kg": "千克",
+    "m/s": "米每秒",
+    "km/h": "千米每小时",
+    "°C": "摄氏度",
+    "°F": "华氏度",
+    "°": "度",
+    "dB": "分贝",
+}
+
+# File names, options and code are opaque. In particular a slash in a path
+# must never become division and a hyphen in an option is not a minus sign.
+_LEX = re.compile(
+    r"(?P<code>`[^`\n]+`)"
+    r"|(?P<path>(?<![A-Za-z0-9_./)])(?=[A-Za-z0-9_.:@+~/\\-]*[A-Za-z])"
+    r"(?:[A-Za-z]:[\\/]|(?:\.{0,2}|~)/|[A-Za-z_][A-Za-z0-9_.-]+[\\/])"
+    r"(?:[A-Za-z0-9_@+.-]+[\\/])*[A-Za-z0-9_@+-]+(?:\.[A-Za-z0-9_-]+)*)"
+    r"|(?P<file>(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_][A-Za-z0-9_.-]*)?\.(?i:py|js|ts|rb|pl|php|csv|txt|sh|json|html|cpp|css|rs|go|java|h|cs|ipynb|yaml|yml|toml|md|pdf|c|h5|wav|mp4)(?![A-Za-z0-9_]))"
+    r"|(?P<option>(?<![A-Za-z0-9_-])--[A-Za-z][A-Za-z0-9_-]*(?:=[A-Za-z0-9_.-]*[A-Za-z0-9_])?)"
+    r"|(?P<identifier>(?!log_)(?:[A-Za-z]{2}[A-Za-z0-9]*|[A-Za-z]_[A-Za-z0-9]+)_[a-zA-Z0-9_]+|[A-Za-z]{2,}-[0-9]+(?:\.[0-9]+)*[a-zA-Z]*|[0-9]+[A-Za-z]{2,}[0-9][A-Za-z0-9]*)"
+    r"|(?P<version>v?[0-9]+(?:\.[0-9]+){2,}|v[0-9]+\.[0-9]+)"
+    r"|(?P<dimension>[234]D(?![a-zA-Z0-9]))"
+    r"|(?P<num>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+\-−]?[0-9]{1,4}(?![0-9]))?)"
+    r"|(?P<unit>m/s|km/h|[μµ]s|°[CF])"
+    r"|(?P<name>[A-Za-z][a-zA-Z0-9]*)"
+    r"|(?P<super>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(?P<sub>[₀-₉]+)"
+    r"|(?P<op><=|>=|!=|==|[≤≥≠≈=<>×·*÷/+\-−±→∩∪∈∉⇒≡∝])"
+    r"|(?P<other>\S)"
+)
+_SUBSCRIPT = str.maketrans(_SUB, "0123456789")
+_SUPERSCRIPT = str.maketrans(_SUPER + "⁻⁺", "0123456789-+")
+_FUNCS = {
+    "log": "对数",
+    "ln": "自然对数",
+    "sin": "正弦",
+    "cos": "余弦",
+    "tan": "正切",
+    "sqrt": "根号",
+    "√": "根号",
+    "exp": "指数函数",
+}
+_PRIORITY = {
+    **dict.fromkeys(_OPERATORS, 1),
+    "∩": 2,
+    "∪": 2,
+    "+": 3,
+    "-": 3,
+    "−": 3,
+    "±": 3,
+    "*": 4,
+    "×": 4,
+    "·": 4,
+    "÷": 4,
+    "/": 4,
+    "^": 6,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Span:
+    start: int
+    end: int
+    kind: str
+    text: str
+    reading: str
+
+
+def _power(base, exp, grouped=False):
+    if grouped:
+        return f"{base}的幂，指数是{exp}"
+    return base + "的" + {"二": "平方", "三": "立方"}.get(exp, exp + "次方")
+
+
+def _literal(text):
+    marks = {
+        "\\": "反斜杠",
+        "/": "斜杠",
+        "-": "短横线",
+        "_": "下划线",
+        "=": "等号",
+        ":": "冒号",
+        ".": "点",
+        "(": "左括号",
+        ")": "右括号",
+        "[": "左方括号",
+        "]": "右方括号",
+        ",": "逗号",
+        '"': "双引号",
+        "'": "单引号",
+        "*": "星号",
+        "<": "小于",
+        ">": "大于",
+        "+": "加号",
+        "!": "感叹号",
+        "#": "井号",
+        "@": "艾特",
+    }
+    if text.startswith("--"):
+        text = "双短横线 " + text[2:]
+    return "".join(marks.get(c, c) for c in text.strip("`"))
+
+
+class _Expression:
+    """Precedence climbing with explicit grouping and no numerical evaluation."""
+
+    def __init__(self, tokens, start):
+        self.tokens = tokens
+        self.start = self.pos = start
+
+    def peek(self, n=0):
+        return self.tokens[self.pos + n][0] if self.pos + n < len(self.tokens) else ""
+
+    def kind(self):
+        return self.tokens[self.pos].lastgroup if self.pos < len(self.tokens) else ""
+
+    def take(self):
+        text = self.peek()
+        self.pos += 1
+        return text
+
+    def bracket(self, depth, opening="("):
+        if self.take() != opening:
+            raise ValueError
+        kind, reading = self.parse(0, depth + 1)
+        if self.take() != {"(": ")", "{": "}", "[": "]"}[opening]:
+            raise ValueError
+        return kind, reading
+
+    def subscript(self, depth):
+        if self.kind() == "sub":
+            return number(self.take().translate(_SUBSCRIPT))
+        if self.peek() == "_":
+            self.take()
+            if self.peek() == "{":
+                return self.bracket(depth, "{")[1]
+            if self.kind() == "num":
+                return number(self.take())
+            if self.kind() == "name" and len(self.peek()) == 1:
+                return self.take()
+            raise ValueError
+        return ""
+
+    def atom(self, depth):
+        value = self.peek()
+        kind = self.kind()
+        if value in ("-", "−", "+", "±"):
+            self.take()
+            child, body = self.parse(5, depth + 1)
+            if child == "power" and value in ("-", "−"):
+                return "expression", body + "的相反数"
+            return "signed", {"+": "正", "±": "正负"}.get(value, "负") + body
+        if value == "(":
+            child, body = self.bracket(depth)
+            if child == "signed":
+                return "group", body
+            return "group", "左括号，" + body + "，右括号"
+        if kind == "num":
+            parts = re.split("[eE]", self.take().replace(",", ""))
+            body = number(parts[0])
+            if len(parts) == 2:
+                return "scientific", body + "乘以" + _power(
+                    "十", number(str(int(parts[1].replace("−", "-"))))
+                )
+            return "decimal" if "." in value else "integer", body
+        if value in _FUNCS:
+            self.take()
+            base = self.subscript(depth) if value == "log" else ""
+            if self.peek() == "(":
+                child, body = self.bracket(depth)
+            else:
+                child, body = self.parse(6, depth + 1)
+            if value in ("√", "sqrt"):
+                if child in ("integer", "decimal", "symbol", "subscript"):
+                    return "function", "根号" + body
+                return "function", "根号下，左括号，" + body + "，右括号"
+            if child not in ("integer", "decimal", "symbol", "subscript"):
+                body = "左括号，" + body + "，右括号"
+            label = ("以" + base + "为底，") if base else ""
+            return "function", label + body + "的" + _FUNCS[value]
+        if value in {"P", "Pr", "E", "Var", "O", "f", "g", "h"} and self.peek(1) == "(":
+            self.take()
+            self.take()
+            child, body = self.parse(0, depth + 1)
+            if value in {"P", "Pr"} and self.peek() == "|":
+                self.take()
+                _, condition = self.parse(0, depth + 1)
+                body = f"在{condition}条件下，{body}"
+            if self.take() != ")":
+                raise ValueError
+            if value == "O":
+                return "function", "大 O，" + body
+            if value in {"P", "Pr", "E", "Var"}:
+                return "function", body + "的" + {"E": "期望", "Var": "方差"}.get(value, "概率")
+            if child in ("integer", "decimal", "symbol", "subscript"):
+                return "function", value + " " + body
+            return "function", value + " 左括号，" + body + "，右括号"
+        if value in _SYMBOLS or kind == "name" and len(value) == 1:
+            body = _SYMBOLS.get(value, value)
+            self.take()
+            index = self.subscript(depth)
+            if index:
+                return "subscript", body + " 下标 " + index
+            return "symbol", body
+        raise ValueError
+
+    def parse(self, minimum=0, depth=0):
+        if depth > 18 or self.pos - self.start > 96:
+            raise ValueError
+        kind, left = self.atom(depth)
+        while self.peek():
+            op = self.peek()
+            if self.kind() == "super":
+                exp = self.take().translate(_SUPERSCRIPT)
+                left = _power(left, number(exp.removeprefix("+")))
+                kind = "power"
+                continue
+            if op in ("%", "％") and (minimum <= 4 or kind in ("integer", "decimal", "scientific")):
+                self.take()
+                if left.startswith("负"):
+                    left = "负百分之" + left[1:]
+                else:
+                    left = "百分之" + left
+                kind = "quantity"
+                continue
+            if op in UNITS and kind in ("integer", "decimal", "scientific", "signed"):
+                if (
+                    op == "s"
+                    and self.tokens[self.pos - 1].end() == self.tokens[self.pos].start()
+                    and len(self.tokens[self.pos - 1][0]) == 1
+                ):
+                    left += " s"
+                    self.take()
+                    kind = "ambiguous"
+                    break
+                left += UNITS[self.take()]
+                kind = "quantity"
+                continue
+            if op == "!" and kind in ("integer", "group", "symbol", "subscript"):
+                if (
+                    kind == "integer"
+                    and self.start > 0
+                    and self.peek(1) not in _PRIORITY
+                    and not minimum
+                ):
+                    break
+                self.take()
+                left += " 的阶乘"
+                kind = "factorial"
+                continue
+            adjacent = self.tokens[self.pos - 1].end() == self.tokens[self.pos].start()
+            implicit = (
+                (
+                    kind in ("integer", "decimal", "signed")
+                    and adjacent
+                    and (op in _SYMBOLS or op == "(" or self.kind() == "name" and len(op) == 1)
+                )
+                or (kind in ("symbol", "power", "subscript", "factorial") and op == "log")
+                or (
+                    kind in ("fraction", "power")
+                    and adjacent
+                    and (op in _SYMBOLS or self.kind() == "name" and len(op) == 1)
+                )
+                or (
+                    self.tokens[self.pos - 1][0] == "π"
+                    and adjacent
+                    and self.kind() == "name"
+                    and len(op) == 1
+                )
+                or (kind == "group" and op == "(")
+            )
+            if implicit:
+                op = "×"
+            prec = _PRIORITY.get(op, -1)
+            if prec < minimum:
+                break
+            saved = self.pos
+            if not implicit:
+                self.take()
+            try:
+                if op == "^" and self.peek() in ("(", "{"):
+                    rhs, right = self.bracket(depth, self.peek())
+                else:
+                    rhs, right = self.parse(prec if op == "^" else prec + 1, depth + 1)
+            except ValueError:
+                self.pos = saved
+                break
+            if op == "^":
+                left = _power(
+                    left, right, rhs not in ("integer", "decimal", "symbol", "signed", "subscript")
+                )
+                kind = "power"
+            elif op == "/" and kind in ("integer", "signed") and rhs == "integer":
+                left = (
+                    ("负" if left.startswith("负") else "")
+                    + right
+                    + "分之"
+                    + left.removeprefix("负")
+                )
+                kind = "fraction"
+            else:
+                left += _OPERATORS[op] + right
+                kind = "expression"
+        return kind, left
+
+
+_SHELL = re.compile(
+    r"(?<![A-Za-z0-9_])(?:python[23]?|pip[3]?|node|bash|sh|git|ls|cd|curl|docker|gcc|java|ffmpeg)\b[^，。！？；;!?\n]{0,128}$",
+    re.I,
+)
+
+
+@lru_cache(maxsize=512)
+def technical_spans(text):
+    tokens = list(_LEX.finditer(text))
+    spans = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        k = token.lastgroup
+        start = token.start()
+        if (
+            token[0] == "-"
+            and i + 1 < len(tokens)
+            and tokens[i + 1].lastgroup == "name"
+            and tokens[i + 1].start() == token.end()
+            and start
+            and text[start - 1].isspace()
+            and _SHELL.search(text[max(0, start - 144) : start])
+        ):
+            end = tokens[i + 1].end()
+            value = text[start:end]
+            spans.append(Span(start, end, "option", value, _literal(value)))
+            i += 2
+            continue
+        if k in {"code", "file", "path", "option", "identifier", "version", "dimension"}:
+            value = token[0]
+            if k == "dimension":
+                reading = number(value[0]) + " D"
+            elif k == "version":
+                reading = "点".join(number(part) for part in value.removeprefix("v").split("."))
+                if value.startswith("v"):
+                    reading = "V " + reading
+            elif (
+                k in ("file", "path")
+                and "." in value.rsplit("/", 1)[-1]
+                and value.rsplit(".", 1)[1].isalpha()
+            ):
+                stem, extension = value.rsplit(".", 1)
+                extension = " ".join(extension.upper()) if len(extension) <= 3 else extension
+                reading = _literal(stem) + "点 " + extension
+            else:
+                reading = _literal(value)
+            spans.append(Span(start, token.end(), k, value, reading))
+            i += 1
+            continue
+        if not (
+            k in ("name", "num")
+            or token[0] in _SYMBOLS
+            or token[0] in ("(", "√", "+", "-", "−", "±")
+        ):
+            i += 1
+            continue
+        if token[0] == "-" and start and text[start - 1].isascii() and text[start - 1].isalpha():
+            i += 1
+            continue
+        parser = _Expression(tokens, i)
+        try:
+            kind, reading = parser.parse()
+        except ValueError:
+            i += 1
+            continue
+        end = tokens[parser.pos - 1].end()
+        value = text[start:end]
+        if kind in ("integer", "decimal") and "," not in value:
+            kind = "number"
+        elif kind == "symbol" and value not in _SYMBOLS:
+            i += 1
+            continue
+        elif kind not in ("quantity", "scientific", "symbol", "ambiguous"):
+            kind = "formula"
+        spans.append(Span(start, end, kind, value, reading))
+        i = parser.pos
+    return tuple(spans)
+
+
+def formulas(text):
+    parts = []
+    pos = 0
+    for span in technical_spans(text):
+        parts.append(text[pos : span.start])
+        parts.append(span.reading)
+        pos = span.end
+    parts.append(text[pos:])
+    return "".join(parts).translate(str.maketrans({"∑": "求和", "∫": "积分", **_SYMBOLS}))

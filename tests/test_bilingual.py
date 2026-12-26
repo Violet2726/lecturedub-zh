@@ -151,7 +151,19 @@ class Bilingual(unittest.TestCase):
         from lecturedub_zh.captions import _options
 
         font = Layout(16 / 9).zh
-        for token in ("O(n log n)", "O(log(n))", "x^2000", "1 / 3", "4.2e-8", "e^(2πi/5)"):
+        for token in (
+            "O(n log n)",
+            "O(log(n))",
+            "x^2000",
+            "1 / 3",
+            "4.2e-8",
+            "e^(2πi/5)",
+            "P(A | B)",
+            "a_{i+1} ≤ b_i",
+            "log_2(n + 1)",
+            "/tmp/case-1/run.py",
+            "--max-steps=100",
+        ):
             text = "我们再来看看" + token + "这一项是怎么计算的。"
             cuts = _options(text, font, True)
             self.assertTrue(cuts)
@@ -163,6 +175,9 @@ class Bilingual(unittest.TestCase):
         text = "An unusually long identifier " + "abcdef" * 16
         parts, size = layout.lines(text, "en")
         self.assertGreater(len(parts), 1)
+        self.assertIn("abcdef" * 16, parts)
+        with self.assertRaisesRegex(DubError, "可读宽度"):
+            layout.lines("identifier" * 120, "en")
         self.assertTrue(all(layout.en.width(part) * size <= layout.width + 0.1 for part in parts))
         self.assertEqual("".join(parts).replace(" ", ""), text.replace(" ", ""))
         self.assertGreater(ass(layout, [Page(250, 2700, "很长的变量名", text, 1)])[1], 2)

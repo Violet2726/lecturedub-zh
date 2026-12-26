@@ -103,6 +103,38 @@ class Science(unittest.TestCase):
         self.assertEqual(spoken("θ = 30°"), "西塔等于三十度。")
         self.assertTrue(reading_notes("x ≤ f(g(x))", "x ≤ f，g，x。"))
 
+    def test_composition_probability_and_operator_scope(self):
+        cases = {
+            "P(A|B) = P(A∩B)/P(B)": "在 B 条件下，A 的概率等于 A 交 B 的概率除以 B 的概率。",
+            "f(g(x))": "f 左括号，g x，右括号。",
+            "e^(-x²)": "e 的幂，指数是 x 的平方的相反数。",
+            "log_2(n + 1)": "以二为底，左括号，n 加一，右括号的对数。",
+            "3! / 2!": "三的阶乘除以二的阶乘。",
+            "x-3": "x 减三。",
+            "x - (-2)": "x 减负二。",
+            "1/2-1/3=1/6": "二分之一减三分之一等于六分之一。",
+            "(x+1)(x-1)": "左括号，x 加一，右括号乘以左括号，x 减一，右括号。",
+            "0 < x ≤ 1": "零小于 x 小于等于一。",
+        }
+        for written, expected in cases.items():
+            self.assertEqual(spoken(written), expected, written)
+        self.assertNotEqual(spoken("e^(-x²)"), spoken("e×(-x)²"))
+        self.assertNotEqual(spoken("P(A|B)"), spoken("P(B|A)"))
+
+    def test_file_option_and_unit_boundaries(self):
+        self.assertEqual(spoken(r"C:\work\run.py"), "C 冒号反斜杠 work 反斜杠 run 点 P Y。")
+        self.assertIn("双短横线 seed 四十二", spoken("train.py --seed 42"))
+        self.assertIn("下划线", spoken("batch_size"))
+        self.assertIn("三 D", spoken("3D 图像"))
+        self.assertNotIn("负", spoken("GPT-3 模型"))
+        self.assertEqual(spoken("5% + 3% = 8%"), "百分之五加百分之三等于百分之八。")
+        self.assertEqual(spoken("python3 -m pip"), "python 三短横线 m pip。")
+        self.assertEqual(spoken("50 ms"), "五十毫秒。")
+        self.assertEqual(spoken("10s"), "十秒。")
+        self.assertEqual(spoken("3.2 m/s"), "三点二米每秒。")
+        self.assertIn("正一", spoken("与 -1 和 +1 相关。"))
+        self.assertTrue(reading_notes("5s", spoken("5s")))
+
     def test_numbers_in_context(self):
         self.assertEqual(spoken("共 10,000 次。"), "共一万次。")
         self.assertEqual(spoken("100010001"), "一亿零一万零一。")
