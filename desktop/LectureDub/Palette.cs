@@ -20,7 +20,7 @@ internal static class Palette
         ("Text", 0xF2F2F7, 0x1B1C27),
         ("Sub", 0xC7CAD6, 0x43475A),
         ("SourceInk", 0xB9BBCB, 0x52586A),
-        ("Muted", 0xA8ADBF, 0x595F72),
+        ("Muted", 0xA8ADBF, 0x53596D),
         ("Disabled", 0x868A9D, 0x777B8B),
         ("Accent", 0xC3B9FF, 0x5135B2),
         ("Selection", 0x302D46, 0xEEEBFF),

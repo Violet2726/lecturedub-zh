@@ -482,6 +482,9 @@ public partial class MainWindow
         TimeRow.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 366);
         DurationText.Visibility = ShowIf(width >= (stack ? 405 : 646));
+        // Reserve the same target when the completed state drops its shortcut.
+        // Otherwise the adjacent reading action jumps as the user moves between cues.
+        MarkButton.MinWidth = width >= 640 ? 156 : width >= 418 ? 112 : 40;
         MarkText.Visibility = ShowIf(width >= 418);
         MarkKey.Visibility = ShowIf(width >= 640 && current?.Reviewed != true);
         SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 640);

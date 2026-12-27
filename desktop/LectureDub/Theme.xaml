@@ -57,7 +57,7 @@
         </Style.Triggers>
     </Style>
     <SolidColorBrush x:Key="Hot" Color="#208B8DB5"/>
-    <SolidColorBrush x:Key="Press" Color="#398889B2"/>
+    <SolidColorBrush x:Key="Press" Color="#303E347F"/>
     <Style TargetType="Button">
         <Setter Property="local:Palette.MotionEnabled" Value="{DynamicResource Motion}"/>
         <Setter Property="Background" Value="{DynamicResource Field}"/>
@@ -90,25 +90,39 @@
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Wash" Property="Opacity" Value="1"/></Trigger>
+                        <!-- Omit From on both transitions. A fast reversal continues
+                             at the current opacity instead of flashing at an endpoint. -->
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                                <Condition Property="local:Palette.MotionEnabled" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Wash" Property="Opacity" Value="1"/>
+                        </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="IsMouseOver" Value="True"/>
                                 <Condition Property="local:Palette.MotionEnabled" Value="True"/>
                             </MultiTrigger.Conditions>
                             <MultiTrigger.EnterActions>
-                                <BeginStoryboard><Storyboard>
+                                <BeginStoryboard Name="EnterWash"><Storyboard>
                                     <DoubleAnimation Storyboard.TargetName="Wash" Storyboard.TargetProperty="Opacity"
-                                        From="0" To="1" Duration="0:0:0.083" DecelerationRatio="0.7" FillBehavior="Stop"/>
+                                        To="1" Duration="0:0:0.083" DecelerationRatio="0.7"/>
                                 </Storyboard></BeginStoryboard>
                             </MultiTrigger.EnterActions>
                             <MultiTrigger.ExitActions>
-                                <BeginStoryboard><Storyboard>
+                                <BeginStoryboard Name="LeaveWash"><Storyboard>
                                     <DoubleAnimation Storyboard.TargetName="Wash" Storyboard.TargetProperty="Opacity"
-                                        From="1" To="0" Duration="0:0:0.12" DecelerationRatio="0.7" FillBehavior="Stop"/>
+                                        To="0" Duration="0:0:0.12" DecelerationRatio="0.7" FillBehavior="Stop"/>
                                 </Storyboard></BeginStoryboard>
                             </MultiTrigger.ExitActions>
                         </MultiTrigger>
+                        <Trigger Property="local:Palette.MotionEnabled" Value="False">
+                            <Trigger.EnterActions>
+                                <RemoveStoryboard BeginStoryboardName="EnterWash"/>
+                                <RemoveStoryboard BeginStoryboardName="LeaveWash"/>
+                            </Trigger.EnterActions>
+                        </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Wash" Property="Background" Value="{StaticResource Press}"/>
                             <Setter TargetName="Wash" Property="Opacity" Value="1"/>

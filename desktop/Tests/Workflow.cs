@@ -213,11 +213,17 @@ static partial class Program
             Require(win.Projects.SelectedItem == p && win.TitleText.Text == p.Name,
                 "failed switch keeps the editor and library in sync");
         }
+        win.UpdateLayout();
+        double readingX = win.ReadingToggle.TranslatePoint(new Point(), win.EditorPanel).X;
         Click(win.MarkButton);
         Click(win.MarkButton);
         win.DoneTab.IsChecked = true;
         Require(win.Lines.Items.Count == 2, "filter two reviewed sentences");
         win.Lines.SelectedIndex = 0;
+        win.UpdateLayout();
+        Require(win.MarkText.Text == "已核对" &&
+            Math.Abs(win.ReadingToggle.TranslatePoint(new Point(), win.EditorPanel).X - readingX) <= 1,
+            "review state keeps adjacent actions in place");
         await win.ReviewLine();
         Require(win.Lines.SelectedIndex == 1 && win.Lines.Items.Count == 2 && p.Checked.Count == 2,
             "review shortcut advances without revoking a previous approval");
