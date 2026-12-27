@@ -29,7 +29,11 @@ WEAK = re.compile(
 CONNECT = re.compile(
     r"(?:而且|或者|因为|但是|如果|我们|你们|那个|就会|也就是|也可以|其实|然后|还能|比如|所以|这样|通过|也能|但|而|让|把|将|来|可|是|就|又|和|也|用|在)"
 )
-WINDOWS = Path("/mnt/c/Windows/Fonts")
+WINDOWS = (
+    Path(os.environ.get("SystemRoot", "C:/Windows")) / "Fonts"
+    if os.name == "nt"
+    else Path("/mnt/c/Windows/Fonts")
+)
 CJK = Path("/usr/share/fonts/opentype/noto")
 NOTO = ROOT / ".tools/fonts/NotoSansCJKsc-Bold.otf"
 
@@ -651,7 +655,13 @@ def prepare_files(directory, layout, script):
     fonts = directory / "fonts"
     fonts.mkdir()
     for lang, font in (("zh", layout.zh), ("en", layout.en)):
-        (fonts / (lang + font.path.suffix)).symlink_to(font.path.resolve())
+        dest = fonts / (lang + font.path.suffix)
+        if os.name == "nt":
+            import shutil
+
+            shutil.copyfile(font.path, dest)
+        else:
+            dest.symlink_to(font.path.resolve())
     (directory / "captions.ass").write_text(script, encoding="utf-8")
 
 

@@ -1,0 +1,189 @@
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace LectureDub;
+
+internal abstract class Observable : INotifyPropertyChanged
+{
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    protected void Raise([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+internal sealed record Draft(string Revision, Cue[] Cues);
+internal sealed record Preferences(string? Storage = null, string? Last = null, int Volume = 80);
+
+internal sealed class Project : Observable
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public required string Input { get; set; }
+    public required string Output { get; init; }
+    public required MediaInfo Media { get; init; }
+    public Options Options { get; set; } = new();
+    public string? Stop { get; set; }
+    public DateTime LastOpened { get; set; } = DateTime.Now;
+    public int Position { get; set; }
+    public HashSet<string> Checked { get; set; } = [];
+    public string? Error { get; set; }
+    public string? ErrorKind { get; set; }
+    public string? Revision { get; set; }
+    public string? LastExport { get; set; }
+
+    private string state = "ready";
+    public string State
+    {
+        get => state;
+        set
+        {
+            state = value;
+            Raise();
+            Raise(nameof(Status));
+            Raise(nameof(IsBusy));
+            Raise(nameof(IsRunning));
+        }
+    }
+
+    [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(Input);
+    [JsonIgnore] public bool IsRunning => State is "running" or "stopping";
+    [JsonIgnore] public bool IsBusy => IsRunning || State == "queued";
+    [JsonIgnore] public string Duration => Format.Clock(Media.Duration);
+    [JsonIgnore] public string Status => State switch
+    {
+        "queued" => "排队中",
+        "running" => "生成中",
+        "stopping" => "正在停止",
+        "interrupted" => "可继续",
+        "failed" => "需处理",
+        "translate" => "译稿就绪",
+        "align" => "配音就绪",
+        "edited" => "待更新",
+        "mux" => "已完成",
+        _ => "待生成"
+    };
+
+    private ImageSource? poster;
+    [JsonIgnore] public ImageSource? Poster
+    {
+        get
+        {
+            if (poster != null || string.IsNullOrEmpty(Media.Poster)) return poster;
+            try
+            {
+                using var data = new MemoryStream(Convert.FromBase64String(Media.Poster));
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = data;
+                image.DecodePixelWidth = 192;
+                image.EndInit();
+                image.Freeze();
+                poster = image;
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or NotSupportedException) { }
+            return poster;
+        }
+    }
+
+    public void RefreshName() => Raise(nameof(Name));
+}
+
+/// <summary>Project files are independent. An interrupted write cannot discard the other projects.</summary>
+internal sealed class Workspace(string directory)
+{
+    public static readonly string Home = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LectureDub-ZH");
+    public string Root { get; } = Path.GetFullPath(directory);
+    public string Runtime => Path.Combine(Root, "Runtime");
+    public string DefaultStorage => Path.Combine(Root, "Jobs");
+    private string Catalog => Path.Combine(Root, "Library");
+    private string ProjectPath(Project project) => Path.Combine(Catalog, project.Id + ".json");
+    private string DraftPath(Project project) => Path.Combine(Root, "Drafts", project.Id + ".json");
+
+    public Preferences Settings
+    {
+        get => Read<Preferences>(Path.Combine(Root, "preferences.json")) ?? new();
+        set => Write(Path.Combine(Root, "preferences.json"), value);
+    }
+
+    internal static T? Read<T>(string file) where T : class =>
+        File.Exists(file) ? JsonSerializer.Deserialize<T>(File.ReadAllBytes(file), Format.Json)
+            ?? throw new InvalidDataException($"文件为空，已保留原件。{file}") : null;
+
+    internal static void Write<T>(string file, T data)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, data, Format.Json);
+                stream.Flush(true);
+            }
+            File.Move(temp, file, true);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    public List<Project> Load(List<string> errors)
+    {
+        Directory.CreateDirectory(Catalog);
+        List<Project> projects = [];
+        foreach (string file in Directory.EnumerateFiles(Catalog, "*.json"))
+        {
+            try
+            {
+                var project = Read<Project>(file);
+                if (project == null || !Guid.TryParseExact(project.Id, "N", out _) ||
+                    !StringComparer.OrdinalIgnoreCase.Equals(ProjectPath(project), file) ||
+                    project.Media == null || project.Options == null || project.Checked == null ||
+                    !IsLocal(project.Input) || !IsLocal(project.Output))
+                    throw new InvalidDataException("任务记录无效");
+                if (project.IsBusy)
+                {
+                    project.State = "interrupted";
+                    project.Error = "上次退出时任务尚未完成。继续后将复用已验证的片段。";
+                    Save(project);
+                }
+                projects.Add(project);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
+                or ArgumentException or InvalidDataException)
+            {
+                errors.Add($"无法打开 {Path.GetFileName(file)}，原始记录已保留。{ex.Message}");
+            }
+        }
+        return projects.OrderByDescending(p => p.LastOpened).ToList();
+    }
+
+    public void Save(Project project) => Write(ProjectPath(project), project);
+    public void Forget(Project project) => File.Delete(ProjectPath(project));
+    public Draft? GetDraft(Project project) => Read<Draft>(DraftPath(project));
+    public void StoreDraft(Project project, Draft draft) => Write(DraftPath(project), draft);
+    public void ClearDraft(Project project) => File.Delete(DraftPath(project));
+
+    public string ArchiveDraft(Project project, Draft draft)
+    {
+        var path = Path.Combine(Root, "Drafts", $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.srt");
+        using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+        using (var text = new StreamWriter(file))
+            for (int i = 0; i < draft.Cues.Length; i++)
+            {
+                var cue = draft.Cues[i];
+                string Stamp(int ms) => TimeSpan.FromMilliseconds(ms).ToString(@"hh\:mm\:ss\,fff");
+                text.WriteLine($"{i+1}\n{Stamp(cue.Start)} --> {Stamp(cue.End)}\n{cue.Text}\n");
+            }
+        ClearDraft(project);
+        return path;
+    }
+
+    public static bool IsLocal(string? path) => !string.IsNullOrWhiteSpace(path) &&
+        Path.IsPathFullyQualified(path) && path.Length > 2 && char.IsAsciiLetter(path[0]) &&
+        path[1] == ':' && new DriveInfo(path[..3]).DriveType != DriveType.Network;
+}

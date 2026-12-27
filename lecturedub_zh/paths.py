@@ -14,7 +14,7 @@ def local_path(value):
     if value is None:
         return None
     raw = str(value)
-    if re.match(r"^[A-Za-z]:[\\/]", raw) and shutil.which("wslpath"):
+    if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", raw) and shutil.which("wslpath"):
         return Path(command(["wslpath", "-u", raw]).decode("utf-8").rstrip("\r\n"))
     return Path(raw).expanduser()
 

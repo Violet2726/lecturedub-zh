@@ -1,6 +1,28 @@
 """Device-wide WSL-compatible NVML samples without creating a CUDA context."""
 
 import ctypes as ct
+import os
+
+
+_cuda = []
+
+
+def load_cuda():
+    """Share the pinned Windows Torch CUDA libraries without importing Torch."""
+    if os.name != "nt" or _cuda:
+        return
+    from .common import ROOT, DubError
+
+    folder = ROOT / "packages/torch/lib"
+    try:
+        directory = os.add_dll_directory(str(folder))
+        libraries = [
+            ct.CDLL(str(folder / name))
+            for name in ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll")
+        ]
+    except OSError as exc:
+        raise DubError(f"无法加载本地 CUDA 库，请检查引擎资源。{exc}", kind="device") from exc
+    _cuda.extend([directory, *libraries])
 
 
 class Memory(ct.Structure):
@@ -13,7 +35,7 @@ class Gpu:
         self.name = "无 NVML 数据"
         self.handle = ct.c_void_p()
         try:
-            lib = ct.CDLL("libnvidia-ml.so.1")
+            lib = ct.CDLL("nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1")
             if lib.nvmlInit_v2() or lib.nvmlDeviceGetHandleByIndex_v2(0, ct.byref(self.handle)):
                 return
             self.lib = lib

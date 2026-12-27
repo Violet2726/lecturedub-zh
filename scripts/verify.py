@@ -7,7 +7,6 @@ import bisect
 from contextlib import ExitStack
 from dataclasses import replace
 import tempfile
-import fcntl
 import json
 import re
 import sys
@@ -32,7 +31,7 @@ from lecturedub_zh.common import (
     samples,
     write,
 )
-from lecturedub_zh.offline import local_environment, deny_ip
+from lecturedub_zh.offline import local_environment, deny_ip, exclusive
 from lecturedub_zh.review import checked_report
 from lecturedub_zh.subtitles import parse_time, read_srt
 from lecturedub_zh.captions import compose, prepare_files, ass
@@ -364,7 +363,7 @@ def check_frames(movie, pages, layout, times=None):
     timed = [replace(p, start=i * 1000, end=(i + 1) * 1000) for i, p in enumerate(pages)]
     script, _ = ass(layout, timed)
     audio = (
-        ["-map", "0:a", "-f", "null", "/dev/null"]
+        ["-map", "0:a", "-f", "null", "-"]
         if any(s["codec_type"] == "audio" for s in streams)
         else []
     )
@@ -680,11 +679,7 @@ if __name__ == "__main__":
     args = p.parse_args()
     local_environment()
     deny_ip()
-    with (ROOT / "work/dub.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            sys.exit("另一任务正在使用本项目，请等它结束。")
+    with exclusive(ROOT / "work/dub.lock"):
         job = open_job(args.job.resolve())
         data = verify(job, args.example)
         if args.speaker:

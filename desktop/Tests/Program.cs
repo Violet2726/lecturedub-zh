@@ -1,0 +1,139 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using LectureDub;
+
+static class Program
+{
+    private static void Require(bool value, string description)
+    {
+        if (!value) throw new InvalidOperationException(description);
+        Console.WriteLine("OK   " + description);
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            using var temp = new TestFolder();
+            TestData(new Workspace(temp.Root));
+            if (args.Length == 0) return 0;
+            if (args is ["--measure", var install, var root, var request])
+                return Measure.Execute(install, root, request).GetAwaiter().GetResult();
+            if (args.Length != 3) throw new ArgumentException("Specify install folder, real completed job and output for layout captures.");
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.Resources = new ResourceDictionary
+            {
+                Source = new Uri("pack://application:,,,/LectureDub;component/Theme.xaml")
+            };
+            app.Startup += async (_,_) =>
+            {
+                try
+                {
+                    await TestReview(new Workspace(Path.Combine(temp.Root,"preview")),args[0],args[1],args[2]);
+                    app.Shutdown();
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
+            };
+            return app.Run();
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private sealed class TestFolder : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("lecturedub-tests-").FullName;
+        public void Dispose() => Directory.Delete(Root, true);
+    }
+
+    private static void TestData(Workspace workspace)
+    {
+        int[] times = [0,1,999,59999,60000,3599999,3600000,360834517];
+        Require(times.All(t => Format.TryTime(Format.Clock(t,true),out var got) && got==t), "millisecond round trips over an hour");
+        Require(new[] {"99:99","-2:03","00:08.0021","12::3","00:00."}.All(t => !Format.TryTime(t,out _)), "invalid time excluded");
+        var line = new Line(1,100,1300,"A","例子","例子。",[0],["核对"],[],new Listen("例子",false,false),
+            1.0,1250,1000,1000,0,"a",false);
+        ReviewRow[] rows = [new(line,true),new(line with { Index=2, Start=1500, End=3400, Identity="b" },false)];
+        Require(ReviewRow.At(rows,99)==-1 && ReviewRow.At(rows,100)==0 && ReviewRow.At(rows,1300)==-1 &&
+            ReviewRow.At(rows,1500)==1, "half-open timeline and silent gaps");
+        rows[0].Change(new Cue(100,1600,"校订"));
+        Require(ReviewRow.Invalid(rows,3400)==0 && rows[0].Dirty && !rows[0].Reviewed, "overlap and invalidated approval");
+        Require(rows[1].Matches("review","#2") && !rows[1].Matches("review","#1"),"search and filter");
+        var p = new Project { Input=Path.Combine(workspace.Root,"课 & 1.mp4"), Output=Path.Combine(workspace.Root,"job"),
+            Media=new(6000,1280,720,"h264",null,0), State="running" };
+        workspace.Save(p);
+        workspace.StoreDraft(p,new Draft("revision",rows.Select(r => r.Value).ToArray()));
+        var recovered = workspace.Load([]).Single();
+        Require(recovered.State=="interrupted" && workspace.GetDraft(recovered)?.Cues[0].Text=="校订","crash recovery and draft persistence");
+        Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
+    }
+
+    private static async Task Wait(Func<bool> when, string description)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (!when() && elapsed.Elapsed.TotalSeconds < 30) await Task.Delay(50);
+        Require(when(), description);
+    }
+
+    private static void Capture(FrameworkElement page, string output, string name)
+    {
+        page.UpdateLayout();
+        var frame = new RenderTargetBitmap((int)page.ActualWidth,(int)page.ActualHeight,96,96,PixelFormats.Pbgra32);
+        frame.Render(page);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(frame));
+        Directory.CreateDirectory(output);
+        using var stream = File.Create(Path.Combine(output,name+".png"));
+        encoder.Save(stream);
+    }
+
+    private static async Task TestReview(Workspace store, string install, string job, string output)
+    {
+        using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job,"job.json")));
+        var source = header.RootElement.GetProperty("input").GetString()!;
+        var media = header.RootElement.GetProperty("media").Deserialize<MediaInfo>(Format.Json)!;
+        var engine = new Engine(store, Path.GetFullPath(install));
+        var project = new Project { Input=source, Output=Path.GetFullPath(job), Media=media, State="mux" };
+        var doc = await engine.Open(project);
+        Require(doc.Stage=="mux" && doc.Lines.Length > 1 && doc.Waveform.Length > 0, "verified document over UTF-8 process pipes");
+        var win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
+        win.Show();
+        await Wait(()=>win.WelcomeButton.IsEnabled,"initial environment check returned");
+        Capture(win.Frame,output,"welcome");
+        win.Close();
+        store.Save(project);
+        win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
+        win.Show();
+        await Wait(()=>win.Lines.Items.Count == doc.Lines.Length && win.Projects.IsEnabled, "full document loaded");
+        win.Lines.SelectedIndex=Math.Min(8,doc.Lines.Length-1);
+        await Task.Delay(1700);
+        Require(win.Chinese.Text==doc.Lines[win.Lines.SelectedIndex].Chinese && win.ExportButton.IsEnabled,
+            "selection and delivery follow the verified report");
+        Capture(win.Frame,output,"review");
+        win.Find.Text="#2";
+        Require(win.Lines.Items.Count==1 && win.EnglishText.Text==doc.Lines[1].English, "jump by original index");
+        win.Find.Clear();
+        win.Lines.SelectedIndex=1;
+        win.Chinese.Text += "。";
+        Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled,"edited edition cannot expose old video");
+        win.Width=1024;
+        win.Height=680;
+        await Task.Delay(550);
+        Capture(win.Frame,output,"compact");
+        win.Close();
+        Require(store.GetDraft(project)?.Cues[1].Text==doc.Lines[1].Chinese+"。","draft retained without touching real SRT");
+        var reopen = new MainWindow(store,engine) { ShowActivated=false, Width=1230,Height=820 };
+        reopen.Show();
+        await Wait(()=>reopen.Lines.Items.Count == doc.Lines.Length && reopen.SaveButton.IsEnabled,"draft restored on restart");
+        Require(reopen.Chinese.Text==doc.Lines[1].Chinese+"。","restored selection and text");
+        reopen.Close();
+        var fresh = await engine.Open(project);
+        Require(fresh.Revision==doc.Revision,"real job unchanged during review test");
+    }
+}

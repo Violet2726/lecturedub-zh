@@ -26,12 +26,12 @@ def ok(path, entry):
         return hashlib.file_digest(f, "sha256").hexdigest() == entry["sha256"]
 
 
-def fetch(entry, cn=False, verify=False):
-    path = ROOT / entry["path"]
+def fetch(entry, cn=False, verify=False, *, root=ROOT):
+    path = root / entry["path"]
     partial = path.with_name(path.name + ".part")
     if (
-        not path.resolve().is_relative_to(ROOT)
-        or not partial.resolve().is_relative_to(ROOT)
+        not path.resolve().is_relative_to(root)
+        or not partial.resolve().is_relative_to(root)
         or path.is_symlink()
         or partial.is_symlink()
     ):

@@ -8,7 +8,6 @@ numbers, code, mixed languages, accents, and very short utterances.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -19,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
 from lecturedub_zh.common import ROOT, DubError, failure_kind, write
 from lecturedub_zh.review import checked_report
-from lecturedub_zh.offline import local_environment, deny_ip, verify_offline
+from lecturedub_zh.offline import local_environment, deny_ip, verify_offline, exclusive
 from lecturedub_zh.subtitles import read_srt
 
 
@@ -73,7 +72,10 @@ def main():
     args = p.parse_args()
     folder = args.job.resolve()
     if args.worker:
-        verify_offline()
+        if os.name == "nt":
+            deny_ip()
+        else:
+            verify_offline()
         try:
             check(folder)
         except Exception as exc:
@@ -83,11 +85,7 @@ def main():
         return 0
     local_environment()
     deny_ip()
-    with (ROOT / "work/dub.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise DubError("另一任务正在使用本项目，请等它结束。") from exc
+    with exclusive(ROOT / "work/dub.lock") as lock:
         if not (folder / "review.json").is_file():
             raise DubError("找不到 review.json，请指定成片目录。")
 
@@ -98,7 +96,7 @@ def main():
             return subprocess.call(
                 [sys.executable, str(Path(__file__).resolve()), str(folder), "--worker"],
                 cwd=ROOT,
-                pass_fds=(lock.fileno(),),
+                pass_fds=() if os.name == "nt" else (lock.fileno(),),
                 env=env,
             )
 

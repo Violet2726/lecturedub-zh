@@ -17,11 +17,14 @@ import wave
 from . import __version__
 from . import cli
 from .common import (
+    CODE,
+    ROOT,
     DubError,
     Job,
     atomic,
     digest,
     failure_kind,
+    ff,
     notify,
     read,
     sha,
@@ -29,7 +32,7 @@ from .common import (
     valid,
     write,
 )
-from .offline import deny_ip, local_environment
+from .offline import deny_ip, local_environment, exclusive
 from .paths import local_path
 from .review import _draft, _source_timing, checked_report
 from .subtitles import Cue, overlaps, parse_srt, read_srt, srt
@@ -146,9 +149,31 @@ def snapshot(job):
             report = _draft(job)
         if source_matches and stage != "mux":
             _source_timing(job, report)
+    origin = read(job.cache / "translation.json", {})
+    initial = origin.get("auto") or origin.get("imported") or []
+    baseline = {
+        (c["start"], c["end"], c["text"])
+        for c in initial
+        if isinstance(c, dict) and {"start", "end", "text"} <= c.keys()
+    }
     lines = (report or {}).get("lines", [])
     for row, indices in zip(lines, overlaps(zh if lines else [], en), strict=True):
         row["sources"] = list(indices)
+        row["manual"] = (
+            bool(baseline) and (row["start"], row["end"], row["chinese"]) not in baseline
+        )
+        row["identity"] = digest(
+            job.cfg["sha256"],
+            row["start"],
+            row["end"],
+            row["english"],
+            row["chinese"],
+            row["spoken"],
+            row.get("raw_key"),
+            row.get("speed"),
+            row["qc"].get("transcript"),
+            row["notes"],
+        )
     require_revision(job, token)
     return dict(
         stage=stage,
@@ -156,6 +181,12 @@ def snapshot(job):
         revision=token,
         media=job.info,
         waveform=waveform(job.asr_wav),
+        options=job.cfg.get("studio_options")
+        or {
+            key: job.cfg.get(key)
+            for key in ("no_separate", "keep_original", "subtitles", "bg_db", "reference")
+            if key in job.cfg
+        },
         english=[cue.json() for cue in en],
         lines=lines,
         seconds=metrics.get("wall_seconds"),
@@ -219,23 +250,133 @@ def run(request):
             args.append("--" + flag.replace("_", "-"))
     if request.get("stop"):
         args.extend(["--stop-after", request["stop"]])
-    cli.execute(cli.parser().parse_args(args))
+    parsed = cli.parser().parse_args(args)
+    parsed.studio_options = options
+    cli.execute(parsed)
     return snapshot(latest(local_path(request["output"]).resolve()))
+
+
+def health(verify):
+    from .gpu import Gpu
+    from .offline import OFFLINE
+    from .voxcpm import LIBRARY
+
+    gpu = Gpu()
+    try:
+        device, free = gpu.name, gpu.free()
+    finally:
+        gpu.close()
+    missing, models = [], []
+    for entry in read(CODE / "assets.lock.json"):
+        if entry["group"] != "models":
+            continue
+        name = entry["path"]
+        path = ROOT / name
+        if (
+            not path.is_file()
+            or path.stat().st_size != entry["size"]
+            or verify
+            and sha(path) != entry["sha256"]
+        ):
+            missing.append(name)
+        elif entry["size"] > 10_000_000:
+            models.append(path.name)
+    from .common import TOOLS
+
+    for path in [
+        LIBRARY,
+        *(TOOLS / (name + (".exe" if os.name == "nt" else "")) for name in ("ffmpeg", "ffprobe")),
+    ]:
+        if not path.is_file():
+            missing.append(path.name)
+    if os.name == "nt":
+        import importlib.util
+
+        receipt = read(ROOT / "installed.json", {})
+        if (
+            receipt.get("requirements") != sha(CODE / "requirements.lock")
+            or receipt.get("resources") != sha(CODE / "assets.lock.json")
+            or not receipt.get("files")
+        ):
+            missing.append("运行库安装记录")
+        else:
+            for name, checksum in receipt["files"].items():
+                path = ROOT / name
+                if (
+                    not path.resolve().is_relative_to(ROOT)
+                    or not path.is_file()
+                    or verify
+                    and sha(path) != checksum
+                ):
+                    missing.append(name)
+
+        for package in (
+            "ctranslate2",
+            "faster_whisper",
+            "demucs",
+            "torch",
+            "llama_cpp",
+            "PIL",
+            "soundfile",
+            "numpy",
+        ):
+            if importlib.util.find_spec(package) is None:
+                missing.append(package)
+    return dict(
+        version=__version__,
+        device=device,
+        free_mib=free,
+        missing=missing,
+        models=models,
+        offline=OFFLINE,
+    )
 
 
 def dispatch(request):
     op = request["op"]
+    if op == "health":
+        return health(request.get("verify", False))
     if op == "probe":
         source = local_path(request["input"])
         if not source.is_file():
             raise DubError("找不到源视频，请确认位置和文件访问权限。")
-        return source_info(source)
+        media = source_info(source)
+        if request.get("output"):
+            identity = read(local_path(request["output"]) / "job.json", {})
+            if not identity or identity.get("sha256") != sha(source):
+                raise DubError("文件内容与任务记录不符，请选择同一份原片。", kind="conflict")
+        try:
+            frame = ff(
+                "-ss",
+                min(15.0, media["duration"] / 5000),
+                "-protocol_whitelist",
+                "file,pipe",
+                "-i",
+                source,
+                "-map",
+                f"0:{media['video']}",
+                "-frames:v",
+                1,
+                "-vf",
+                "scale=192:108:force_original_aspect_ratio=decrease:reset_sar=1",
+                "-c:v",
+                "mjpeg",
+                "-threads:v",
+                1,
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            )
+            media["poster"] = base64.b64encode(frame).decode()
+        except DubError:
+            pass  # A missing library thumbnail must not prevent a valid import.
+        return media
     if op == "run":
         return run(request)
     job = latest(local_path(request["output"]).resolve())
     if op == "open":
         return snapshot(job)
-    with cli.exclusive(job.cache / "edit.lock"):
+    with exclusive(job.cache / "edit.lock"):
         if op == "save":
             save(job, request)
             return snapshot(job)

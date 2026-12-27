@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes as ct
+import os
 import signal
 import sys
 from contextlib import ExitStack
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from .common import AUDIO_THREADS, ROOT, MODELS, SR, DubError
 
-LIBRARY = ROOT / ".tools/audio/libaudiocpp.so"
+LIBRARY = ROOT / ".tools/audio" / ("audiocpp.dll" if os.name == "nt" else "libaudiocpp.so")
 MODEL = MODELS / "voxcpm2/voxcpm2-q8_0.gguf"
 ABI = 0x0700
 _P = ct.c_void_p
@@ -37,7 +38,10 @@ class _Backend(ct.Structure):
 
 
 def _library():
-    """Bind only symbols present in the headers of the pinned Linux build."""
+    """Bind only symbols present in the headers of the pinned build."""
+    from .gpu import load_cuda
+
+    load_cuda()
     lib = ct.CDLL(str(LIBRARY))
 
     def bind(name, restype, *types):

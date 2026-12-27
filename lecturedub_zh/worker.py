@@ -3,14 +3,13 @@
 import ctypes
 import importlib
 import os
-import resource
 import signal
 import sys
 import traceback
 from pathlib import Path
 
 from .common import DubError, Job, failure_kind, read, sha, write
-from .offline import verify_offline
+from .offline import deny_ip, verify_offline
 
 MODULES = {
     "extract": "separate",
@@ -27,6 +26,42 @@ MODULES = {
 }
 
 
+def usage():
+    if os.name == "nt":
+        import time
+
+        class Counters(ctypes.Structure):
+            _fields_ = [
+                ("size", ctypes.c_ulong),
+                ("faults", ctypes.c_ulong),
+                ("peak", ctypes.c_size_t),
+                ("rest", ctypes.c_size_t * 7),
+            ]
+
+        memory = Counters()
+        memory.size = ctypes.sizeof(memory)
+        metrics = dict(worker_cpu_seconds=round(time.process_time(), 3))
+        if ctypes.windll.psapi.GetProcessMemoryInfo(
+            ctypes.c_void_p(-1), ctypes.byref(memory), memory.size
+        ):
+            metrics["worker_peak_rss_mib"] = round(memory.peak / 2**20, 1)
+        return metrics
+
+    import resource
+
+    worker = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return dict(
+        worker_peak_rss_mib=round(worker.ru_maxrss / 1024, 1),
+        child_peak_rss_mib=round(children.ru_maxrss / 1024, 1),
+        major_faults=worker.ru_majflt + children.ru_majflt,
+        # Linux accounts block I/O in 512-byte units. Cached reads do not
+        # count here, nor does this measure the Windows host's disk traffic.
+        block_read_mib=round((worker.ru_inblock + children.ru_inblock) / 2048, 2),
+        block_write_mib=round((worker.ru_oublock + children.ru_oublock) / 2048, 2),
+    )
+
+
 def main():
     if os.environ.get("LECTUREDUB_ZH_EVENTS") == "1":
         sys.stdout = sys.stderr
@@ -37,11 +72,14 @@ def main():
         # Close the worker even when the parent is killed without a chance
         # to clean up. Holding the inherited lock covers the exit interval.
         parent = job.cfg.get("controller_pid")
-        if parent:
+        if parent and os.name != "nt":
             ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG
             if os.getppid() != parent:
                 return 130
-        verify_offline()
+        if os.name == "nt":
+            deny_ip()
+        else:
+            verify_offline()
         job.ensure_current()
         module = importlib.import_module("." + MODULES[stage], "lecturedub_zh")
         data = getattr(module, stage)(job)
@@ -56,17 +94,7 @@ def main():
             from .review import publish_review
 
             publish_review(job, stage)
-        worker = resource.getrusage(resource.RUSAGE_SELF)
-        children = resource.getrusage(resource.RUSAGE_CHILDREN)
-        data.update(
-            worker_peak_rss_mib=round(worker.ru_maxrss / 1024, 1),
-            child_peak_rss_mib=round(children.ru_maxrss / 1024, 1),
-            major_faults=worker.ru_majflt + children.ru_majflt,
-            # Linux accounts block I/O in 512-byte units. Cached reads do not
-            # count here, nor does this measure the Windows host's disk traffic.
-            block_read_mib=round((worker.ru_inblock + children.ru_inblock) / 2048, 2),
-            block_write_mib=round((worker.ru_oublock + children.ru_oublock) / 2048, 2),
-        )
+        data.update(usage())
         write(result, data)
     except KeyboardInterrupt:
         return 130

@@ -2,17 +2,45 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes as ct
 import errno
 import os
 import socket
+import sys
 
 from .common import ROOT, AUDIO_THREADS, DubError
 
 
+OFFLINE = (
+    "local models / Python sockets blocked" if os.name == "nt" else "libseccomp IPv4/IPv6 denied"
+)
+
+
+@contextmanager
+def exclusive(path):
+    with path.open("a") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
+                raise
+            raise DubError("同一项目正在运行其他操作，请待其结束后再试。", kind="busy") from exc
+        yield lock
+
+
 def local_environment():
     # Only lower this process and its descendants. Leave the user's other jobs alone.
-    os.nice(max(0, 5 - os.nice(0)))
+    if hasattr(os, "nice"):
+        os.nice(max(0, 5 - os.nice(0)))
     cache = ROOT / "work" / "cache"
     tmp = ROOT / "work" / "tmp"
     tmp.mkdir(exist_ok=True, parents=True)
@@ -49,7 +77,9 @@ def local_environment():
             "PYTHONUNBUFFERED": "1",
             "PYTHONNOUSERSITE": "1",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-            "PATH": f"{ROOT}/.tools/bin:{ROOT}/.venv/bin:" + os.environ.get("PATH", ""),
+            "PATH": os.pathsep.join(
+                [str(ROOT / ".tools/bin"), str(ROOT / ".venv/bin"), os.environ.get("PATH", "")]
+            ),
         }
     )
 
@@ -58,8 +88,27 @@ class _Cmp(ct.Structure):
     _fields_ = [("arg", ct.c_uint), ("op", ct.c_int), ("a", ct.c_uint64), ("b", ct.c_uint64)]
 
 
+def _audit(event, args):
+    if (
+        event == "socket.__new__"
+        and args[1] in (socket.AF_INET, socket.AF_INET6)
+        or event
+        in (
+            "socket.getaddrinfo",
+            "socket.gethostbyname",
+            "socket.gethostbyaddr",
+            "socket.getnameinfo",
+        )
+    ):
+        raise PermissionError("本地推理禁止网络访问。")
+
+
 def deny_ip():
-    """Block IPv4/6 sockets, including DNS, for all stages (libseccomp2 on WSL2)."""
+    """Linux inherits seccomp. Windows installs the Python hook in every interpreter."""
+    if os.name == "nt":
+        sys.addaudithook(_audit)
+        verify_offline()
+        return
     try:
         lib = ct.CDLL("libseccomp.so.2")
     except OSError as exc:

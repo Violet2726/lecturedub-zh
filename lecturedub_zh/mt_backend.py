@@ -1,13 +1,13 @@
-"""Load only the ggml CUDA backend from the optional wheel.
+"""Register GGML backends separately from the Python bindings.
 
-Its bundled CPU library expects AVX-512. Keep the AVX2-capable main runtime
-and register the compatible CUDA plugin through the public ggml API. Never
-put the CUDA wheel's Python package or CPU binary on the import path.
+The Windows release dispatches among CPU variants at runtime. Linux loads
+the CUDA plugin separately to keep its AVX2-compatible CPU library.
 """
 
 from __future__ import annotations
 
 import ctypes as ct
+import os
 from pathlib import Path
 
 from .common import ROOT, DubError
@@ -18,10 +18,25 @@ _handles = None
 
 
 def present():
+    if os.name == "nt":
+        return (ROOT / "packages/llama_cpp/lib/ggml-cuda.dll").is_file()
     return CUDA_PLUGIN.is_file() and all(
         (CUDA_LIBS / name).is_file()
         for name in ("libcublas.so.13", "libcublasLt.so.13", "libcudart.so.13")
     )
+
+
+def load_windows_backends():
+    global _handles
+    if _handles is not None:
+        return
+    lib = ROOT / "packages/llama_cpp/lib"
+    directory = os.add_dll_directory(str(lib))
+    ggml = ct.CDLL(str(lib / "ggml.dll"))
+    ggml.ggml_backend_load_all_from_path.argtypes = [ct.c_char_p]
+    ggml.ggml_backend_load_all_from_path.restype = None
+    ggml.ggml_backend_load_all_from_path(bytes(lib))
+    _handles = (ggml, directory)
 
 
 def register_cuda():
@@ -43,23 +58,28 @@ def register_cuda():
     ggml.ggml_backend_register.restype = None
     ggml.ggml_backend_register(backend)
     _handles = (ggml, cuda)
-    if not llama_cpp.llama_supports_gpu_offload():
-        raise RuntimeError("当前 llama.cpp 无法使用 CUDA。")
 
 
 class Translator:
     """Generate and compare translations in one context with the same weights."""
 
     def __init__(self):
-        import os
-        from llama_cpp import Llama
+        cuda = os.environ.get("LECTUREDUB_ZH_MT_DEVICE") == "cuda"
+        if cuda:
+            from .gpu import load_cuda
+
+            load_cuda()
+        if os.name == "nt":
+            load_windows_backends()
+        from llama_cpp import Llama, llama_supports_gpu_offload
         from llama_cpp.llama_chat_format import Jinja2ChatFormatter
 
         from .common import THREADS, MODELS
 
-        cuda = os.environ.get("LECTUREDUB_ZH_MT_DEVICE") == "cuda"
         if cuda:
             register_cuda()
+            if not llama_supports_gpu_offload():
+                raise RuntimeError("当前 llama.cpp 无法使用 CUDA。")
 
         self.model = model = Llama(
             model_path=str(MODELS / "mt" / "Hy-MT3-1.8B-Q8_0.gguf"),

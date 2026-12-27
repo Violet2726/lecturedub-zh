@@ -12,7 +12,7 @@ from .common import MODELS, THREADS
 
 def set_env(env, device):
     env["LECTUREDUB_ZH_SPEECH_DEVICE"] = device
-    if device == "cuda":
+    if device == "cuda" and os.name != "nt":
         site = Path(sysconfig.get_path("purelib"))
         cuda = [str(p) for p in sorted((site / "nvidia").glob("*/lib"))]
         env["LD_LIBRARY_PATH"] = ":".join([*cuda, env["LD_LIBRARY_PATH"]])
@@ -23,6 +23,10 @@ def device():
 
 
 def model():
+    if device() == "cuda":
+        from .gpu import load_cuda
+
+        load_cuda()
     from faster_whisper import WhisperModel
 
     return WhisperModel(

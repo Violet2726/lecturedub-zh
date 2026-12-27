@@ -7,6 +7,9 @@
 /.cache/
 /dist/
 /build/
+/desktop/**/bin/
+/desktop/**/obj/
+/desktop/.vs/
 /release/
 *.egg-info/
 __pycache__/

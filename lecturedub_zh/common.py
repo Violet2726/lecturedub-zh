@@ -13,13 +13,15 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+CODE = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("LECTUREDUB_ZH_HOME", CODE)).resolve()
 MODELS = ROOT / "models"
 TOOLS = ROOT / ".tools" / "bin"
 SR = 48000
 MIN_TEMPO = 0.86
 # Conservative when many logical CPUs are shared with other WSL/Windows work.
-THREADS = min(6, max(1, len(os.sched_getaffinity(0)) // 2))
+CPUS = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+THREADS = min(6, max(1, CPUS // 2))
 AUDIO_THREADS = min(THREADS, 4)
 
 
@@ -45,9 +47,12 @@ def failure_kind(exc):
             return cause
     text = str(exc).casefold()
     if isinstance(exc, OSError):
-        if exc.errno in {errno.ENOSPC, errno.EDQUOT}:
+        if (
+            exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", -1)}
+            or getattr(exc, "winerror", None) == 112
+        ):
             return "disk_full"
-        if exc.errno == errno.ENOMEM:
+        if exc.errno == errno.ENOMEM or getattr(exc, "winerror", None) == 1455:
             return "memory"
         if isinstance(exc, PermissionError):
             return "permission"
@@ -112,7 +117,7 @@ def atomic(path: Path):
 
 def write_text(path: Path, data: str):
     with atomic(path) as tmp:
-        tmp.write_text(data, encoding="utf-8")
+        tmp.write_text(data, encoding="utf-8", newline="\n")
 
 
 def write(path: Path, obj):
@@ -377,6 +382,7 @@ def source_info(path: Path) -> dict:
         duration=round(length * 1000),
         video=vid["index"],
         audio=aud["index"],
+        audio_streams=sum(s["codec_type"] == "audio" for s in meta["streams"]),
         copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),

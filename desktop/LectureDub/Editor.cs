@@ -1,0 +1,355 @@
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+
+namespace LectureDub;
+
+public partial class MainWindow
+{
+    private List<ReviewRow> rows = [];
+    private ICollectionView? view;
+    private ReviewRow? current;
+    private string filter = "all";
+    private bool following, changingAudio;
+    private int storedVolume = 80;
+    private int rateIndex = 1;
+    private readonly float[] rates = [0.75f, 1f, 1.25f, 1.5f];
+    private bool Dirty => rows.Any(row => row.Dirty);
+    private Cue[] DraftCues => rows.Select(row => row.Value).ToArray();
+
+    private void Bind(Document? doc)
+    {
+        binding = true;
+        try
+        {
+            document = doc;
+            current = null;
+            rows = doc == null || active == null ? [] :
+                doc.Lines.Select(line => new ReviewRow(line, active.Checked.Contains(line.Identity))).ToList();
+            if (active != null && doc != null)
+            {
+                active.Revision = doc.Revision;
+                var draft = workspace.GetDraft(active);
+                if (draft != null)
+                {
+                    if (draft.Revision == doc.Revision && draft.Cues.Length == rows.Count)
+                    {
+                        for (int i = 0; i < rows.Count; i++) rows[i].Change(draft.Cues[i]);
+                    }
+                    else if (draft.Cues.SequenceEqual(DraftCues)) workspace.ClearDraft(active);
+                    else
+                    {
+                        string copy = workspace.ArchiveDraft(active, draft);
+                        Warn("外部稿件已变化。已将本地草稿另存，未覆盖任一版本。 " + copy);
+                    }
+                }
+                if (!string.IsNullOrEmpty(doc.Warning) && doc.Stage != "edited") Warn(doc.Warning);
+                workspace.Save(active);
+            }
+            view = CollectionViewSource.GetDefaultView(rows);
+            view.Filter = item => ((ReviewRow)item).Matches(filter, Find.Text.Trim());
+            Lines.ItemsSource = view;
+            var media = active?.Media;
+            int position = active?.Position ?? 0;
+            Track.Reset(media?.Duration ?? 0, doc?.Waveform ?? [], rows);
+            PlayTime.Text = Format.Clock(position, true);
+            if (active != null)
+            {
+                int i = ReviewRow.At(rows, position);
+                if (i < 0) i = rows.FindIndex(r => r.Value.Start >= position);
+                var row = i >= 0 && view.Contains(rows[i]) ? rows[i] : view.Cast<ReviewRow>().FirstOrDefault();
+                Lines.SelectedItem = row;
+                if (row != null) Lines.ScrollIntoView(row);
+                SetEditor(row);
+                if (doc != null) ShowPreview(CanHear, row?.Value.Start ?? position);
+            }
+            else SetEditor(null);
+        }
+        finally { binding = false; }
+        UpdateControls();
+    }
+
+    private void SetEditor(ReviewRow? row)
+    {
+        bool previous = binding;
+        binding = true;
+        try
+        {
+            current = row;
+            Inspector.Visibility = ShowIf(row != null);
+            NoSelection.Visibility = ShowIf(row == null);
+            Track.Select(row);
+            if (row == null) return;
+            EditScroll.ScrollToHome();
+            EditNumber.Text = "第 " + row.Index + " 句";
+            EnglishText.Text = string.IsNullOrEmpty(row.English) ? "此时段没有对应英文" : row.English;
+            EnglishEdit.IsEnabled = row.Original.Sources.Length != 0;
+            Chinese.IsUndoEnabled = false;
+            Chinese.Text = row.Chinese;
+            Chinese.IsUndoEnabled = true;
+            SetTimeText(row);
+            RefreshLine();
+        }
+        finally { binding = previous; }
+    }
+
+    private void SetTimeText(ReviewRow row)
+    {
+        FromTime.Text = Format.Clock(row.Value.Start, true);
+        ToTime.Text = Format.Clock(row.Value.End, true);
+    }
+
+    private void RefreshLine()
+    {
+        if (current is not { } row) return;
+        var line = row.Original;
+        DurationText.Text = $"{(row.Value.End - row.Value.Start)/1000.0:0.00} 秒";
+        UndoLine.IsEnabled = row.Dirty;
+        MarkButton.Content = row.Reviewed ? "✓  已核对" : "标记已核对";
+        MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记" : "核对并跳到下一句   Ctrl+Enter";
+        EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
+            $"调速 {speed:0.00}×    ·    {(line.Take == 1 ? "重读" : "首读")}" : "校订译稿";
+        EditSummary.ToolTip = line.RawMs is int raw ?
+            $"原始录音 {raw / 1000d:0.00} 秒，实际发声 {line.FittedMs / 1000d:0.00} 秒" : null;
+        var evidence = line.TranslationChecks.Select(e =>
+            $"{(e.Level == "conflict" ? "存在差异" : "待确认")}  ·  {e.Message}" +
+            (string.IsNullOrWhiteSpace(e.Expected) ? "" : $"    原文 {e.Expected}") +
+            (string.IsNullOrWhiteSpace(e.Observed) ? "" : $"    译文 {e.Observed}"));
+        var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
+        EvidenceText.Text = row.Dirty ? "" : string.Join("\n", evidence.Concat(other));
+        EvidenceBox.Visibility = ShowIf(EvidenceText.Text.Length > 0);
+        Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
+        Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "生成配音后显示";
+        LineWarning.Visibility = Visibility.Collapsed;
+    }
+
+    private void SelectLine(object sender, SelectionChangedEventArgs e)
+    {
+        if (binding) return;
+        var row = Lines.SelectedItem as ReviewRow;
+        SetEditor(row);
+        if (row != null) Lines.ScrollIntoView(row);
+        if (following || row == null) return;
+        playback?.Pause();
+        playback?.Seek(row.Value.Start);
+    }
+
+    private void RefreshCounts()
+    {
+        if (!initialized) return;
+        int flags = rows.Count(r => r.NeedsReview);
+        TotalText.Text = rows.Count == 0 ? "" : rows.Count + " 句";
+        ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
+        DoneTab.ToolTip = $"{rows.Count(r => r.Reviewed)} / {rows.Count} 句已核对";
+        EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
+        if (rows.Count == 0)
+        {
+            EmptyTitle.Text = active?.IsBusy == true ? "正在处理素材" : "尚未生成双语稿";
+            EmptyInfo.Text = active?.IsBusy == true ? "进度见左侧任务库，可切换到其他任务。" :
+                "可先校对翻译，再生成配音。\n也可直接生成带字幕的成片。";
+            EmptyAction.Visibility = ShowIf(active?.IsBusy != true);
+            EmptyAction.Content = "先生成译稿";
+        }
+        else
+        {
+            EmptyTitle.Text = "没有匹配的句子";
+            EmptyInfo.Text = "试试其他关键词或返回全部字幕。";
+            EmptyAction.Visibility = Visibility.Visible;
+            EmptyAction.Content = "显示全部";
+        }
+    }
+
+    private void FilterChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: string key }) filter = key;
+        if (Find == null || FindHint == null || ClearFind == null) return;
+        FindHint.Visibility = ShowIf(Find.Text.Length == 0);
+        ClearFind.Visibility = ShowIf(Find.Text.Length > 0);
+        if (view == null || binding) return;
+        var selected = current;
+        view.Refresh();
+        SelectRow(selected != null && view.Contains(selected) ? selected : view.Cast<ReviewRow>().FirstOrDefault());
+        RefreshCounts();
+    }
+
+    private void SelectRow(ReviewRow? row, bool follow = false)
+    {
+        following = follow;
+        try
+        {
+            Lines.SelectedItem = row;
+            if (row != null) Lines.ScrollIntoView(row);
+        }
+        finally { following = false; }
+    }
+
+    private void ClearSearch(object sender, RoutedEventArgs e) => Find.Clear();
+    private void ShowAll()
+    {
+        Find.Clear();
+        AllTab.IsChecked = true;
+    }
+    private void EmptyClick(object sender, RoutedEventArgs e)
+    {
+        if (rows.Count == 0) TranslateOnly(sender,e);
+        else ShowAll();
+    }
+
+    private void Step(int direction)
+    {
+        if (view == null) return;
+        var list = view.Cast<ReviewRow>().ToList();
+        if (list.Count == 0) return;
+        int i = current == null ? -1 : list.IndexOf(current);
+        SelectRow(list[Math.Clamp(i + direction, 0, list.Count - 1)]);
+    }
+
+    private void Previous(object sender, RoutedEventArgs e) => Step(-1);
+    private void Next(object sender, RoutedEventArgs e) => Step(1);
+    private void NextIssue(object sender, RoutedEventArgs e)
+    {
+        var row = rows.FirstOrDefault(r => r.NeedsReview && r.Index > (current?.Index ?? 0))
+            ?? rows.FirstOrDefault(r => r.NeedsReview);
+        if (row == null) { Status.Text = "当前没有待复核提示，仍可自行抽查。"; return; }
+        if (view?.Contains(row) != true) ShowAll();
+        SelectRow(row);
+    }
+
+    private void ChineseChanged(object sender, TextChangedEventArgs e)
+    {
+        if (binding || current == null) return;
+        ChangeCue(current.Value with { Text = Chinese.Text });
+    }
+
+    private void ChangeCue(Cue cue)
+    {
+        if (active == null || current == null || current.Value == cue) return;
+        current.Change(cue);
+        if (!current.Dirty) current.Mark(active.Checked.Contains(current.Original.Identity));
+        if (Dubbed.IsChecked == true) ShowPreview(false, cue.Start);
+        Track.Redraw();
+        RefreshLine();
+        UpdateControls();
+        Status.Text = Dirty ? "有未保存的校订    ·    Ctrl+S 保存到工作稿" : "工作稿未修改";
+        draftTimer.Stop();
+        draftTimer.Start();
+    }
+
+    private void CommitTime(object sender, KeyboardFocusChangedEventArgs e) => ReadTime();
+
+    private bool ReadTime()
+    {
+        if (current == null || binding || active == null) return true;
+        int i = current.Index - 1;
+        int min = i > 0 ? rows[i-1].Value.End : 0;
+        int max = i+1 < rows.Count ? rows[i+1].Value.Start : active.Media.Duration;
+        if (!Format.TryTime(FromTime.Text, out var from) || !Format.TryTime(ToTime.Text, out var to)
+            || from < min || to > max || from >= to)
+        {
+            SetTimeText(current);
+            LineWarning.Text = $"时间未修改。请在 {Format.Clock(min, true)} 至 {Format.Clock(max, true)} 内输入起止时间。";
+            LineWarning.Visibility = Visibility.Visible;
+            return false;
+        }
+        ChangeCue(current.Value with { Start = from, End = to });
+        SetTimeText(current);
+        return true;
+    }
+
+    private void Nudge(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { e.Handled = true; ReadTime(); return; }
+        if (e.Key is not (Key.Up or Key.Down) || sender is not TextBox field || !Format.TryTime(field.Text, out var ms)) return;
+        int delta = (e.Key == Key.Up ? 1 : -1) * (Keyboard.Modifiers == ModifierKeys.Shift ? 10 : 100);
+        field.Text = Format.Clock(ms + delta, true);
+        if (ReadTime() && current != null) playback?.Seek(current.Value.Start);
+        e.Handled = true;
+    }
+
+    private void Revert(object sender, RoutedEventArgs e)
+    {
+        if (current == null) return;
+        var line = current.Original;
+        ChangeCue(new Cue(line.Start,line.End,line.Chinese));
+        SetEditor(current);
+        SaveDraft();
+    }
+
+    private bool SaveDraft()
+    {
+        draftTimer.Stop();
+        if (active == null || document == null) return true;
+        try
+        {
+            if (Dirty) workspace.StoreDraft(active, new Draft(document.Revision, DraftCues));
+            else workspace.ClearDraft(active);
+            return true;
+        }
+        catch (Exception ex) { Warn("暂时无法保存草稿。请保持窗口打开。" + ex.Message); return false; }
+    }
+
+    private async Task<bool> SaveChanges()
+    {
+        if (active == null || document == null || !Dirty) return true;
+        if (!ReadTime() || !SaveDraft()) return false;
+        if (ReviewRow.Invalid(rows, active.Media.Duration) is int i)
+        {
+            ShowAll();
+            SelectRow(rows[i]);
+            Warn($"第 {i+1} 句缺少文字、时间重叠或越界。请修正后再保存。");
+            return false;
+        }
+        int count = rows.Count(r => r.Dirty);
+        var project = active;
+        project.Position = current?.Value.Start ?? 0;
+        var doc = await engine.Save(project, document.Revision, "zh", DraftCues);
+        workspace.ClearDraft(project);
+        project.State = doc.Stage;
+        project.Error = null;
+        Warn(null);
+        Bind(doc);
+        Status.Text = $"已保存 {count} 处修改。点击更新成片，未修改的录音将自动复用。";
+        return true;
+    }
+
+    private async void Save(object sender, RoutedEventArgs e) =>
+        await Guard(async () => { await SaveChanges(); });
+
+    private async void EditEnglish(object sender, RoutedEventArgs e) => await Guard(async () =>
+    {
+        if (current == null || active == null || document == null || !await SaveChanges() || current == null) return;
+        int[] indices = current.Original.Sources;
+        if (indices.Length == 0) return;
+        var cues = document.English.ToArray();
+        if (!Dialogs.English(this, cues, indices)) return;
+        active.Position = current.Value.Start;
+        var doc = await engine.Save(active, document.Revision, "en", cues);
+        active.State = doc.Stage;
+        Bind(doc);
+        Status.Text = "英文稿已保存。更新时自动重译相关语段，人工校订将保留。";
+    });
+
+    private async void Mark(object sender, RoutedEventArgs e) => await Guard(async () =>
+    {
+        if (current == null || active == null || !await SaveChanges() || current == null) return;
+        var row = current;
+        bool mark = !row.Reviewed;
+        if (mark) active.Checked.Add(row.Original.Identity);
+        else active.Checked.Remove(row.Original.Identity);
+        workspace.Save(active);
+        row.Mark(mark);
+        RefreshLine();
+        RefreshCounts();
+        Track.Redraw();
+        if (mark)
+        {
+            var next = view?.Cast<ReviewRow>().FirstOrDefault(r => r.Index > row.Index);
+            if (next != null) SelectRow(next);
+        }
+        if (filter is "marked" or "review") FilterChanged(sender,e);
+        Status.Text = mark ? $"已核对第 {row.Index} 句" : $"已撤销第 {row.Index} 句的核对标记";
+    });
+}

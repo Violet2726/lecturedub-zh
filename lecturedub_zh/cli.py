@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import datetime as dt
-import fcntl
 import os
 import signal
 import subprocess
@@ -16,6 +14,7 @@ from pathlib import Path
 from . import __version__, speech_backend as speech
 from .common import (
     THREADS,
+    CODE,
     ROOT,
     TOOLS,
     DubError,
@@ -31,7 +30,7 @@ from .common import (
 from .gpu import Gpu
 from .mt_backend import CUDA_LIBS, present
 from .paths import local_path, explorer_path
-from .offline import deny_ip, local_environment
+from .offline import OFFLINE, deny_ip, local_environment, exclusive
 
 LABELS = {
     "extract": "提取音频",
@@ -110,7 +109,10 @@ def finalize_config(args):
     from .language import parse_glossary
 
     glossary, readings = parse_glossary(read(args.glossary) if args.glossary else {})
-    if not all((TOOLS / exe).is_file() for exe in ("ffmpeg", "ffprobe")):
+    if not all(
+        (TOOLS / (exe + (".exe" if os.name == "nt" else ""))).is_file()
+        for exe in ("ffmpeg", "ffprobe")
+    ):
         raise DubError("找不到项目内 FFmpeg，请先执行 ./install.sh。")
     from .subtitles import supplied_tracks
 
@@ -233,14 +235,26 @@ def child(stage, job, gpu, device=None):
         speech.set_env(env, "cuda")
     if stage == "translate" and device == "cuda":
         env["LECTUREDUB_ZH_MT_DEVICE"] = "cuda"
-        env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
+        if os.name != "nt":
+            env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
     proc = subprocess.Popen(
-        [sys.executable, "-m", "lecturedub_zh.worker", stage, str(job.run / "config.json")],
-        cwd=ROOT,
+        [
+            sys.executable,
+            "-s",
+            "-B",
+            "-u",
+            "-X",
+            "utf8",
+            "-m",
+            "lecturedub_zh.worker",
+            stage,
+            str(job.run / "config.json"),
+        ],
+        cwd=CODE,
         env=env,
         stdin=subprocess.DEVNULL,
-        start_new_session=True,
-        pass_fds=(job.lock_fd,) if getattr(job, "lock_fd", None) else (),
+        start_new_session=os.name != "nt",
+        pass_fds=(job.lock_fd,) if os.name != "nt" and getattr(job, "lock_fd", None) else (),
     )
     try:
         while proc.poll() is None:
@@ -261,7 +275,10 @@ def child(stage, job, gpu, device=None):
             except subprocess.TimeoutExpired:
                 pass
     except BaseException:
-        if proc.poll() is None:
+        if proc.poll() is None and os.name == "nt":
+            proc.kill()
+            proc.wait()
+        elif proc.poll() is None:
             os.killpg(proc.pid, signal.SIGINT)
             try:
                 proc.wait(timeout=8)
@@ -272,6 +289,8 @@ def child(stage, job, gpu, device=None):
     cpu1 = os.times()
     cpu_s = cpu1.children_user + cpu1.children_system - cpu0.children_user - cpu0.children_system
     result = read(job.run / (stage + ".json"), {})
+    if os.name == "nt":
+        cpu_s = result.get("worker_cpu_seconds")
     result.update(
         stage=stage,
         pid=proc.pid,
@@ -283,8 +302,10 @@ def child(stage, job, gpu, device=None):
         samples=samples,
         gpu_util_mean_pct=round(utilization / utilization_count, 1) if utilization_count else None,
         gpu_temperature_max_c=hottest,
-        cpu_seconds=round(cpu_s, 3),
-        mean_cpu_cores=round(cpu_s / max(0.001, time.monotonic() - t0), 3),
+        cpu_seconds=round(cpu_s, 3) if cpu_s is not None else None,
+        mean_cpu_cores=round(cpu_s / max(0.001, time.monotonic() - t0), 3)
+        if cpu_s is not None
+        else None,
         returncode=proc.returncode,
     )
     if device:
@@ -307,13 +328,13 @@ def orchestrate(job, t0):
         "version": __version__,
         "input_ms": job.duration,
         "started": dt.datetime.now().astimezone().isoformat(),
-        "offline": "libseccomp IPv4/IPv6 denied",
-        "nice": os.nice(0),
+        "offline": OFFLINE,
+        "nice": os.nice(0) if hasattr(os, "nice") else None,
         "cpu_threads": THREADS,
         "stages": [],
         "status": "running",
     }
-    print(f"{gpu.name}  |  {job.duration / 1000:g} 秒  |  已禁止 IPv4/IPv6 联网")
+    print(f"{gpu.name}  |  {job.duration / 1000:g} 秒  |  {OFFLINE}")
     print(f"任务目录 {job.path}")
     notify("started", device=gpu.name, duration=job.duration, stages=list(LABELS))
     retry = False
@@ -403,16 +424,6 @@ def orchestrate(job, t0):
 
 def interrupted(*_):
     raise KeyboardInterrupt
-
-
-@contextmanager
-def exclusive(path):
-    with path.open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise DubError("同一项目正在运行其他操作，请待其结束后再试。", kind="busy") from exc
-        yield lock
 
 
 def execute(args):

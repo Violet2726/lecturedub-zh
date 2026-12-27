@@ -279,5 +279,61 @@
     "url": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE",
     "size": 4301,
     "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+  },
+  {
+    "group": "windows-build",
+    "path": "windows/cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "sha256": "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da",
+    "size": 22404750
+  },
+  {
+    "group": "windows",
+    "path": "windows/audio-v0.9.9-lib-windows-x64-cuda12.4.zip",
+    "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-lib-windows-x64-cuda12.4.zip",
+    "sha256": "0b2d286f1aecbfa199de530c14dffe85aeab213351de405a2ca65f3923df2de0",
+    "size": 463685044
+  },
+  {
+    "group": "windows",
+    "path": "windows/ffmpeg-n8.1.4-43-gfc652537fd-win64-gpl-shared-8.1.zip",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-21-12-44/ffmpeg-n8.1.4-43-gfc652537fd-win64-gpl-shared-8.1.zip",
+    "sha256": "0703f9690b716a713ae550543d7262113d77e79d06b6cf89f8f7d25884c9d29b",
+    "size": 91082588
+  },
+  {
+    "group": "windows",
+    "path": "windows/llama_cpp_python-0.3.38-py3-none-win_amd64.whl",
+    "url": "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.38/llama_cpp_python-0.3.38-py3-none-win_amd64.whl",
+    "sha256": "8c6a06b7128cd9dff06e9c3d918e6a7a7f95b39554a1bec12e84537df9a4bdf4",
+    "size": 9728232
+  },
+  {
+    "group": "windows",
+    "path": "windows/llama-b12651-bin-win-cuda-12.4-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12651/llama-b12651-bin-win-cuda-12.4-x64.zip",
+    "sha256": "1a6c090f76fab41260b5b7597c6fb1add1fad2efaac692ae2673a22366220a29",
+    "size": 358031654
+  },
+  {
+    "group": "windows",
+    "path": "windows/torch-2.8.0+cu128-cp312-cp312-win_amd64.whl",
+    "url": "https://download-r2.pytorch.org/whl/cu128/torch-2.8.0%2Bcu128-cp312-cp312-win_amd64.whl",
+    "sha256": "0ad925202387f4e7314302a1b4f8860fa824357f9b1466d7992bf276370ebcff",
+    "size": 3461384651
+  },
+  {
+    "group": "windows",
+    "path": "windows/torchaudio-2.8.0+cu128-cp312-cp312-win_amd64.whl",
+    "url": "https://download-r2.pytorch.org/whl/cu128/torchaudio-2.8.0%2Bcu128-cp312-cp312-win_amd64.whl",
+    "size": 4673203,
+    "sha256": "cce3a60cd9a97f7360c8f95504ac349311fb7d6b9b826135936764f4de5f782d"
+  },
+  {
+    "group": "windows-build",
+    "path": "windows/nsis-3.13.zip",
+    "url": "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip",
+    "size": 2363925,
+    "sha256": "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8"
   }
 ]

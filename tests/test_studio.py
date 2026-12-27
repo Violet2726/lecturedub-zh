@@ -150,7 +150,7 @@ class Studio(unittest.TestCase):
 
     def test_saving_during_generation_cannot_race(self):
         with (
-            studio.cli.exclusive(self.job.cache / "edit.lock"),
+            studio.exclusive(self.job.cache / "edit.lock"),
             self.assertRaises(DubError) as failure,
         ):
             self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
