@@ -135,6 +135,13 @@ internal sealed class SentenceView : FrameworkElement
         public override double Indent => 0;
     }
 
+    // Keep exact times and diagnostics on the gutter, out of the reading column.
+    protected override HitTestResult? HitTestCore(PointHitTestParameters test)
+    {
+        Point p = test.HitPoint;
+        return (stacked ? p.Y < 32 : p.X < TextLeft) ? new PointHitTestResult(this, p) : null;
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row) return;
@@ -180,7 +187,9 @@ internal sealed class SentenceView : FrameworkElement
                     {
                         var rect = box.Rectangle;
                         rect.Offset((Vector)origin);
-                        dc.DrawRoundedRectangle(highlight, null, rect, 2, 2);
+                        if (SystemParameters.HighContrast)
+                            dc.DrawLine(new Pen(Color("Text"), 1), rect.BottomLeft, rect.BottomRight);
+                        else dc.DrawRoundedRectangle(highlight, null, rect, 2, 2);
                     }
                     if (end > limit) break;
                     match = text.IndexOf(query, end, StringComparison.OrdinalIgnoreCase);

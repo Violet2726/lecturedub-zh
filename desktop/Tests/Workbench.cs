@@ -85,12 +85,15 @@ static partial class Program
                 return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
             }
             foreach (var pair in new[] { ("Text", "Panel"), ("Sub", "Panel"), ("Muted", "Selection"), ("Accent", "Selection"),
+                ("SourceInk", "Panel"), ("SourceInk", "Selection"), ("SourceInk", "Match"),
+                ("OnBrand", "Brand"), ("OnCommand", "Command"), ("Muted", "Raised"),
                 ("Amber", "Caution"), ("White", "Brand"), ("Sub", "Match"), ("Text", "Match"), ("Sub", "Clip"),
                 ("Text", "Field"), ("Muted", "Rail"), ("Muted", "Key"), ("Accent", "Field"), ("Sub", "Selection"),
                 ("Info", "Selection"), ("Success", "Selection"), ("Coral", "Selection"), ("Amber", "Selection"),
                 ("PlayerText", "Player"), ("PlayerText", "PlayerActive"), ("PlayerAccent", "Player") })
                 Require(Contrast(pair.Item1, pair.Item2) >= 4.5, $"text contrast {pair} light={light}");
             Require(Contrast("Wave", "Rail") >= 3 && Contrast("Playhead", "Rail") >= 3 &&
+                Contrast("Signal", "SignalBed") >= 3 && Contrast("Playhead", "SignalBed") >= 3 &&
                 Contrast("ActiveLine", "Selection") >= 3 && Contrast("Playhead", "Selection") >= 3 &&
                 Contrast(light ? "Rail" : "Playhead", "Brand") >= 3, $"timeline contrast light={light}");
             Require(Contrast("Focus", "Field") >= 3 && Contrast("Focus", "Panel") >= 3 &&
@@ -276,6 +279,19 @@ static partial class Program
         Require(largeHeight > compactHeight && win.Screen.ActualHeight == videoHeight &&
             win.PlayTime.Text == pausedClock && win.Lines.SelectedIndex == selectedIndex, "reading size reflows text only");
         await Picture("large");
+        double manuscript = win.Lines.ActualHeight;
+        var selected = win.Lines.SelectedItem;
+        var position = win.SeekBar.Value;
+        Press(win.Lines, Key.F8);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Lines.ActualHeight > manuscript && win.Screen.ActualHeight == videoHeight &&
+            win.Lines.SelectedItem == selected && win.SeekBar.Value == position && !win.Chinese.IsVisible &&
+            win.MarkButton.IsVisible && win.PlaySource.IsVisible, "reading keeps sentence, video and review actions");
+        Press(win.Lines, Key.F2);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Chinese.IsVisible && win.Chinese.Text == ((ReviewRow)selected).Chinese &&
+            win.Lines.ActualHeight == manuscript && win.SeekBar.Value == position, "edit the same sentence from reading");
+        win.Lines.Focus();
         Click(win.ReviewSizeButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         var sizeMenu = win.ReviewSizeButton.ContextMenu!;
@@ -325,12 +341,12 @@ static partial class Program
         Require(SelectionVisible(), "large selected sentence remains visible after shrinking");
         void CheckWidth()
         {
-            for (int i = 0; i < win.Lines.Items.Count; i++)
-            {
-                if (win.Lines.ItemContainerGenerator.ContainerFromIndex(i) is not ListBoxItem cell) continue;
-                Require(cell.ActualWidth <= win.Lines.ActualWidth + 1 && cell.ActualWidth >= win.Lines.ActualWidth - 20,
-                    "wrapped paragraph fits its viewport");
-            }
+            var cells = Child<VirtualizingStackPanel>(win.Lines)!.Children.OfType<ListBoxItem>()
+                .Where(c => c.IsVisible && c.ActualHeight > 0).ToArray();
+            Require(cells.Length > 0 && cells.All(c => c.ActualWidth <= win.Lines.ActualWidth + 1 &&
+                c.ActualWidth >= win.Lines.ActualWidth - 20), "wrapped paragraphs fit the viewport");
+            Require(win.Context.TranslatePoint(new Point(win.Context.ActualWidth, 0), win.ReadingToggle).X <= 0 &&
+                Fits(win.MarkButton, win.EditorPanel), "review commands do not collide");
         }
         CheckWidth();
         Require(win.Chinese.ViewportHeight >= TextBlock.GetLineHeight(win.Chinese) * 2,

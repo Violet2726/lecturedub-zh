@@ -259,7 +259,7 @@ public partial class MainWindow
     {
         if (checkingEngine) return;
         var panel = new EnvironmentDialog(engine, workspace, health, Storage, running == null) { Owner = this };
-        panel.ShowDialog();
+        panel.Present();
         if (panel.Storage != Storage)
         {
             preferences = preferences with { Storage = panel.Storage };

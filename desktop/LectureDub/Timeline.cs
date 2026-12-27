@@ -35,7 +35,7 @@ internal sealed class Timeline : FrameworkElement
     protected override Visual GetVisualChild(int index) =>
         index == 0 ? cursor : throw new ArgumentOutOfRangeException(nameof(index));
     public event Action<int>? Seek;
-    public event Action<double>? ZoomChanged;
+    public event Action<int?>? ZoomChanged;
     public event Action? ScrubStarted;
     public event Action<bool, int>? SetBoundary;
     private bool canEdit;
@@ -83,7 +83,7 @@ internal sealed class Timeline : FrameworkElement
     {
         visible = Math.Clamp(span, Math.Min(2000, length), length);
         left = Math.Clamp(origin, 0, length - visible);
-        ZoomChanged?.Invoke(visible > 0 ? length / visible : 1);
+        ZoomChanged?.Invoke(visible >= length ? null : (int)Math.Round(visible));
         InvalidateVisual();
     }
 
@@ -277,7 +277,7 @@ internal sealed class Timeline : FrameworkElement
             if (preview && action != Gesture.Overview)
                 dc.DrawLine(new Pen(Ink("Muted"), 1), new Point(at, 18), new Point(at, OverviewTop - 3));
             string prefix = action == Gesture.Start ? "入点  " : action == Gesture.End ? "出点  " : "";
-            var label = Text(prefix + Format.Clock(ms, true), preview ? Ink("Text") : Brushes.White);
+            var label = Text(prefix + Format.Clock(ms, true), preview ? Ink("Text") : Ink("OnBrand"));
             double offset = Align(Math.Clamp(at - label.Width / 2, 6, Math.Max(6, w - label.Width - 6)));
             dc.DrawRoundedRectangle(Ink(preview ? "Raised" : "Brand"), null,
                 new Rect(offset - 6, 0, label.Width + 12, 21), 5, 5);
@@ -371,7 +371,7 @@ internal sealed class Timeline : FrameworkElement
             }
             if (width < inset + 22) continue;
             var label = Text(width < 86 ? row.Number : $"{row.Index}  {row.Chinese}",
-                row == selected ? Brushes.White : cueText, false);
+                row == selected ? Ink("OnBrand") : cueText, false);
             label.MaxTextWidth = width - inset - 5;
             label.MaxLineCount = 1;
             label.Trimming = TextTrimming.CharacterEllipsis;

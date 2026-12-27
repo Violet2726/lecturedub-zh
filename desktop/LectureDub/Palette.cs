@@ -9,7 +9,7 @@ internal static class Palette
     private static readonly (string Key, uint Dark, uint Light)[] Colors =
     [
         ("Background", 0x121317, 0xF4F5F9),
-        ("Panel", 0x1D1E24, 0xFFFFFF),
+        ("Panel", 0x1C1D23, 0xFFFFFF),
         ("Rail", 0x17181D, 0xF6F7FA),
         ("Raised", 0x2B2D36, 0xE8EBF1),
         ("Hover", 0x25272E, 0xF1F3F8),
@@ -24,6 +24,7 @@ internal static class Palette
         ("Disabled", 0x868A9D, 0x777B8B),
         ("Accent", 0xC3B9FF, 0x5135B2),
         ("Selection", 0x302D46, 0xEEEBFF),
+        ("OnBrand", 0xFFFFFF, 0xFFFFFF),
         ("Brand", 0x6A50DB, 0x5841C7),
         ("Command", 0xE6E1FF, 0x2D2853),
         ("OnCommand", 0x292342, 0xF8F7FF),
@@ -34,8 +35,8 @@ internal static class Palette
         ("Caution", 0x392E22, 0xFFF3DA),
         ("Info", 0x9AC8FF, 0x32549E),
         ("Coral", 0xFFA59C, 0xB32F42),
-        ("Wave", 0x739DA4, 0x4E7782),
-        ("Signal", 0xA1ECDA, 0x006954),
+        ("Wave", 0x7CA2AE, 0x4E7782),
+        ("Signal", 0x97E6D8, 0x006954),
         ("SignalBed", 0x233A3D, 0xD4F0EC),
         ("Clip", 0x2A2E38, 0xE3E7F1),
         ("Playhead", 0xFFB18F, 0xC6432B),
@@ -44,16 +45,30 @@ internal static class Palette
     ];
 
     public static bool IsLight { get; private set; }
+    public static bool Motion => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+    private static bool contrast;
+
+    private static Color SystemInk(string key) => key switch
+    {
+        "Background" or "Rail" or "Panel" or "Field" or "Key" or "Raised" or "Selection" or
+            "Caution" or "Hover" or "Match" or "SignalBed" or "Clip" => SystemColors.WindowColor,
+        "Command" or "Brand" => SystemColors.HighlightColor,
+        "OnCommand" or "OnBrand" => SystemColors.HighlightTextColor,
+        "Disabled" => SystemColors.GrayTextColor,
+        _ => SystemColors.WindowTextColor
+    };
 
     public static void Apply(bool light)
     {
         var resources = Application.Current.Resources;
-        if (IsLight == light && resources.Contains("Panel")) return;
+        resources["Motion"] = Motion;
+        if (IsLight == light && contrast == SystemParameters.HighContrast && resources.Contains("Panel")) return;
+        contrast = SystemParameters.HighContrast;
         IsLight = light;
         foreach (var (key, dark, bright) in Colors)
         {
             uint rgb = light ? bright : dark;
-            var brush = new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+            var brush = new SolidColorBrush(contrast ? SystemInk(key) : Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
             brush.Freeze();
             resources[key] = brush;
         }

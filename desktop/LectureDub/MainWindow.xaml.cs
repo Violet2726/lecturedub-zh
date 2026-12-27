@@ -44,6 +44,7 @@ public partial class MainWindow : Window
         RestoreWidth();
         SetReadingSize(preferences.ReadingSize);
         LabelAppearance();
+        SystemParameters.StaticPropertyChanged += AccessibilityChanged;
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         StateChanged += (_, _) =>
@@ -53,8 +54,15 @@ public partial class MainWindow : Window
             MaxButton.Content = large ? "\uE923" : "\uE922";
         };
         Projects.ItemsSource = projects;
-        Transcript.SizeChanged += (_, _) => { LayoutSearch(); SetReviewedCount(); LayoutOverlay(); };
+        Transcript.SizeChanged += (_, _) => { LayoutSearch(); UpdateCounts(); LayoutOverlay(); };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
+        Welcome.SizeChanged += (_, _) =>
+        {
+            bool narrow = Welcome.ActualWidth < 840 || SystemParameters.HighContrast;
+            WelcomeArt.Visibility = ShowIf(!narrow);
+            Grid.SetColumnSpan(WelcomeText, narrow ? 2 : 1);
+            WelcomeText.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        };
         WavePanel.SizeChanged += (_, _) => LayoutTrack();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
         ProjectArea.SizeChanged += (_, e) => { if (e.HeightChanged) LayoutWave(); };
@@ -69,7 +77,8 @@ public partial class MainWindow : Window
         Track.Seek += SeekTo;
         Track.ScrubStarted += () => playback?.Pause();
         Track.SetBoundary += ApplyBoundary;
-        Track.ZoomChanged += zoom => FitButton.Content = zoom < 1.01 ? "全片" : $"{zoom:0.#}×";
+        Track.ZoomChanged += span => FitButton.Content = span == null ? "全片" : span < 60000
+            ? $"{span / 1000d:0.#} 秒" : Format.Clock(span.Value);
     }
 
     private static Visibility ShowIf(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
@@ -81,6 +90,12 @@ public partial class MainWindow : Window
         active.Options == document.Options && !Dirty;
     private bool CanExport => CanHear && active?.State == "mux" && !TimePending;
 
+    private void AccessibilityChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SystemParameters.ClientAreaAnimation) or nameof(SystemParameters.HighContrast))
+            ApplyAppearance();
+    }
+
     private void LabelAppearance()
     {
         AppearanceButton.Content = FindResource(Palette.IsLight ? "Icon.Moon" : "Icon.Sun");
@@ -90,12 +105,19 @@ public partial class MainWindow : Window
     private void ToggleAppearance(object sender, RoutedEventArgs e)
     {
         preferences = preferences with { Light = !Palette.IsLight };
+        ApplyAppearance();
+    }
+
+    private void ApplyAppearance()
+    {
         Palette.Apply(preferences.Light);
         LabelAppearance();
         EngineIndicator.Fill = BrushAt(checkingEngine ? "Muted" : Ready ? "Success" : health == null ? "Coral" : "Amber");
         LayoutRail();
         UpdateControls();
         Track.InvalidateVisual();
+        PendingArt.InvalidateVisual();
+        WelcomeArt.InvalidateVisual();
         UpdateEvidence();
         ShowHitNumber();
     }
@@ -136,12 +158,13 @@ public partial class MainWindow : Window
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
             DeviceLabel.ToolTip = health.Device;
             WelcomeTitle.Text = Ready ? "新建配音任务" : "准备本地配音引擎";
-            WelcomeInfo.Text = Ready ? "拖入英文视频，生成普通话配音和双语字幕。支持批量导入。" :
+            ImportKey.Visibility = ShowIf(Ready);
+            WelcomeInfo.Text = Ready ? "拖入英文视频，生成普通话配音和双语字幕。\n可以一次处理多节课程。" :
                 "首次使用可导入离线资源，也可以联网准备。\n完成后即可在本机翻译视频和生成配音。";
             WelcomeAction.Text = Ready ? "选择视频" : "准备引擎";
             WelcomeIcon.Content = FindResource(Ready ? "Icon.Plus" : "Icon.Settings");
             WelcomeButton.ToolTip = Ready ? "选择一个或多个视频   Ctrl+O" : "配置本机模型与推理环境";
-            WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "首次安装建议预留 30 GB 可用空间";
+            WelcomeFoot.Text = Ready ? "支持 MP4、MKV、MOV、WebM 等格式" : "首次安装建议预留 30 GB 可用空间";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
         }
@@ -287,6 +310,7 @@ public partial class MainWindow : Window
             "保存校订并更新配音后可试听" : "生成配音预览或成片后可试听";
         EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
         ProjectStatus.Text = pending ? "校订中" : active.Status;
+        ProjectFlag.Visibility = ShowIf(ActualWidth >= 1150 && !active.IsBusy);
         ExportButton.ToolTip = CanExport ? "校验并导出成片与字幕   Ctrl+E" : active.NeedsRecovery ?
             "恢复工作稿后才能导出" : pending || active.State == "edited" ?
             "保存校订并更新成片后即可导出" : "生成成片后即可导出";
@@ -359,6 +383,7 @@ public partial class MainWindow : Window
         DismissLibrary();
         SetExpanded(false);
         playback?.Close();
+        if (active != project) SetReading(false);
         active = project;
         PreparePreview();
         Projects.SelectedItem = project;
@@ -373,7 +398,7 @@ public partial class MainWindow : Window
         project.LastOpened = DateTime.Now;
         project.OpenError = null;
         TitleText.Text = project.Name;
-        TitleText.ToolTip = project.Input;
+        TaskButton.ToolTip = project.Input;
         TotalTime.Text = "/ " + project.Duration;
         Find.Clear();
         AllTab.IsChecked = true;
@@ -471,7 +496,7 @@ public partial class MainWindow : Window
         }
         Status.Text = prior;
         var dialog = new ProjectDialog(files, preview) { Owner = this };
-        if (dialog.ShowDialog() != true) return;
+        if (dialog.Present() != true) return;
         var added = new List<Project>();
         var errors = new List<string>();
         foreach (var source in files)
@@ -533,7 +558,7 @@ public partial class MainWindow : Window
     {
         if (active is not { IsBusy: false } p) return;
         var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output, "job.json"))) { Owner = this };
-        if (edit.ShowDialog() != true || edit.Options == p.Options) return;
+        if (edit.Present() != true || edit.Options == p.Options) return;
         var original = (p.Options, p.State);
         p.Options = edit.Options;
         if (document != null) p.State = p.Edition(document);
@@ -613,8 +638,14 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { ContextMenu: { } menu } button) return;
         menu.PlacementTarget = button;
-        menu.Placement = PlacementMode.Bottom;
-        menu.VerticalOffset = 6;
+        menu.Placement = PlacementMode.Custom;
+        menu.CustomPopupPlacementCallback = (popup, anchor, _) =>
+        {
+            double x = anchor.Width - popup.Width;
+            if (button == TaskButton) x /= 2;
+            return [new(new Point(x, anchor.Height + 6), PopupPrimaryAxis.Horizontal),
+                new(new Point(x, -popup.Height - 6), PopupPrimaryAxis.Horizontal)];
+        };
         menu.IsOpen = true;
     }
 
@@ -734,6 +765,7 @@ public partial class MainWindow : Window
     {
         // WorkPanes can report its previous minimum while the window is shrinking.
         // Constrain the split to the space its parent actually has, before clipping.
+        WaveToggle.Visibility = ShowIf(!expanded && active != null && rows.Count > 0);
         double room = ProjectArea.ActualHeight - (Banner.IsVisible ? Banner.ActualHeight : 0);
         if (room <= 0) return;
         bool fits = !expanded && rows.Count > 0 && room >= 440;
@@ -748,18 +780,24 @@ public partial class MainWindow : Window
         InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
             InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
-        WaveToggle.Visibility = ShowIf(!expanded && active != null && rows.Count > 0);
         WaveToggle.SetResourceReference(ForegroundProperty, visible ? "Accent" : "Muted");
         WavePanel.Visibility = ShowIf(visible);
         Grid.SetColumn(EditorPanel, stacked ? 0 : 2);
-        Grid.SetRowSpan(ViewingPane, stacked || visible ? 1 : 3);
-        Grid.SetRowSpan(Transcript, stacked || rows.Count == 0 ? 3 : 1);
+        const double strip = 58;
+        bool folded = reading && !expanded && rows.Count > 0;
+        EditorPanel.VerticalAlignment = folded ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
+        EditorPanel.Height = folded ? strip : double.NaN;
+        EditorPanel.BorderThickness = new Thickness(0, folded ? 1 : 0, 0, 0);
+        Grid.SetRowSpan(ViewingPane, stacked ? folded ? 3 : 1 : visible ? 1 : 3);
+        ViewingPane.Margin = new Thickness(0, 0, 0, stacked && folded ? strip : 0);
+        Grid.SetRowSpan(Transcript, stacked || folded || rows.Count == 0 ? 3 : 1);
+        EditorSplit.Visibility = ShowIf(!expanded && rows.Count > 0 && (!folded || visible && !stacked));
         Grid.SetColumn(EditorSplit, stacked || visible ? 0 : 2);
-        Grid.SetColumnSpan(EditorSplit, !stacked && visible ? 3 : 1);
+        Grid.SetColumnSpan(EditorSplit, !stacked && visible && !folded ? 3 : 1);
         Grid.SetColumn(WavePanel, stacked ? 2 : 0);
         WavePanel.VerticalAlignment = stacked ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         WavePanel.Height = stacked ? 134 : double.NaN;
-        Transcript.Margin = new Thickness(0, 0, 0, stacked && visible ? WavePanel.Height : 0);
+        Transcript.Margin = new Thickness(0, 0, 0, stacked ? visible ? WavePanel.Height : 0 : folded ? strip : 0);
         LayoutOverlay();
     }
 
@@ -768,12 +806,11 @@ public partial class MainWindow : Window
         if (RailWidth == null || EnglishText == null) return;
         LayoutRail();
         bool tight = ActualWidth < 940;
-        if (e.HeightChanged)
-            WelcomeArt.Height = ActualHeight < 610 ? 82 : ActualHeight < 730 ? 115 : 154;
+
         ImportLabel.Visibility = ShowIf(ActualWidth >= 1130);
         LibraryLabel.Visibility = ShowIf(ActualWidth >= 950);
         SaveLabel.Visibility = ShowIf(ActualWidth >= 1350);
-        ProjectFlag.Visibility = ShowIf(ActualWidth >= 1150);
+        ProjectFlag.Visibility = ShowIf(ActualWidth >= 1150 && active?.IsBusy != true);
         MediaDetails.Visibility = ShowIf(ActualWidth >= 1260);
         DeviceLabel.Visibility = ShowIf(ActualWidth >= 1200);
         DetailsLabel.Visibility = ShowIf(!tight);
@@ -796,7 +833,7 @@ public partial class MainWindow : Window
         double available = width - inset * 2;
         double segment = available < 408 ? 2 : tight ? 6 : 10;
         Original.Padding = Dubbed.Padding = new Thickness(segment, 4, segment, 4);
-        ClockGroup.Orientation = available < (hours ? 900 : 804) ? Orientation.Vertical : Orientation.Horizontal;
+        ClockGroup.Orientation = available < (hours ? 853 : 750) ? Orientation.Vertical : Orientation.Horizontal;
         ClockGroup.Margin = new Thickness(tight ? 1 : 11, 0, 0, 0);
         PreviewInfo.Margin = new Thickness(ClockGroup.Orientation == Orientation.Vertical ? 4 : 10, 0, 0, 0);
         PlayTime.FontSize = tight ? hours ? 11 : 12 : 14;
@@ -849,6 +886,7 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        SystemParameters.StaticPropertyChanged -= AccessibilityChanged;
         elapsedTimer.Stop();
         draftTimer.Stop();
         CancelFrame();

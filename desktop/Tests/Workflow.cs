@@ -301,6 +301,9 @@ static partial class Program
         win.ToTime.Text = "00:";
         Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && win.ProjectStatus.Text == "校订中",
             "pending time input cannot advertise a ready movie");
+        Press(win.ToTime, System.Windows.Input.Key.F8);
+        Require(win.Banner.IsVisible && win.Chinese.IsVisible && win.ToTime.Text == Format.Clock(audition.End, true),
+            "invalid timing cannot disappear into reading mode");
         win.ToTime.Text = Format.Clock(audition.End - 1, true);
         Press(win.ToTime, System.Windows.Input.Key.Enter);
         Require(!win.ExportButton.IsEnabled && win.UndoEdit.IsEnabled, "changed timing needs a new edition");
@@ -310,8 +313,11 @@ static partial class Program
         Click(win.PlayDub);
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
             win.SeekBar.Value > audition.Start + 300, "audition started");
+        Require(win.PlayDub.Background == win.FindResource("Selection") && win.PlaySource.Background != win.PlayDub.Background,
+            "the active listening control identifies the take");
         Click(win.PlayButton);
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "audition paused");
+        Require(win.PlayDub.Background == win.PlaySource.Background, "listening feedback clears on pause");
         Click(win.PlayButton);
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "audition resumed");
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused || win.SeekBar.Value > stop + 200,

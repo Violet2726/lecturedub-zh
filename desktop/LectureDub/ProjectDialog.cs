@@ -31,7 +31,7 @@ internal sealed class ProjectDialog : Dialogs
                 Padding = new Thickness(4), Child = choices
             });
             var hint = Add("", "Muted", 13);
-            hint.Margin = new Thickness(0, 8, 0, 0);
+            hint.Margin = new Thickness(0, 10, 0, 0);
             void Mode(string icon, string label, string? stop, string action, string help)
             {
                 var symbol = new ContentControl
@@ -41,7 +41,7 @@ internal sealed class ProjectDialog : Dialogs
                 };
                 var radio = new RadioButton
                 {
-                    GroupName = "mode", Style = (Style)FindResource("Tab"), Padding = new Thickness(3, 8, 3, 8),
+                    GroupName = "mode", Style = (Style)FindResource("Goal"), Padding = new Thickness(3, 8, 3, 8),
                     Content = new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -139,14 +139,17 @@ internal sealed class ProjectDialog : Dialogs
         void Changed(object? s, RoutedEventArgs e)
         {
             strip.IsEnabled = dry.IsChecked != true;
-            strip.Opacity = strip.IsEnabled ? 1 : .6;
+            db.Foreground = (Brush)FindResource(strip.IsEnabled ? "Accent" : "Disabled");
             db.Text = dry.IsChecked == true ? "关闭" : $"{slider.Value:0} dB";
         }
         slider.ValueChanged += (s, e) => Changed(s, e);
         dry.Checked += Changed;
         dry.Unchecked += Changed;
         Changed(null, new RoutedEventArgs());
-        strip.Children.Add(Text("背景音量    "));
+        var volumeLabel = Text("背景音量", "Sub", 13);
+        volumeLabel.VerticalAlignment = VerticalAlignment.Center;
+        volumeLabel.Width = 85;
+        strip.Children.Add(volumeLabel);
         DockPanel.SetDock(db, Dock.Right);
         strip.Children.Add(db);
         strip.Children.Add(slider);

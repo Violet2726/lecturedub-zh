@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Shell;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Microsoft.Win32;
 
 namespace LectureDub;
@@ -31,11 +32,11 @@ internal class Dialogs : Window
         MaxHeight = Math.Min(850, SystemParameters.WorkArea.Height - 28);
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            CaptionHeight = 54, ResizeBorderThickness = new Thickness(), GlassFrameThickness = new Thickness(),
+            CaptionHeight = 59, ResizeBorderThickness = new Thickness(), GlassFrameThickness = new Thickness(1),
             UseAeroCaptionButtons = false
         });
         var frame = new DockPanel();
-        var heading = new DockPanel { Margin = new Thickness(21, 0, 13, 0), Height = 55 };
+        var heading = new DockPanel { Margin = new Thickness(24, 0, 16, 0), Height = 66 };
         var close = new Button
         {
             Style = (Style)FindResource("ActionIcon"), ToolTip = "关闭    Esc", Content = FindResource("Icon.Close"),
@@ -45,17 +46,14 @@ internal class Dialogs : Window
         close.Click += (_, _) => Close();
         DockPanel.SetDock(close, Dock.Right);
         heading.Children.Add(close);
-        heading.Children.Add(Symbol(icon, 19, "Sub"));
-        var label = Text(title, "Text", 17, true);
+        string tint = icon == "Warn" ? "Amber" : icon == "Check" ? "Success" : "Accent";
+        heading.Children.Add(Symbol(icon, 22, tint));
+        var label = Text(title, "Text", 18, true);
         label.VerticalAlignment = VerticalAlignment.Center;
-        label.Margin = new Thickness(10, 0, 0, 0);
+        label.Margin = new Thickness(11, 0, 0, 0);
         heading.Children.Add(label);
-        var header = new Border
-        {
-            BorderBrush = Ink("Divider"), BorderThickness = new Thickness(0, 0, 0, 1), Child = heading
-        };
-        DockPanel.SetDock(header, Dock.Top);
-        frame.Children.Add(header);
+        DockPanel.SetDock(heading, Dock.Top);
+        frame.Children.Add(heading);
 
         Back = ActionButton("取消", "Flat");
         Back.IsCancel = true;
@@ -66,7 +64,7 @@ internal class Dialogs : Window
         var footer = new Border
         {
             Child = Actions, Background = Ink("Rail"), BorderBrush = Ink("Divider"),
-            BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(20, 12, 20, 12)
+            BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 14, 24, 14)
         };
         DockPanel.SetDock(footer, Dock.Bottom);
         frame.Children.Add(footer);
@@ -81,22 +79,43 @@ internal class Dialogs : Window
         alert = new Border
         {
             Visibility = Visibility.Collapsed, Background = Ink("Caution"), CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(22, 0, 22, 14),
+            Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(24, 0, 24, 14),
             Child = new DockPanel { Children = { Symbol("Warn", 16, "Amber"), alertText } }
         };
         DockPanel.SetDock(alert, Dock.Bottom);
         frame.Children.Add(alert);
-        Body.Margin = new Thickness(22, 16, 22, 18);
+        Body.Margin = new Thickness(24, 2, 24, 22);
         frame.Children.Add(new ScrollViewer
         {
             Focusable = false, Content = Body,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         });
-        Content = new Border
+        frame.Background = Ink("Panel");
+        Content = frame;
+    }
+
+    // A WPF adorner cannot cover the native video surface. Keep the window
+    // containing text opaque and shade the owner with one non-activating layer.
+    internal bool? Present()
+    {
+        if (Owner is not MainWindow main || SystemParameters.HighContrast) return ShowDialog();
+        var shade = new Window
         {
-            Background = Ink("Panel"), BorderBrush = Ink("Edge"), BorderThickness = new Thickness(1), Child = frame
+            Owner = main, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false, ShowActivated = false, Focusable = false, IsHitTestVisible = false,
+            Width = main.ActualWidth, Height = main.ActualHeight, Background = Brushes.Black, Opacity = .42
         };
+        try
+        {
+            shade.Show();
+            if (Palette.Motion)
+                shade.BeginAnimation(OpacityProperty, new DoubleAnimation(0, .42, TimeSpan.FromMilliseconds(125))
+                    { DecelerationRatio = .7, FillBehavior = FillBehavior.Stop });
+            return ShowDialog();
+        }
+        finally { shade.Close(); }
     }
 
     private Brush Ink(string name) => (Brush)FindResource(name);
@@ -126,7 +145,7 @@ internal class Dialogs : Window
             d.Loaded += (_, _) => d.Back.Focus();
         }
         d.Accept.Click += (_, _) => d.DialogResult = true;
-        return d.ShowDialog() == true;
+        return d.Present() == true;
     }
 
     protected TextBlock Text(string text, string color = "Sub", double size = 14, bool bold = false) => new()
@@ -180,25 +199,29 @@ internal class Dialogs : Window
             $"{Format.Clock(media.Duration)}   ·   {media.Width} × {media.Height}   ·   {media.Codec.ToUpperInvariant()}   ·   {media.AudioStreams} 条音轨", "Muted", 12));
         if (status != null)
         {
-            var state = Text(status, "Sub", 13);
+            var state = Text(status, status == "成片就绪" ? "Success" : "Sub", 13);
             state.Margin = new Thickness(12, 0, 0, 0);
             state.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(state, Dock.Right);
             source.Children.Add(state);
         }
         source.Children.Add(summary);
-        PanelFor(source);
+        Body.Children.Add(new Border
+        {
+            BorderBrush = Ink("Divider"), BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(0, 0, 0, 18), Child = source
+        });
     }
 
     protected void Section(string label)
     {
-        var t = Add(label, "Text", 13, true);
-        t.Margin = new Thickness(0, 16, 0, 7);
+        var t = Add(label, "Text", 14, true);
+        t.Margin = new Thickness(0, 18, 0, 7);
     }
 
     protected Button ActionButton(string text, string? style = null)
     {
-        var button = new Button { Content = text, Margin = new Thickness(8, 0, 0, 0), MinHeight = 35, MinWidth = 70 };
+        var button = new Button { Content = text, Margin = new Thickness(8, 0, 0, 0), MinHeight = 36, MinWidth = 76 };
         if (style != null) button.Style = (Style)FindResource(style);
         return button;
     }
@@ -208,13 +231,13 @@ internal class Dialogs : Window
         var toggle = ActionButton("", "Flat");
         var chevron = Symbol("Next", 13, "Sub");
         var extra = new StackPanel();
-        var name = Text(title, "Text", 13, true);
+        var name = Text(title, "Text", 14, true);
         name.Margin = new Thickness(7, 0, 12, 0);
         var detail = Text(hint, "Muted", 12);
         detail.Margin = new Thickness();
         detail.VerticalAlignment = VerticalAlignment.Center;
         toggle.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { chevron, name, detail } };
-        toggle.Margin = new Thickness(0, 12, 0, 0);
+        toggle.Margin = new Thickness(0, 12, 0, 1);
         toggle.Padding = new Thickness(0, 4, 8, 4);
         toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
         AutomationProperties.SetName(toggle, title);
@@ -248,22 +271,23 @@ internal class Dialogs : Window
 
     protected TextBox FileField(string label, string? filter, string? path = null, string? hint = null, bool optional = false)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+        var row = new DockPanel { Margin = new Thickness(0, 5, 0, 5) };
         System.Windows.Input.KeyboardNavigation.SetTabNavigation(row, System.Windows.Input.KeyboardNavigationMode.Local);
         var caption = Text(label, "Sub", 13);
         caption.Width = 85;
         caption.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(caption);
-        var button = ActionButton("");
+        var button = ActionButton("", "Flat");
         button.TabIndex = 2;
         button.MinWidth = 38;
+        button.Margin = new Thickness(4, 0, 0, 0);
         button.Padding = new Thickness(4);
         button.Content = Symbol("Folder", 17, "Sub");
         button.ToolTip = "浏览" + label;
         AutomationProperties.SetName(button, "选择" + label);
         DockPanel.SetDock(button, Dock.Right);
         row.Children.Add(button);
-        var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13, AllowDrop = true, TabIndex = 0 };
+        var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13, MinHeight = 36, AllowDrop = true, TabIndex = 0 };
         var clear = new Button
         {
             Content = FindResource("Icon.Close"), Style = (Style)FindResource("ActionIcon"), TabIndex = 1,
@@ -383,7 +407,7 @@ internal class Dialogs : Window
             d.DialogResult = true;
         };
         d.Loaded += (_, _) => edit.Focus();
-        return d.ShowDialog() == true ? edit.Text.Trim() : null;
+        return d.Present() == true ? edit.Text.Trim() : null;
     }
 
     internal static bool English(Window owner, Cue[] cues, int[] indices)
@@ -420,7 +444,7 @@ internal class Dialogs : Window
             }
             d.DialogResult = true;
         };
-        return d.ShowDialog() == true;
+        return d.Present() == true;
     }
 
     internal static (string Folder, bool Voice)? Delivery(Window owner, Project project, IReadOnlyList<ReviewRow> rows)
@@ -430,23 +454,28 @@ internal class Dialogs : Window
         int reviewed = rows.Count(r => r.Reviewed), flags = rows.Count(r => r.NeedsReview);
         string note = flags > 0 ? $"还有 {flags} 处提示待复核，仍可导出。" :
             reviewed == rows.Count ? "全部句子已核对。" : "可直接导出，也可以返回继续校对。";
-        d.Add($"人工核对 {reviewed} / {rows.Count} 句    ·    {note}", flags > 0 ? "Amber" : "Sub", 13)
+        d.Add($"已核对 {reviewed} / {rows.Count} 句    ·    {note}", flags > 0 ? "Amber" : "Sub", 13)
             .Margin = new Thickness(0, 12, 0, 0);
         d.Section("交付内容");
         var contents = new StackPanel();
-        void Artifact(string label, string files)
+        void Artifact(string icon, string label, string files)
         {
-            var line = new DockPanel();
-            var caption = d.Text(label, "Text", 13, true);
-            caption.Width = 102;
+            var line = new DockPanel { LastChildFill = false, MinHeight = 32 };
+            var caption = d.Text(label, "Text", 13);
+            caption.Margin = new Thickness(10, 0, 0, 0);
+            caption.VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(d.Symbol(icon, 16, "Muted"));
             line.Children.Add(caption);
-            line.Children.Add(d.Text(files, "Sub", 13));
+            var paths = d.Text(files, "Sub", 13);
+            paths.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(paths, Dock.Right);
+            line.Children.Add(paths);
             contents.Children.Add(line);
         }
-        Artifact("配音视频", "dubbed.mp4");
-        Artifact("双语字幕", "zh.srt    ·    en.srt");
-        Artifact("校验清单", "delivery.json    ·    SHA-256");
-        d.Body.Children.Add(contents);
+        Artifact("Film", "配音视频", "dubbed.mp4");
+        Artifact("Captions", "双语字幕", "zh.srt    ·    en.srt");
+        Artifact("Check", "校验清单", "delivery.json    ·    SHA-256");
+        d.PanelFor(contents);
         var voice = d.Check("附带对齐后的普通话干声    ·    mandarin.wav，48 kHz", false);
         d.Section("交付位置");
         var rootPath = Path.GetDirectoryName(project.LastExport) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
@@ -460,7 +489,7 @@ internal class Dialogs : Window
         row.Children.Add(label);
         string stem = project.Name + " · 中文配音", suggested = stem;
         for (int n = 2; Path.Exists(Path.Combine(rootPath, suggested)); n++) suggested = $"{stem} ({n})";
-        var file = new TextBox { Text = suggested, Margin = new Thickness(0, 0, 46, 0) };
+        var file = new TextBox { MinHeight = 36, Text = suggested, Margin = new Thickness(0, 0, 42, 0) };
         AutomationProperties.SetName(file, "新建交付文件夹名称");
         row.Children.Add(file);
         d.Body.Children.Add(row);
@@ -476,7 +505,7 @@ internal class Dialogs : Window
         file.TextChanged += (_, _) => UpdateTarget();
         folder.TextChanged += (_, _) => UpdateTarget();
         UpdateTarget();
-        d.Add("会新建文件夹并校验每个副本。请在授权范围内分发并注明 AI 配音。", "Muted", 13);
+        d.Add("将新建文件夹并校验副本。请在授权范围内分发，注明 AI 配音。", "Muted", 12);
         string? target = null;
         d.Accept.Click += (_, _) =>
         {
@@ -492,7 +521,7 @@ internal class Dialogs : Window
             { d.ShowError("目标已存在，请更换名称。"); return; }
             d.DialogResult = true;
         };
-        return d.ShowDialog() == true ? (target!, voice.IsChecked == true) : null;
+        return d.Present() == true ? (target!, voice.IsChecked == true) : null;
     }
 
     internal static bool Delivered(Window owner, string folder)
@@ -502,7 +531,7 @@ internal class Dialogs : Window
         d.PanelFor(d.Location("交付目录", folder));
         d.Back.Content = "完成";
         d.Accept.Click += (_, _) => d.DialogResult = true;
-        return d.ShowDialog() == true;
+        return d.Present() == true;
     }
 
     private void ShowReference()
@@ -510,7 +539,7 @@ internal class Dialogs : Window
         Back.Visibility = Visibility.Collapsed;
         Accept.Click += (_, _) => Close();
         Accept.IsCancel = true;
-        ShowDialog();
+        Present();
     }
 
     private TextBox Location(string name, string path)
@@ -638,7 +667,7 @@ internal class Dialogs : Window
             ("时间轴定位 ±100 ms", "← / →"), ("时间轴定位 ±1 秒", "Shift + ← / →"),
             ("设置起点或终点", "I / O"), ("时间框微调 ±100 ms", "↑ / ↓"), ("时间框微调 ±10 ms", "Shift + ↑ / ↓"));
         Group(right, "工作区",
-            ("切换区域，按住 Shift 反向", "F6"), ("放大预览或返回", "F11"),
+            ("切换区域，按住 Shift 反向", "F6"), ("收起或展开修订区", "F8"), ("放大预览或返回", "F11"),
             ("调整字号或还原", "Ctrl + 加减号 / 0"), ("取消操作或返回校对", "Esc"));
         d.ShowReference();
     }

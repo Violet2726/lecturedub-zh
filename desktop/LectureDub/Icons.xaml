@@ -22,6 +22,8 @@
     </DrawingImage>
 
     <!-- Original 24-unit vector paths. The surrounding control supplies color and size. -->
+    <Geometry x:Key="Icon.Book">M12 6Q8 3 2 4V19Q8 18 12 21Q16 18 22 19V4Q16 3 12 6ZM12 6V21</Geometry>
+    <Geometry x:Key="Icon.Film">M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4ZM10 8.7L15.7 12 10 15.3Z</Geometry>
     <Geometry x:Key="Icon.Remove">M12 5H5Q3 5 3 7V18Q3 20 5 20H18Q20 20 20 18V12M15 3L22 10M22 3L15 10</Geometry>
     <Geometry x:Key="Icon.Library">M5 3.5H19Q21 3.5 21 5.5V18.5Q21 20.5 19 20.5H5Q3 20.5 3 18.5V5.5Q3 3.5 5 3.5ZM9 4V20</Geometry>
     <Geometry x:Key="Icon.Plus">M12 4.5V19.5M4.5 12H19.5</Geometry>

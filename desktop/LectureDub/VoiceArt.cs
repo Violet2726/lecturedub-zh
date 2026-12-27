@@ -3,49 +3,62 @@ using System.Windows.Media;
 
 namespace LectureDub;
 
-// A static pair of waveforms around the same mark used in the title bar.
+// Two voices on one clock. Draw once at the size of the empty workspace.
 internal sealed class VoiceArt : FrameworkElement
 {
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
-        if (w < 90 || h < 20) return;
-        double side = Math.Min(w * .14, h * .56);
-        double middle = w / 2, baseline = h / 2;
-        var mark = (ImageSource)FindResource("Wordmark");
-        dc.DrawImage(mark, new Rect(middle - side / 2, baseline - side / 2, side, side));
-        double span = middle - side * .84;
-        double step = Math.Clamp(w / 120, 3.2, 5);
-        int count = (int)(span / step);
-        for (int channel = 0; channel <= 1; channel++)
+        if (w < 90 || h < 20 || SystemParameters.HighContrast) return;
+        double axis = Math.Round(w * .48);
+        var guide = (Brush)FindResource("Edge");
+        var ruler = new Pen(guide, .85);
+        double gap = Math.Max(7, w / 50);
+        for (int i = -24; i <= 24; i++)
         {
-            var color = channel == 0 ? Color.FromRgb(110, 133, 237) : Color.FromRgb(134, 103, 241);
-            var ink = new LinearGradientBrush
+            double x = axis + i * gap;
+            if (x < 0 || x > w) continue;
+            double tick = i % 4 == 0 ? 7 : 3;
+            dc.DrawLine(ruler, new Point(x, h * .5 - tick / 2), new Point(x, h * .5 + tick / 2));
+        }
+        foreach (int voice in new[] { -1, 1 })
+        {
+            var ink = (SolidColorBrush)FindResource(voice < 0 ? "ActiveLine" : "Signal");
+            var wash = new LinearGradientBrush();
+            wash.StartPoint = new Point(0, .5);
+            wash.EndPoint = new Point(1, .5);
+            Color edge = ink.Color with { A = 0 };
+            wash.GradientStops.Add(new GradientStop(edge, 0));
+            wash.GradientStops.Add(new GradientStop(ink.Color, .32));
+            wash.GradientStops.Add(new GradientStop(ink.Color, .7));
+            wash.GradientStops.Add(new GradientStop(edge, 1));
+            double y = h * (voice < 0 ? .267 : .734);
+            double step = w / Math.Floor(w / (h > 135 ? 4.6 : 3.5));
+            var lines = new StreamGeometry();
+            using (var path = lines.Open())
             {
-                StartPoint = new Point(channel, .5), EndPoint = new Point(1 - channel, .5),
-                GradientStops =
+                for (double x = 0; x <= w; x += step)
                 {
-                    new(Color.FromArgb(0, color.R, color.G, color.B), 0),
-                    new(Color.FromArgb(150, color.R, color.G, color.B), .4),
-                    new(color, 1)
-                }
-            };
-            var bars = new StreamGeometry();
-            using (var g = bars.Open())
-            {
-                for (int i = 0; i <= count; i++)
-                {
-                    double t = (double)i / count, x = step * i;
-                    if (channel == 1) x = w - x;
-                    double envelope = Math.Pow(Math.Sin(Math.PI * t), .8);
-                    double pulse = .54 + .24 * Math.Cos(t * 19 - channel * 3) + .22 * Math.Sin(t * 34 + channel);
-                    double level = .62 + .38 * Math.Sin(i * 2.21 + Math.Sin(i + channel) * 5);
-                    double amplitude = h * (.006 + .47 * envelope * pulse * level);
-                    g.BeginFigure(new Point(x, baseline - amplitude), false, false);
-                    g.LineTo(new Point(x, baseline + amplitude), true, false);
+                    double t = x / w;
+                    double Pulse(double center, double width) => Math.Exp(-Math.Pow((t - center) / width, 2));
+                    double envelope = voice < 0
+                        ? .46 * Pulse(.19, .05) + Pulse(.33, .055) + .55 * Pulse(.43, .045) +
+                            .66 * Pulse(.61, .05) + .45 * Pulse(.71, .042) + .36 * Pulse(.83, .024)
+                        : .32 * Pulse(.15, .054) + .47 * Pulse(.25, .045) + .66 * Pulse(.38, .055) +
+                            .81 * Pulse(.58, .06) + Pulse(.69, .045) + .51 * Pulse(.82, .053);
+                    double level = .64 + .36 * Math.Cos(117 * t + Math.Sin(227 * t + voice) * 2);
+                    double amplitude = h * (.006 + .208 * envelope * level);
+                    path.BeginFigure(new Point(x, y - amplitude), false, false);
+                    path.LineTo(new Point(x, y + amplitude), true, false);
                 }
             }
-            dc.DrawGeometry(null, new Pen(ink, step * .59) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, bars);
+            dc.DrawGeometry(null, new Pen(wash, step * .58)
+                { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, lines);
         }
+        double side = Math.Min(44, h * .26);
+        var center = new Point(axis, h / 2);
+        dc.DrawLine(new Pen(guide, 1), new Point(axis, h * .06), new Point(axis, h * .94));
+        dc.DrawEllipse((Brush)FindResource("Panel"), null, center, side * .76, side * .76);
+        dc.DrawImage((ImageSource)FindResource("Wordmark"), new Rect(axis - side / 2, center.Y - side / 2, side, side));
     }
 }

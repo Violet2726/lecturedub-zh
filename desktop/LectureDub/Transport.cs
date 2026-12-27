@@ -42,9 +42,10 @@ public partial class MainWindow
             LoopButton.Visibility = ShowIf(hasLines);
         PendingArt.Visibility = ShowIf(!hasLines);
         TranscriptWidth.MaxWidth = hasLines ? double.PositiveInfinity : 376;
-        TranscriptSplit.Visibility = EditorPanel.Visibility = EditorSplit.Visibility = ShowIf(hasLines && !expanded);
+        TranscriptSplit.Visibility = EditorPanel.Visibility = ShowIf(hasLines && !expanded);
         History.Visibility = ShowIf(hasLines && !expanded);
-        TaskButton.Visibility = ShowIf(!expanded);
+        TaskArrow.Visibility = ShowIf(!expanded);
+        TaskButton.IsHitTestVisible = TaskButton.Focusable = !expanded;
         UpdateViewingPane();
     }
 
@@ -162,6 +163,7 @@ public partial class MainWindow
                 playback.PlayingChanged += playing =>
                 {
                     if (playing) LiveVideo();
+                    ShowAudition();
                     PlayButton.Content = FindResource(playing ? "Icon.Pause" : "Icon.Play");
                 };
                 playback.LoopChanged += enabled =>
@@ -255,9 +257,14 @@ public partial class MainWindow
 
     private void MoveScrub(object sender, MouseEventArgs e)
     {
+        double x = e.GetPosition(SeekBar).X;
+        double ratio = Math.Clamp((x - 5) / Math.Max(1, SeekBar.ActualWidth - 10), 0, 1);
+        double target = ratio * SeekBar.Maximum;
+        SeekHint.HorizontalOffset = Math.Clamp(x - 46, 0, Math.Max(0, SeekBar.ActualWidth - 92));
+        SeekHint.VerticalOffset = -36;
+        SeekHint.Content = Format.Clock((int)Math.Round(target), true);
         if (!SeekBar.IsMouseCaptured) return;
-        double ratio = Math.Clamp((e.GetPosition(SeekBar).X - 5) / Math.Max(1, SeekBar.ActualWidth - 10), 0, 1);
-        SeekBar.Value = ratio * SeekBar.Maximum;
+        SeekBar.Value = target;
         e.Handled = true;
     }
 
@@ -339,6 +346,27 @@ public partial class MainWindow
         repeat |= playback.Loop;
         if (Dubbed.IsChecked != chinese) ShowPreview(chinese, from);
         playback.Play(from, (to, rows[right].Value), repeat);
+        ShowAudition();
+    }
+
+    private void ShowAudition()
+    {
+        bool activeRange = playback is { Playing: true, Auditioning: true };
+        void Highlight(Button button, bool on)
+        {
+            if (on)
+            {
+                button.SetResourceReference(BackgroundProperty, "Selection");
+                button.SetResourceReference(ForegroundProperty, "Accent");
+            }
+            else
+            {
+                button.ClearValue(BackgroundProperty);
+                button.ClearValue(ForegroundProperty);
+            }
+        }
+        Highlight(PlayDub, activeRange && Dubbed.IsChecked == true);
+        Highlight(PlaySource, activeRange && Original.IsChecked == true);
     }
 
     private void PlayOriginal(object sender, RoutedEventArgs e) => Segment(false);
@@ -384,7 +412,7 @@ public partial class MainWindow
             (RailPanel, Projects),
             (Transcript, Lines.HasItems ? Lines : AllTab),
             (VideoPanel, PlayButton),
-            (EditorPanel, TextTab.IsChecked == true ? Chinese : VoiceTab),
+            (EditorPanel, reading ? PlaySource : TextTab.IsChecked == true ? Chinese : VoiceTab),
             (WavePanel, Track)
         ];
         int at = Array.FindIndex(stops, stop => stop.panel.IsKeyboardFocusWithin);
@@ -445,7 +473,7 @@ public partial class MainWindow
         {
             if (!ReadTime()) { e.Handled = true; return; }
         }
-        if (overlayOpen && (key is Key.F2 or Key.F3 or Key.F4 or Key.F11 ||
+        if (overlayOpen && (key is Key.F2 or Key.F3 or Key.F4 or Key.F8 or Key.F11 ||
             Keyboard.Modifiers == ModifierKeys.Control && key == Key.F)) DismissLibrary();
         if (key == Key.F1) Shortcuts(sender, e);
         else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender, e);
@@ -491,7 +519,19 @@ public partial class MainWindow
             SetExpanded(false);
             NextIssue(sender, e);
         }
-        else if (key == Key.F2 && Editable) { SetExpanded(false); TextTab.IsChecked = true; Chinese.Focus(); Chinese.SelectAll(); }
+        else if (key == Key.F8 && Keyboard.Modifiers == ModifierKeys.None && current != null)
+        {
+            SetExpanded(false);
+            ToggleReading(sender, e);
+        }
+        else if (key == Key.F2 && Editable && current != null)
+        {
+            SetExpanded(false);
+            SetReading(false);
+            TextTab.IsChecked = true;
+            Chinese.Focus();
+            Chinese.SelectAll();
+        }
         else if (key == Key.Escape)
         {
             playback?.Pause();

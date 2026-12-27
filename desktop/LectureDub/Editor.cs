@@ -151,7 +151,6 @@ public partial class MainWindow
         DurationText.Text = $"{(row.Value.End - row.Value.Start) / 1000.0:0.00} 秒";
         UndoLine.IsEnabled = row.Dirty;
         MarkText.Text = row.Reviewed ? "已核对" : "核对并继续";
-        MarkKey.Visibility = ShowIf(EditorPanel.ActualWidth >= 595 && !row.Reviewed);
         MarkButton.Style = (Style)FindResource(row.Reviewed ? "Reviewed" : "Primary");
         MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记。Ctrl+Enter 继续到下一句" : "核对并跳到下一句   Ctrl+Enter";
         EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
@@ -190,12 +189,37 @@ public partial class MainWindow
         LayoutReading();
     }
 
-    private void EditTabChanged(object sender, RoutedEventArgs e)
+    private bool reading;
+
+    private void ToggleReading(object sender, RoutedEventArgs e)
+    {
+        if (current == null || !Editable || TimePending && !ReadTime()) return;
+        SetReading(!reading);
+        if (reading) Lines.Focus();
+    }
+
+    private void SetReading(bool value)
+    {
+        if (reading == value) return;
+        reading = value;
+        EditTabs.Visibility = TimeRow.Visibility = ShowIf(!reading);
+        ReadingIcon.Content = FindResource(reading ? "Icon.Edit" : "Icon.Book");
+        ReadingLabel.Text = reading ? "修订" : "阅读";
+        ReadingToggle.SetResourceReference(ForegroundProperty, reading ? "Accent" : "Sub");
+        ReadingToggle.ToolTip = reading ? "展开修订区   F8" : "专注阅读，收起修订区   F8";
+        LayoutWave();
+        LayoutEditTabs();
+        RevealAfterLayout();
+    }
+
+    private void EditTabChanged(object sender, RoutedEventArgs e) => LayoutEditTabs();
+
+    private void LayoutEditTabs()
     {
         if (EditScroll == null) return;
         bool text = TextTab.IsChecked == true;
-        TextPanel.Visibility = ShowIf(text);
-        EditScroll.Visibility = ShowIf(!text);
+        TextPanel.Visibility = ShowIf(text && !reading);
+        EditScroll.Visibility = ShowIf(!text && !reading);
         UpdateEvidence();
         EditScroll.ScrollToHome();
     }
@@ -290,10 +314,8 @@ public partial class MainWindow
         int flags = rows.Count(r => r.NeedsReview);
         TotalText.Text = rows.Count == 0 ? "" : rows.Count + " 句";
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
-        int modified = rows.Count(r => r.Modified);
-        EditTab.Content = modified > 0 && Transcript.ActualWidth >= 532 ? $"已修改 {modified}" : "已修改";
         NextReview.Visibility = ShowIf(flags > 0);
-        SetReviewedCount();
+        UpdateCounts();
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
         Find.IsEnabled = rows.Count > 0;
         if (active?.NeedsRecovery == true)
@@ -446,19 +468,21 @@ public partial class MainWindow
         bool shortPane = height < 249, narrow = width < 452;
         bool stack = width < 614;
         double side = narrow ? 11 : width < 565 ? 15 : 20;
-        EditorPanel.Padding = new Thickness(side, shortPane ? 4 : 12, side, shortPane ? 6 : 14);
+        EditorPanel.Padding = reading ? new Thickness(side, 11, side, 11) :
+            new Thickness(side, shortPane ? 4 : 12, side, shortPane ? 6 : 14);
         Grid.SetRow(TimeRow, stack ? 1 : 0);
         TimeRow.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 366);
         DurationText.Visibility = ShowIf(width >= (stack ? 405 : 646));
-        MarkText.Visibility = ShowIf(width >= 397);
-        MarkKey.Visibility = ShowIf(width >= 595 && current?.Reviewed != true);
-        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 595);
-        Context.Content = width >= 465 ? "连听上下句" : "连听";
+        MarkText.Visibility = ShowIf(width >= 418);
+        MarkKey.Visibility = ShowIf(width >= 640 && current?.Reviewed != true);
+        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 640);
+        Context.Content = width >= 500 ? "连听上下句" : "连听";
+        ReadingLabel.Visibility = ShowIf(width >= 548);
         OriginalRow.Margin = new Thickness(12, shortPane ? 1 : 7, 8, 0);
         OriginalRow.Padding = new Thickness(0, 0, 0, shortPane ? 1 : 6);
         TextPanel.Margin = new Thickness(0, shortPane ? 3 : 10, 0, 0);
-        ReviewActions.Margin = new Thickness(0, shortPane ? 4 : 12, 0, 0);
+        ReviewActions.Margin = reading ? default : new Thickness(0, shortPane ? 4 : 12, 0, 0);
         // Keep two whole translation lines. Source and target share one writing
         // surface, but the source must not push the target or the action bar out.
         double available = height - (shortPane ? 98 : 142) - (stack ? 30 : 0)
@@ -481,8 +505,10 @@ public partial class MainWindow
         Chinese.Padding = new Thickness(0, top, 8, rest - top);
     }
 
-    private void SetReviewedCount()
+    private void UpdateCounts()
     {
+        int modified = rows.Count(r => r.Modified);
+        EditTab.Content = modified > 0 && Transcript.ActualWidth >= 532 ? $"已修改 {modified}" : "已修改";
         int reviewed = rows.Count(r => r.Reviewed);
         double part = rows.Count == 0 ? 0 : reviewed / (double)rows.Count;
         ReviewedCount.Text = $"核对进度  {reviewed} / {rows.Count}";
@@ -495,7 +521,8 @@ public partial class MainWindow
 
     private void LayoutCount()
     {
-        double room = Transcript.ActualWidth - (NextReview.IsVisible ? 92 : 0) - (FollowButton.IsVisible ? 136 : 0);
+        double room = Transcript.ActualWidth - (NextReview.Visibility == Visibility.Visible ? 92 : 0)
+            - (FollowButton.Visibility == Visibility.Visible ? 136 : 0);
         Counts.Visibility = ShowIf(room >= 516);
     }
 
@@ -505,8 +532,6 @@ public partial class MainWindow
         bool tight = width < 438;
         bool searching = Find.Text.Length > 0;
         bool compact = width < 594 && searching;
-        int modified = rows.Count(r => r.Modified);
-        EditTab.Content = modified > 0 && width >= 532 ? $"已修改 {modified}" : "已修改";
         FindPlaceholder.Text = width >= 540 ? "查找双语稿或 #序号" : "查找";
         NextLabel.Visibility = ShowIf(width >= 558);
         FollowLabel.Visibility = ShowIf(width >= 586);
@@ -622,12 +647,12 @@ public partial class MainWindow
         bool wasDirty = current.Dirty;
         bool timeChanged = current.Value.Start != cue.Start || current.Value.End != cue.End;
         current.Change(cue);
+        if (Track.IsVisible) Track.InvalidateVisual();
         if (timeChanged) SetTimeText(current);
         if (!current.Dirty) current.Mark(active.Checked.Contains(current.Original.Identity));
         if (Dubbed.IsChecked == true) ShowPreview(false, ReviewPosition);
         if (timeChanged || wasDirty != current.Dirty)
         {
-            Track.InvalidateVisual();
             RefreshLine();
             UpdateControls();
         }
