@@ -10,6 +10,7 @@ namespace LectureDub;
 public partial class MainWindow
 {
     private List<ReviewRow> rows = [];
+    private readonly EditHistory history = new();
     private ICollectionView? view;
     private ReviewRow? current;
     private string filter = "all";
@@ -32,6 +33,7 @@ public partial class MainWindow
             // An unreadable draft must never be cleared by autosave on the next navigation.
             var draft = active != null && doc != null ? workspace.GetDraft(active) : null;
             draftPending = false;
+            history.Clear();
             document = doc;
             current = null;
             rows = doc == null || active == null ? [] :
@@ -93,15 +95,15 @@ public partial class MainWindow
             ShowHitNumber();
             Inspector.Visibility = ShowIf(row != null);
             NoSelection.Visibility = ShowIf(row == null);
+            Track.CanEdit = Editable && row != null;
             Track.Select(row);
             if (row == null) return;
             EditScroll.ScrollToHome();
-            EditNumber.Text = "第 " + row.Index + " 句";
+            EditNumber.Text = "#" + row.Number;
             EnglishText.Text = string.IsNullOrEmpty(row.English) ? "此时段没有对应英文" : row.English;
             EnglishEdit.IsEnabled = row.Original.Sources.Length != 0;
             Chinese.IsUndoEnabled = false;
             Chinese.Text = row.Chinese;
-            Chinese.IsUndoEnabled = true;
             SetTimeText(row);
             RefreshLine();
         }
@@ -120,7 +122,7 @@ public partial class MainWindow
         var line = row.Original;
         DurationText.Text = $"{(row.Value.End - row.Value.Start)/1000.0:0.00} 秒";
         UndoLine.IsEnabled = row.Dirty;
-        MarkButton.Content = row.Reviewed ? "✓  已核对" : "标记已核对";
+        MarkButton.Content = row.Reviewed ? "✓ 已核对" : "核对并继续";
         MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记" : "核对并跳到下一句   Ctrl+Enter";
         EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
             $"调速 {speed:0.00}×    ·    {(line.Take == 1 ? "重读" : "首读")}" : "校订译稿";
@@ -132,7 +134,9 @@ public partial class MainWindow
             (string.IsNullOrWhiteSpace(e.Observed) ? "" : $"    译文 {e.Observed}"));
         var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
         EvidenceText.Text = row.Dirty ? "" : string.Join("\n", evidence.Concat(other));
-        EvidenceBox.Visibility = ShowIf(EvidenceText.Text.Length > 0);
+        EvidenceSummary.Text = line.Notes.FirstOrDefault() + (line.Notes.Length > 1 ? $"  +{line.Notes.Length-1}" : "");
+        EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length>0);
+        UpdateEvidence();
         ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定" : "读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
         if (line.CustomSpoken && row.Dirty)
@@ -143,6 +147,28 @@ public partial class MainWindow
         else LineWarning.Visibility = Visibility.Collapsed;
         Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "生成配音后显示";
     }
+
+    private void UpdateEvidence()
+    {
+        bool flagged=EvidenceText.Text.Length>0;
+        bool compact=EditorPanel.ActualHeight<231;
+        EvidenceBox.Visibility=ShowIf(TextTab.IsChecked==true && flagged && !compact);
+        VoiceTab.Content=flagged && compact ? "复核 · 读稿" : "读稿与回听";
+        VoiceTab.ToolTip=flagged ? EvidenceText.Text : "核对实际读法和回听结果";
+        VoiceTab.Foreground=BrushAt(flagged && compact ? "Amber" : VoiceTab.IsChecked==true ? "Accent" : "Sub");
+    }
+
+    private void EditTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (VoicePanel==null) return;
+        bool text=TextTab.IsChecked==true;
+        TextPanel.Visibility=ShowIf(text);
+        VoicePanel.Visibility=ShowIf(!text);
+        UpdateEvidence();
+        EditScroll.ScrollToHome();
+    }
+
+    private void ShowEvidence(object sender, RoutedEventArgs e) => VoiceTab.IsChecked=true;
 
     private void SelectLine(object sender, SelectionChangedEventArgs e)
     {
@@ -215,7 +241,7 @@ public partial class MainWindow
         foreach (var row in rows)
         {
             bool match = query.Length != 0 && row.Matches(filter,query);
-            row.SetHit(match);
+            row.SetHit(match ? query : null);
             if (match) hits.Add(row);
         }
         PreviousHit.IsEnabled = NextHit.IsEnabled = hits.Count > 0;
@@ -284,12 +310,14 @@ public partial class MainWindow
     private void ChineseChanged(object sender, TextChangedEventArgs e)
     {
         if (binding || current == null) return;
-        ChangeCue(current.Value with { Text = Chinese.Text });
+        ChangeCue(current.Value with { Text = Chinese.Text },typing:true);
     }
 
-    private void ChangeCue(Cue cue)
+    private void ChangeCue(Cue cue, bool typing=false, bool record=true)
     {
         if (active == null || current == null || current.Value == cue) return;
+        if (record) history.Add(current.Index-1,current.Value,cue,typing ? Environment.TickCount64 : null);
+        UpdateHistory();
         bool wasDirty = current.Dirty;
         bool timeChanged = current.Value.Start != cue.Start || current.Value.End != cue.End;
         current.Change(cue);
@@ -306,6 +334,56 @@ public partial class MainWindow
         Status.Text = Dirty ? "正在编辑    ·    Ctrl+S 保存工作稿" : "工作稿未修改";
         draftTimer.Stop();
         draftTimer.Start();
+    }
+
+    private void UpdateHistory()
+    {
+        UndoEdit.IsEnabled = Editable && history.CanUndo;
+        RedoEdit.IsEnabled = Editable && history.CanRedo;
+    }
+
+    private void HistoryStep(bool redo)
+    {
+        if (!Editable || history.Step(redo) is not { } edit) return;
+        var row = rows[edit.Index];
+        if (view?.Contains(row) != true) ShowAll();
+        bool wasTyping = Chinese.IsKeyboardFocusWithin && row == current;
+        int caret = Chinese.CaretIndex;
+        SelectRow(row);
+        ChangeCue(edit.Value,record:false);
+        SetEditor(row);
+        if (wasTyping) Chinese.CaretIndex=Math.Min(caret,row.Chinese.Length);
+        else playback?.Seek(row.Value.Start);
+        UpdateHistory();
+    }
+
+    private void Undo(object sender,RoutedEventArgs e) => HistoryStep(false);
+    private void Redo(object sender,RoutedEventArgs e) => HistoryStep(true);
+
+    private void ApplyBoundary(bool start,int ms)
+    {
+        if (!Editable || active == null || current == null) return;
+        int limit=Timeline.ClampBoundary(rows,current.Index-1,active.Media.Duration,start,ms);
+        var cue=current.Value;
+        ChangeCue(start ? cue with { Start=limit } : cue with { End=limit });
+        SetTimeText(current);
+        playback?.Seek(start ? limit : Math.Max(cue.Start,limit-1));
+    }
+
+    private void SetIn(object sender,RoutedEventArgs e) => SetAtPlayhead(true);
+    private void SetOut(object sender,RoutedEventArgs e) => SetAtPlayhead(false);
+
+    private void SetAtPlayhead(bool start)
+    {
+        if (!Editable || current==null || active==null || playback==null) return;
+        int ms=playback.Position;
+        if (ms!=Timeline.ClampBoundary(rows,current.Index-1,active.Media.Duration,start,ms))
+        {
+            Warn("播放头超出当前句可调整的范围。不能与相邻句重叠。");
+            return;
+        }
+        playback.Pause();
+        ApplyBoundary(start,ms);
     }
 
     private void TimeModified(object sender, TextChangedEventArgs e)

@@ -206,6 +206,18 @@ class Studio(unittest.TestCase):
         self.assertFalse(any(line["custom_spoken"] for line in updated["lines"]))
         self.assertNotIn("只给旧句", updated["lines"][1]["spoken"])
 
+    def test_waveform_tracks_quiet_gaps_without_losing_window_boundaries(self):
+        import base64
+        import wave
+
+        with wave.open(str(self.job.asr_wav), "wb") as f:
+            f.setparams((1, 2, 16000, 0, "NONE", ""))
+            f.writeframes((b"\x00\x10" * 320 + b"\0\0" * 320) * 128 + b"\0\0")
+        wave_data = base64.b64decode(studio.waveform(self.job.asr_wav))
+        self.assertEqual(wave_data, bytes([255, 0]) * 128 + b"\0")
+        self.job.asr_wav.write_bytes(b"invalid")
+        self.assertFalse(studio.waveform(self.job.asr_wav))
+
     def test_saving_during_generation_cannot_race(self):
         with (
             studio.exclusive(self.job.cache / "edit.lock"),

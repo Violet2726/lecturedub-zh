@@ -80,6 +80,24 @@ static partial class Program
         rows[0].Change(new Cue(100,1600,"校订"));
         Require(ReviewRow.Invalid(rows,3400)==0 && rows[0].Dirty && !rows[0].Reviewed, "overlap and invalidated approval");
         Require(rows[1].Matches("review","#2") && !rows[1].Matches("review","#1"),"search and filter");
+        var history = new EditHistory();
+        var a = new Cue(0,500,"一");
+        var b = a with { Text="一二" };
+        var c = b with { Text="一二三" };
+        history.Add(0,a,b,100);
+        history.Add(0,b,c,200);
+        history.Add(1,b,c);
+        Require(history.Step(false)==(1,b) && history.Step(false)==(0,a) && !history.CanUndo,
+            "undo crosses sentences and groups adjacent typing");
+        Require(history.Step(true)==(0,c),"redo restores the whole edit");
+        history.Add(1,b,a);
+        Require(!history.CanRedo,"a new change discards only the redo branch");
+        var clean = new ReviewRow(line,true);
+        ReviewRow[] span = [clean,rows[1]];
+        Require(Timeline.ClampBoundary(span,0,3400,false,1700)==1500 &&
+            Timeline.ClampBoundary(span,1,3400,true,200)==1300 &&
+            Timeline.ClampBoundary(span,1,3400,false,1200)==1501 &&
+            Timeline.ClampBoundary(span,0,3400,true,-300)==0,"cue handles respect neighbors and the media clock");
         var p = new Project { Input=Path.Combine(workspace.Root,"课 & 1.mp4"), Output=Path.Combine(workspace.Root,"job"),
             Media=new(6000,1280,720,"h264",null,0), State="running" };
         workspace.Save(p);

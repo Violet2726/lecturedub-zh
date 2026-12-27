@@ -41,9 +41,17 @@ public partial class MainWindow : Window
             MaxButton.Content = large ? "\uE923" : "\uE922";
         };
         Projects.ItemsSource = projects;
+        ViewingPane.SizeChanged += (_,_) => UpdateViewingPane();
+        EditorPanel.SizeChanged += (_,_) => UpdateEvidence();
+        PreviewMouseDown += (_,_) =>
+        {
+            if (overlayOpen && !RailPanel.IsMouseOver && !LibraryButton.IsMouseOver) DismissLibrary();
+        };
         draftTimer.Tick += (_,_) => SaveDraft();
         elapsedTimer.Tick += (_,_) => UpdateElapsed();
         Track.Seek += SeekTo;
+        Track.ScrubStarted += () => playback?.Pause();
+        Track.SetBoundary += ApplyBoundary;
         Track.ZoomChanged += zoom => FitButton.Content = zoom < 1.01 ? "全片" : $"{zoom:0.#}×";
     }
 
@@ -69,6 +77,7 @@ public partial class MainWindow : Window
             var catalog = await Task.Run(() => workspace.Load(errors));
             foreach (var p in catalog) projects.Add(p);
             initialized = true;
+            LayoutRail();
             var first = projects.FirstOrDefault(p => p.Id == preferences.Last) ?? projects.FirstOrDefault();
             if (first == null) await RefreshHealth();
             else await Task.WhenAll(RefreshHealth(), SelectProject(first));
@@ -146,7 +155,9 @@ public partial class MainWindow : Window
         if (ImportButton == null) return;
         TaskCount.Text = projects.Count.ToString();
         NoProjects.Visibility = ShowIf(projects.Count == 0);
-        ImportButton.IsEnabled = !busy && Ready;
+        ImportButton.IsEnabled = NewButton.IsEnabled = !busy && Ready;
+        AttachButton.IsEnabled = EngineButton.IsEnabled = !busy;
+        OpenJobFolder.IsEnabled = active != null && !busy;
         Projects.IsEnabled = !busy;
         WelcomeButton.IsEnabled = !busy;
         Welcome.Visibility = ShowIf(active == null);
@@ -159,6 +170,8 @@ public partial class MainWindow : Window
         SettingsButton.IsEnabled = !busy && !active.IsBusy;
         DetailsButton.IsEnabled = !busy;
         Inspector.IsEnabled = Editable;
+        Track.CanEdit = Editable && current != null;
+        UpdateHistory();
         GenerateLabel.Text = active.State switch
         {
             "queued" => "取消排队",
@@ -167,13 +180,21 @@ public partial class MainWindow : Window
             "failed" or "interrupted" => "继续生成",
             _ when Dirty || active.State is "edited" => "更新成片",
             _ when running != null => "加入队列",
+            "mux" => "重新生成",
             _ => "生成成片"
         };
         Dubbed.IsEnabled = CanHear;
-        Dubbed.Content = document?.Stage == "align" ? "中文人声" : "中文配音";
+        Dubbed.Content = document?.Stage == "align" ? "人声" : "配音";
+        Dubbed.ToolTip = CanHear ? (document?.Stage=="align" ? "预听未混音的中文人声" : "切换到中文成片")
+            : "生成配音预览或成片后可用";
+        GenerateButton.Style = (Style)FindResource(CanExport ? typeof(Button) : "Primary");
+        ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
         EmptyAction.IsEnabled = !busy && !active.IsBusy && Ready;
-        MediaDetails.Text = $"{active.Status}    ·    {Format.Clock(active.Media.Duration)}    ·    " +
+        ProjectStatus.Text = Dirty ? "校订中" : active.Status;
+        ProjectStatus.Foreground = BrushAt(Dirty || active.State is "edited" or "interrupted" ? "Amber" :
+            active.IsBusy ? "Violet" : active.State=="failed" ? "Coral" : "Accent");
+        MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         MetricsText.Text = document?.Seconds is double sec
             ? $"上次用时 {sec:0.0} 秒    ·    RTF {sec * 1000 / active.Media.Duration:0.00}" +
@@ -195,6 +216,7 @@ public partial class MainWindow : Window
             active.Position = current?.Value.Start ?? playback?.Position ?? 0;
             workspace.Save(active);
         }
+        DismissLibrary();
         SetExpanded(false);
         playback?.Close();
         active = project;
@@ -292,6 +314,7 @@ public partial class MainWindow : Window
         }
         if (added.Count != 0)
         {
+            LayoutRail();
             await SelectProject(added[0]);
             if (dialog.Generate)
                 foreach (var p in added) Enqueue(p, dialog.Stop);
@@ -392,16 +415,72 @@ public partial class MainWindow : Window
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 
+    private bool? libraryPinned;
+    private bool overlayOpen;
+    private bool Narrow => ActualWidth < 1130;
+
+    private void ToggleLibrary(object sender, RoutedEventArgs e)
+    {
+        if (Narrow) overlayOpen = !overlayOpen;
+        else libraryPinned = RailPanel.Visibility != Visibility.Visible;
+        LayoutRail();
+    }
+
+    private void LayoutRail()
+    {
+        if (RailPanel == null) return;
+        bool show = Narrow ? overlayOpen : libraryPinned ?? (ActualWidth >= 1270 && projects.Count != 0);
+        double width = ActualWidth >= 1530 ? 244 : 220;
+        RailPanel.Visibility = ShowIf(show);
+        RailPanel.Width = width;
+        RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
+        NewButton.Visibility = ShowIf(!show);
+        LibraryButton.Background = show ? BrushAt("Raised") : Brushes.Transparent;
+    }
+
+    private void DismissLibrary()
+    {
+        if (!overlayOpen) return;
+        overlayOpen = false;
+        LayoutRail();
+    }
+
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (RailWidth == null || TimelineHeight == null || EnglishText == null) return;
-        PreviewHeight.Height = new GridLength(ActualHeight < 790 ? .78 : 1.07, GridUnitType.Star);
-        EnglishText.MaxHeight = ActualHeight < 790 ? 23 : ActualHeight < 900 ? 44 : 75;
-        RailWidth.Width = new GridLength(ActualWidth < 1100 ? 175 : ActualWidth < 1350 ? 204 : 234);
-        TimelineHeight.Height = new GridLength(ActualHeight < 790 ? 94 : 133);
-        HeaderHeight.Height = new GridLength(ActualHeight < 790 ? 62 : 74);
-        FindBox.MaxWidth = ActualWidth < 1200 ? 160 : 225;
-        TotalTime.Visibility = Sound.Visibility = ShowIf(ActualWidth >= 1250);
+        if (!Narrow) overlayOpen=false;
+        LayoutRail();
+        bool slim = ActualHeight < 740;
+        bool tight = ActualWidth < 940;
+        EnglishText.MaxHeight = slim ? 22 : ActualHeight < 875 ? 42 : 63;
+        Chinese.MinHeight = slim ? 50 : 60;
+        if (e.HeightChanged)
+        {
+            PreviewHeight.Height = new GridLength(1,GridUnitType.Star);
+            InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 178 : slim ? 215 :
+                ActualHeight < 875 ? 237 : 267);
+            TimelineHeight.Height = new GridLength(ActualHeight < 655 ? 93 : slim ? 108 :
+                ActualHeight < 875 ? 130 : 154);
+            HeaderHeight.Height = new GridLength(slim ? 56 : 68);
+        }
+        SaveLabel.Visibility = ShowIf(!tight);
+        DeviceLabel.Visibility = ShowIf(!tight);
+        MetricsText.Visibility = ShowIf(!tight);
+        TimelineHint.Visibility = ShowIf(ActualWidth >= 1050);
+        UpdateViewingPane();
+    }
+
+    private void UpdateViewingPane()
+    {
+        if (Sound==null || ViewingPane==null) return;
+        double width = ViewingPane.ActualWidth;
+        Sound.Visibility = ShowIf(width>=540);
+        TotalTime.Visibility = ShowIf(width>=615);
+        PreviewInfo.Visibility = ShowIf(width>=720);
+        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width>=435);
+        InButton.Visibility = OutButton.Visibility = ShowIf(width>=430);
+        DurationText.Visibility = ShowIf(width>=393);
+        EditNumber.Visibility = ShowIf(width>=398);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

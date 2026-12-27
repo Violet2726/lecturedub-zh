@@ -7,18 +7,21 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public string Number => Index.ToString("000");
     public string English => Original.English;
     public string Chinese => Value.Text;
-    public string Time => Format.Clock(Value.Start);
+    public string Time => Value.Start < 3600000 ? Format.Clock(Value.Start,true)[..^1] : Format.Clock(Value.Start);
     public string TimeRange => $"{Format.Clock(Value.Start, true)} – {Format.Clock(Value.End, true)}";
     public bool Reviewed { get; private set; } = marked;
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
     public bool Flagged => Original.Notes.Length != 0;
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
-    public bool SearchHit { get; private set; }
-    public void SetHit(bool active)
+    public string Description => $"第{Index}句，{TimeRange}，{Badge}。{English} {Chinese}";
+    public string? Query { get; private set; }
+    public bool SearchHit => Query!=null;
+    public void SetHit(string? value)
     {
-        if (SearchHit == active) return;
-        SearchHit = active;
-        Raise(nameof(SearchHit));
+        if (Query==value) return;
+        bool wasHit=SearchHit;
+        Query=value;
+        Raise(wasHit==SearchHit ? nameof(Query) : nameof(SearchHit));
     }
     public bool Modified => Original.Manual || Original.CustomSpoken || Dirty;
     public bool NeedsReview => Flagged && !Reviewed;
@@ -36,7 +39,11 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
         Value = cue;
         if (Dirty) Reviewed = false;
         if (dirty != Dirty || previous.Start != cue.Start || previous.End != cue.End) Raise(string.Empty);
-        else if (previous.Text != cue.Text) Raise(nameof(Chinese));
+        else if (previous.Text != cue.Text)
+        {
+            Raise(nameof(Chinese));
+            Raise(nameof(Description));
+        }
     }
 
     public void Mark(bool value)
@@ -83,5 +90,52 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
             else hi = i;
         }
         return lo > 0 && ms < rows[lo - 1].Value.End ? lo - 1 : -1;
+    }
+}
+
+// Keep a bounded edit history for the current unsaved document, including moves
+// between sentences. A continuous typing gesture is one reversible operation.
+internal sealed class EditHistory
+{
+    private sealed record Change(int Index, Cue Before, Cue After);
+    private readonly List<Change> edits = [];
+    private int position;
+    private long? typing;
+
+    public bool CanUndo => position > 0;
+    public bool CanRedo => position < edits.Count;
+
+    public void Clear()
+    {
+        edits.Clear();
+        position = 0;
+        typing = null;
+    }
+
+    public void Add(int index, Cue before, Cue after, long? typedAt = null)
+    {
+        if (before == after) return;
+        if (CanRedo) edits.RemoveRange(position, edits.Count - position);
+        if (typedAt.HasValue && typing.HasValue && typedAt.Value - typing.Value < 800 &&
+            CanUndo && edits[^1].Index == index && edits[^1].After == before)
+        {
+            before = edits[^1].Before;
+            edits.RemoveAt(--position);
+        }
+        if (before != after)
+        {
+            edits.Add(new Change(index,before,after));
+            if (edits.Count > 150) edits.RemoveAt(0);
+            position = edits.Count;
+        }
+        typing = typedAt;
+    }
+
+    public (int Index, Cue Value)? Step(bool redo)
+    {
+        typing = null;
+        if (redo ? !CanRedo : !CanUndo) return null;
+        var change = edits[redo ? position++ : --position];
+        return (change.Index, redo ? change.After : change.Before);
     }
 }

@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace LectureDub;
 
-/// <summary>A fixed-size overview of source speech. Drawing cost is bounded by screen width.</summary>
+/// <summary>Local time scale over an absolute overview. Dragging is provisional up to release.</summary>
 internal sealed class Timeline : FrameworkElement
 {
     private static SolidColorBrush Color(string hex)
@@ -15,18 +15,22 @@ internal sealed class Timeline : FrameworkElement
         return brush;
     }
 
-    private static readonly SolidColorBrush Wave = Color("#638496"), Highlight = Color("#71E4CA"),
-        Label = Color("#99A9BE"), Rule = Color("#3A4556"), Risk = Color("#FFCB80"),
-        Active = Color("#283E42"), Pending = Color("#B6AEFF"), Neutral = Color("#42566C");
-    private static readonly Pen Hair = new(Rule, 1), Playhead = new(Brushes.White, 1.4);
-    private readonly Typeface face = new("Consolas");
+    private static readonly SolidColorBrush Wave = Color("#648895"), Highlight = Color("#67E3C2"),
+        Label = Color("#9CAABA"), Rule = Color("#35404B"), Risk = Color("#F4BD70"),
+        Active = Color("#1B4142"), Pending = Color("#B7A7FF"), Neutral = Color("#26303C"),
+        Ink = Color("#101E20"), Surface = Color("#141A21");
+    private static readonly Pen Hair = new(Rule, 1), Playhead = new(Brushes.White, 1.3);
+    private static readonly Typeface Mono = new("Cascadia Mono, Consolas");
+    private static readonly Typeface Body = new("Segoe UI Variable Text, Microsoft YaHei UI");
+    private readonly DrawingVisual content = new(), cursor = new();
     private int length, position;
     private double left, visible;
     private byte[] wave = [];
     private IReadOnlyList<ReviewRow> rows = [];
     private ReviewRow? selected;
-    private readonly DrawingVisual content = new();
-    private readonly DrawingVisual cursor = new();
+    private enum Gesture { None, Seek, Overview, Start, End }
+    private Gesture gesture;
+    private int tentative;
 
     public Timeline()
     {
@@ -36,153 +40,284 @@ internal sealed class Timeline : FrameworkElement
         Focusable = true;
         Cursor = Cursors.Hand;
         SizeChanged += (_,_) => Redraw();
+        IsKeyboardFocusedChanged += (_,_) => PaintCursor();
     }
 
     protected override int VisualChildrenCount => 2;
     protected override Visual GetVisualChild(int index) => index == 0 ? content : cursor;
     public event Action<int>? Seek;
     public event Action<double>? ZoomChanged;
+    public event Action? ScrubStarted;
+    public event Action<bool,int>? SetBoundary;
+    private bool canEdit;
+    public bool CanEdit
+    {
+        get => canEdit;
+        set
+        {
+            if (canEdit==value) return;
+            canEdit=value;
+            if (!value) CancelGesture();
+            Redraw();
+        }
+    }
+    private double OverviewTop => ActualHeight - 13;
+    private double DefaultSpan => Math.Min(length, 36000);
+    private int TimeAt(double x) => (int)Math.Clamp(Math.Round(left+visible*x/Math.Max(1,ActualWidth)),0,length);
+    private double X(double ms) => (ms-left)*ActualWidth/visible;
 
     public void Reset(int duration, byte[] samples, IReadOnlyList<ReviewRow> lines)
     {
+        CancelGesture();
         length = duration;
         rows = lines;
         wave = samples;
         selected = null;
         left = position = 0;
-        visible = length;
-        ZoomChanged?.Invoke(1);
+        Window(DefaultSpan,0);
+    }
+
+    private void Window(double span, double origin)
+    {
+        visible = Math.Clamp(span,Math.Min(2000,length),length);
+        left = Math.Clamp(origin,0,length-visible);
+        ZoomChanged?.Invoke(visible>0 ? length/visible : 1);
         Redraw();
     }
 
     public void Select(ReviewRow? row)
     {
         selected = row;
+        if (row != null && visible < length && (row.Value.Start<left || row.Value.End>left+visible))
+            left = Math.Clamp(row.Value.Start-visible*.28,0,length-visible);
         Redraw();
     }
 
     public void Move(int ms)
     {
-        position = Math.Clamp(ms, 0, length);
-        if (position < left || position > left + visible)
-        {
-            left = Math.Clamp(position - visible * .25, 0, length - visible);
-            Redraw();
-        }
+        position = Math.Clamp(ms,0,length);
+        if (position < left || position > left+visible)
+            Window(visible,position-visible*.28);
         else PaintCursor();
+    }
+
+    public void FocusSelection()
+    {
+        if (selected == null) { Window(DefaultSpan,position-DefaultSpan*.35); return; }
+        var cue=selected.Value;
+        double span = Math.Max(5000,(cue.End-cue.Start)*2.4);
+        Window(span,(cue.Start+(double)cue.End-span)/2);
     }
 
     public void Zoom(double factor, double? at = null)
     {
-        if (length == 0) return;
-        double pivot = at ?? position;
-        double ratio = (pivot - left) / visible;
-        visible = Math.Clamp(visible / factor, Math.Min(length, Math.Max(8000, length / 64.0)), length);
-        left = Math.Clamp(pivot - ratio * visible, 0, length - visible);
-        ZoomChanged?.Invoke(length / visible);
-        Redraw();
+        if (length==0 || factor<=0) return;
+        double pivot = at ?? Math.Clamp(position,left,left+visible);
+        double span = Math.Clamp(visible/factor,Math.Min(2000,length),length);
+        Window(span,pivot-(pivot-left)*span/visible);
     }
-
-    private int TimeAt(double x) => (int)Math.Clamp(Math.Round(left + visible * x / Math.Max(ActualWidth, 1)), 0, length);
-    private double X(double ms) => (ms - left) * ActualWidth / visible;
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
-        Zoom(e.Delta > 0 ? 1.5 : 1 / 1.5, TimeAt(e.GetPosition(this).X));
+        if (IsMouseCaptured || length==0) return;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+            Window(visible,left-Math.Sign(e.Delta)*visible*.24);
+        else Zoom(e.Delta>0 ? 1.5 : 1/1.5,TimeAt(e.GetPosition(this).X));
         e.Handled = true;
+    }
+
+    private Gesture Hit(Point p)
+    {
+        if (p.Y>=OverviewTop) return Gesture.Overview;
+        if (!CanEdit || selected==null || p.Y<16 || visible==0) return Gesture.Seek;
+        double a=X(selected.Value.Start), b=X(selected.Value.End);
+        if (b-a<16) return Gesture.Seek;
+        if (Math.Abs(p.X-a)<6) return Gesture.Start;
+        if (Math.Abs(p.X-b)<6) return Gesture.End;
+        return Gesture.Seek;
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        if (length <= 0) return;
+        if (length<=0) return;
         Focus();
-        CaptureMouse();
-        Move(TimeAt(e.GetPosition(this).X));
-        e.Handled = true;
+        var p = e.GetPosition(this);
+        gesture = Hit(p);
+        if (!CaptureMouse()) { gesture=Gesture.None; return; }
+        ScrubStarted?.Invoke();
+        Drag(p);
+        e.Handled=true;
+    }
+
+    private void Drag(Point p)
+    {
+        tentative = gesture == Gesture.Overview
+            ? (int)Math.Round(length*Math.Clamp(p.X/Math.Max(1,ActualWidth),0,1)) : TimeAt(p.X);
+        if (gesture is Gesture.Start or Gesture.End && selected != null)
+            tentative = ClampBoundary(rows,selected.Index-1,length,gesture==Gesture.Start,tentative);
+        PaintCursor();
+    }
+
+    internal static int ClampBoundary(IReadOnlyList<ReviewRow> items, int i, int duration, bool start, int value)
+    {
+        var cue = items[i].Value;
+        int lo = start ? (i==0?0:items[i-1].Value.End) : cue.Start+1;
+        int hi = start ? cue.End-1 : (i+1==items.Count?duration:items[i+1].Value.Start);
+        return Math.Clamp(value,lo,hi);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (!IsMouseCaptured) return;
-        Move(TimeAt(e.GetPosition(this).X));
+        var p = e.GetPosition(this);
+        if (IsMouseCaptured) Drag(p);
+        else Cursor = Hit(p) is Gesture.Start or Gesture.End ? Cursors.SizeWE : Cursors.Hand;
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         if (!IsMouseCaptured) return;
-        ReleaseMouseCapture();
-        Seek?.Invoke(TimeAt(e.GetPosition(this).X));
-        e.Handled = true;
+        Drag(e.GetPosition(this));
+        var action=gesture;
+        CancelGesture();
+        if (action is Gesture.Start or Gesture.End)
+            SetBoundary?.Invoke(action==Gesture.Start,tentative);
+        else if (action != Gesture.None) Seek?.Invoke(tentative);
+        e.Handled=true;
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        gesture=Gesture.None;
+        PaintCursor();
+        base.OnLostMouseCapture(e);
+    }
+
+    public void CancelGesture()
+    {
+        gesture=Gesture.None;
+        if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.Key is Key.Left or Key.Right)
         {
-            Seek?.Invoke(Math.Clamp(position + (e.Key == Key.Left ? -1 : 1) *
-                (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 1000 : 100), 0, length));
-            e.Handled = true;
+            Seek?.Invoke(Math.Clamp(position+(e.Key==Key.Left?-1:1)*
+                (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?1000:100),0,length));
+            e.Handled=true;
         }
     }
+
+    private FormattedText Text(string value, Brush color, bool mono=true) =>
+        new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono?Mono:Body,
+            mono?11:12,color,VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private void PaintCursor()
     {
         using var dc = cursor.RenderOpen();
-        if (visible <= 0) return;
-        double x = X(position);
-        dc.DrawLine(Playhead, new Point(x, 13), new Point(x, ActualHeight));
-        dc.DrawRoundedRectangle(Brushes.White, null, new Rect(x - 4, 12, 8, 5), 1.5, 1.5);
+        double w=ActualWidth,h=ActualHeight;
+        if (visible<=0 || w<12 || h<26) return;
+        int ms = gesture == Gesture.None ? position : tentative;
+        double x = X(ms);
+        dc.DrawLine(Playhead,new Point(x,12),new Point(x,OverviewTop-3));
+        dc.DrawGeometry(Brushes.White,null,Pointer(x));
+        dc.DrawRectangle(Brushes.White,null,new Rect(w*ms/length-1,h-11,2,10));
+        if (gesture!=Gesture.None)
+        {
+            var label = Text(Format.Clock(ms,true),Ink);
+            double offset = Math.Clamp(x-label.Width/2,4,Math.Max(4,w-label.Width-5));
+            dc.DrawRoundedRectangle(Highlight,null,new Rect(offset-4,0,label.Width+8,17),3,3);
+            dc.DrawText(label,new Point(offset,1));
+        }
+        if (IsKeyboardFocused) dc.DrawRectangle(null,new Pen(Highlight,1),new Rect(.5,.5,w-1,h-1));
+    }
+
+    private static Geometry Pointer(double x)
+    {
+        var shape=new StreamGeometry();
+        using var pen=shape.Open();
+        pen.BeginFigure(new Point(x-4,12),true,true);
+        pen.LineTo(new Point(x+4,12),false,false);
+        pen.LineTo(new Point(x+4,16),false,false);
+        pen.LineTo(new Point(x,20),false,false);
+        pen.LineTo(new Point(x-4,16),false,false);
+        return shape;
     }
 
     public void Redraw()
     {
         using var dc = content.RenderOpen();
         PaintCursor();
-        double w = ActualWidth, h = ActualHeight;
-        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0,0,w,h));
-        if (w < 12 || h < 32 || visible <= 0) return;
-        double scale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        double step = new[] { 1000,2000,5000,10000,15000,30000,60000,120000,300000,600000,1800000,3600000 }
-            .FirstOrDefault(s => s * w / visible >= 92, 3600000);
-        for (double t = Math.Floor(left / step) * step; t <= left + visible; t += step)
+        double w=ActualWidth,h=ActualHeight;
+        dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,w,h));
+        if (w<12 || h<38 || visible<=0) return;
+        double step = new[] {250,500,1000,2000,5000,10000,15000,30000,60000,120000,300000,600000,1800000,3600000}
+            .FirstOrDefault(s=>s*w/visible>=95,3600000);
+        for (double t=Math.Floor(left/step)*step;t<=left+visible;t+=step)
         {
-            double x = X(t);
-            var label = new FormattedText(Format.Clock((int)t), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                face, 11, Label, scale);
-            if (x >= 0 && x + label.Width < w) dc.DrawText(label, new Point(x + 1, 0));
-            for (int j = 0; j < 5; j++)
+            double x=X(t);
+            var label=Text(Format.Clock((int)t,step<1000),Label);
+            if (x>=0 && x+label.Width<w) dc.DrawText(label,new Point(x+1,0));
+            for(int j=0;j<5;j++)
             {
-                double tick = X(t + step * j / 5);
-                dc.DrawLine(Hair, new Point(tick, j == 0 ? 14 : 17), new Point(tick, 20));
+                double tick=X(t+step*j/5);
+                dc.DrawLine(Hair,new Point(tick,j==0?14:17),new Point(tick,20));
             }
         }
-        double a = -2, b = -2;
-        if (selected != null)
+        double bottom=OverviewTop-4;
+        double band = h>=81 ? 23 : 5;
+        double mid=(20+bottom-band)/2;
+        double a=selected==null?-1:X(selected.Value.Start), b=selected==null?-1:X(selected.Value.End);
+        if (b>a) dc.DrawRectangle(Active,null,new Rect(a,20,b-a,Math.Max(0,bottom-20)));
+        dc.DrawLine(Hair,new Point(0,mid),new Point(w,mid));
+        var bars=new StreamGeometry();
+        var chosen=new StreamGeometry();
+        using (var all=bars.Open())
+        using (var current=chosen.Open())
         {
-            a = X(selected.Value.Start);
-            b = X(selected.Value.End);
-            if (b > a) dc.DrawRectangle(Active, null, new Rect(a, 21, b - a, h - 21));
+            for(int x=0;wave.Length>0 && x<w;x+=3)
+            {
+                int first=Math.Clamp((int)(TimeAt(x)*(double)wave.Length/length),0,wave.Length-1);
+                int last=Math.Clamp((int)(TimeAt(x+3)*(double)wave.Length/length),first+1,wave.Length);
+                int sum=0;
+                for(int j=first;j<last;j++) sum+=wave[j];
+                double size=Math.Max(.7,(bottom-band-22)*.5*sum/(255.0*(last-first)));
+                var path=x>=a && x<b?current:all;
+                path.BeginFigure(new Point(x,mid-size),false,false);
+                path.LineTo(new Point(x,mid+size),true,false);
+            }
         }
-        double mid = (h + 14) / 2;
-        dc.DrawLine(Hair, new Point(0, mid), new Point(w, mid));
-        for (int x = 0; wave.Length > 0 && x < w; x += 3)
+        dc.DrawGeometry(null,new Pen(Wave,1.8),bars);
+        dc.DrawGeometry(null,new Pen(Highlight,2),chosen);
+        dc.DrawRoundedRectangle(Surface,null,new Rect(0,h-10,w,8),3,3);
+        dc.DrawRoundedRectangle(Rule,null,new Rect(w*left/length,h-10,Math.Max(3,w*visible/length),8),3,3);
+        foreach(var row in rows)
         {
-            int first = Math.Min(wave.Length - 1, (int)(TimeAt(x) * (double)wave.Length / length));
-            int last = Math.Min(wave.Length, (int)(TimeAt(x+3) * (double)wave.Length / length));
-            int amp = wave[first];
-            for (int i = first + 1; i < last; i++) amp = Math.Max(amp, wave[i]);
-            double size = Math.Max(1.5, (h - 32) * amp / 255);
-            dc.DrawRoundedRectangle(x >= a && x < b ? Highlight : Wave, null,
-                new Rect(x, mid - size / 2, 1.9, size), 0.8, 0.8);
+            int start=row.Value.Start,end=row.Value.End;
+            var color=row==selected?Highlight:row.Dirty?Pending:row.NeedsReview?Risk:Neutral;
+            if (color!=Neutral)
+                dc.DrawRectangle(color,null,new Rect(w*start/length,h-9,Math.Max(2,w*(end-start)/length),6));
+            double x=Math.Max(0,X(start)), right=Math.Min(w,X(end));
+            if (right<=x) continue;
+            double width=Math.Max(1,right-x-2);
+            dc.DrawRoundedRectangle(color,null,new Rect(x,bottom-band,width,band),3,3);
+            if (band>5 && width>=36)
+            {
+                var label=Text(width<80 ? row.Number : $"{row.Index}  {row.Chinese}",
+                    color==Neutral?Label:Ink,false);
+                label.MaxTextWidth=width-10;
+                label.MaxLineCount=1;
+                label.Trimming=TextTrimming.CharacterEllipsis;
+                dc.DrawText(label,new Point(x+5,bottom-band+3));
+            }
         }
-        foreach (var row in rows)
-        {
-            var start = X(row.Value.Start);
-            if (start > w) break;
-            var end = X(row.Value.End);
-            if (end < 0) continue;
-            var brush = row == selected ? Highlight : row.Dirty ? Pending : row.NeedsReview ? Risk : Neutral;
-            dc.DrawRoundedRectangle(brush, null, new Rect(start, h - 6, Math.Max(1, end - start - 2), 4), 1.5, 1.5);
-        }
+        if (CanEdit && b-a>=16)
+            foreach(double x in new[]{a,b})
+                if (x>=0 && x<=w)
+                {
+                    dc.DrawRoundedRectangle(Highlight,null,new Rect(x-2,20,4,bottom-20),2,2);
+                    dc.DrawRoundedRectangle(Highlight,null,new Rect(x-4,mid-6,8,12),3,3);
+                    dc.DrawRectangle(Ink,null,new Rect(x-1,mid-3,2,6));
+                }
     }
 }

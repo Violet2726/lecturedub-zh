@@ -134,21 +134,31 @@ def commit_edit(job, path, data, before):
 
 
 def waveform(path):
-    """A bounded overview of the existing 16 kHz speech stem, without another decode."""
+    """A bounded speech envelope for editing, independent of inference and export."""
     if not path.is_file() or path.is_symlink():
         return ""
     try:
         with wave.open(str(path), "rb") as f:
             if f.getsampwidth() != 2 or f.getnchannels() != 1:
                 return ""
-            width = max(320, (f.getnframes() + 8191) // 8192)
-            result = bytearray()
-            while block := f.readframes(width):
-                values = memoryview(block).cast("h")[:: max(1, width // 256)]
-                peak = max(max(values), -min(values))
-                result.append(round(255 * (peak / 32768) ** 0.5))
-            return base64.b64encode(result).decode()
-    except (wave.Error, OSError, EOFError, TypeError):
+            # Retain roughly 20 ms detail until the overview reaches 96 KiB.
+            # Mean rectified level preserves quiet gaps that disappear in peak holds.
+            limit = 96 * 1024
+            width = max(320, (f.getnframes() + limit - 1) // limit)
+            step = max(1, width // 32)
+            levels = []
+            while block := f.readframes(width * 128):
+                pcm = memoryview(block).cast("h")
+                for start in range(0, len(pcm), width):
+                    group = pcm[start : start + width : step]
+                    levels.append(sum(map(abs, group)) // len(group))
+            if not levels:
+                return ""
+            # Scale the display, never the audio. Sparse attacks should not flatten speech.
+            reference = sorted(levels)[int(0.995 * len(levels))] or max(levels) or 1
+            display = bytes(round(255 * min(1.0, level / reference) ** 0.6) for level in levels)
+            return base64.b64encode(display).decode()
+    except (wave.Error, OSError, EOFError, TypeError, ValueError):
         return ""
 
 

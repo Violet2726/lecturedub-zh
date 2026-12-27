@@ -10,7 +10,7 @@
 
 ## Windows 桌面
 
-[WPF](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/) 与 [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) 负责窗口、键盘操作、任务库和草稿。播放使用 [LibVLCSharp](https://docs.videolan.me/libvlcsharp/docs/getting_started.html)。列表按需生成可见行，波形从已有的 16 kHz 人声轨提取至多 8192 个峰值，平移游标时只重绘游标。
+[WPF](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/) 与 [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) 负责窗口、键盘操作、任务库和草稿。播放使用 [LibVLCSharp](https://docs.videolan.me/libvlcsharp/docs/getting_started.html)。列表按需生成可见行，波形从已有的 16 kHz 音轨取平均绝对振幅，约每 20 ms 一点，总量上限 96 KiB。局部窗口和全片概览共用绝对时间，移动播放头时只更新游标。
 
 工作站用标准输入输出与私有 Python 进程传递 UTF-8 JSON。一次请求只运行一个控制进程。生成与命令行共用控制器、工作稿、缓存和质检逻辑。一个生成队列串行使用模型，不需要网络端口或常驻服务。停止时关闭输入管道，控制器记录中断并释放资源。[Windows 作业对象](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) 在窗口进程异常退出时回收其进程树。
 

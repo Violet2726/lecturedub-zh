@@ -70,6 +70,7 @@ public partial class MainWindow
                 playback.Moved += TrackPosition;
             }
             playback.Pause();
+            PlayerInfo.Text = "";
             Video.Visibility = Visibility.Visible;
             playback.Show(source,position,active.Media.Duration,chinese ? 0 : active.Media.VideoShiftUs);
         }
@@ -171,6 +172,7 @@ public partial class MainWindow
 
     private void ZoomOut(object sender, RoutedEventArgs e) => Track.Zoom(.5);
     private void Fit(object sender, RoutedEventArgs e) => Track.Zoom(.0001);
+    private void FocusCue(object sender, RoutedEventArgs e) => Track.FocusSelection();
     private void ZoomIn(object sender, RoutedEventArgs e) => Track.Zoom(2);
 
     private void OnKeyDown(object sender, KeyEventArgs e)
@@ -178,6 +180,12 @@ public partial class MainWindow
         if (!initialized || busy || e.Handled) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
         bool edit = Keyboard.FocusedElement is TextBoxBase;
+        if (key == Key.Escape && Track.IsMouseCaptured)
+        {
+            Track.CancelGesture();
+            e.Handled = true;
+            return;
+        }
         if (TimePending && (key == Key.F4 ||
             Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down ||
             Keyboard.Modifiers == ModifierKeys.Control && key is Key.Enter or Key.S or Key.R or Key.D1 or Key.D2))
@@ -186,6 +194,8 @@ public partial class MainWindow
         }
         if (key == Key.F1) Shortcuts(sender,e);
         else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender,e);
+        else if (key==Key.B && Keyboard.Modifiers==ModifierKeys.Control) ToggleLibrary(sender,e);
+        else if (overlayOpen && key==Key.Escape) DismissLibrary();
         else if (active == null) return;
         else if ((key == Key.F3 || key == Key.Enter && Find.IsKeyboardFocusWithin)
             && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
@@ -200,6 +210,8 @@ public partial class MainWindow
             switch (key)
             {
                 case Key.S when SaveButton.IsEnabled: Save(sender, e); break;
+                case Key.Z when !edit || Chinese.IsKeyboardFocusWithin: HistoryStep(false); break;
+                case Key.Y when !edit || Chinese.IsKeyboardFocusWithin: HistoryStep(true); break;
                 case Key.E when ExportButton.IsEnabled: Export(sender, e); break;
                 case Key.F: SetExpanded(false); Find.Focus(); Find.SelectAll(); break;
                 case Key.Enter when Editable: Mark(sender,e); break;
@@ -216,7 +228,7 @@ public partial class MainWindow
             SetExpanded(false);
             NextIssue(sender,e);
         }
-        else if (key == Key.F2 && Editable) { SetExpanded(false); Chinese.Focus(); Chinese.SelectAll(); }
+        else if (key == Key.F2 && Editable) { SetExpanded(false); TextTab.IsChecked=true; Chinese.Focus(); Chinese.SelectAll(); }
         else if (key == Key.Escape)
         {
             playback?.Pause();
@@ -225,6 +237,11 @@ public partial class MainWindow
         }
         else if (!edit && key == Key.Space && Keyboard.FocusedElement is not ButtonBase) PlayPause(sender,e);
         else if (!edit && key == Key.L) Loop(sender,e);
+        else if (!edit && key == Key.Z) Track.FocusSelection();
+        else if (!edit && key is Key.I or Key.O && current != null && playback != null && Editable)
+        {
+            SetAtPlayhead(key==Key.I);
+        }
         else return;
         e.Handled = true;
     }

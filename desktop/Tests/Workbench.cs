@@ -90,6 +90,18 @@ static partial class Program
         await Sample("edit_ms",30,i=>win.Chinese.Text=initial+new string('文',i+1));
         win.Chinese.Text=initial;
         await Sample("timeline_zoom_ms",24,i=>win.Track.Zoom(i%2==0?2:.5));
+        int middle=win.Lines.SelectedIndex;
+        win.Chinese.Text=initial+"甲";
+        win.Lines.SelectedIndex=middle+1;
+        var other=win.Chinese.Text;
+        win.Chinese.Text=other+"乙";
+        win.UndoEdit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(win.Chinese.Text==other,"undo second sentence");
+        win.UndoEdit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(win.Lines.SelectedIndex==middle && win.Chinese.Text==initial,"undo returns to first sentence");
+        win.RedoEdit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(win.Chinese.Text==initial+"甲","redo selected sentence");
+        win.UndoEdit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         int index=Array.FindIndex(doc.Lines,l=>l.Notes.Length!=0 && l.End-l.Start>2400);
         if(index<0) index=total/2;
         win.Lines.SelectedIndex=index;
