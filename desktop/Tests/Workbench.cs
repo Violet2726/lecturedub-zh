@@ -626,8 +626,10 @@ static partial class Program
         var fill = (Border)bar.Template.FindName("PART_Indicator", bar);
         Require(fill.HasAnimatedProperties == Palette.Motion, "activity respects system motion");
         Application.Current.Resources["Motion"] = false;
-        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
-        Require(!fill.HasAnimatedProperties && fill.RenderTransform.Value.M11 < 1 && fill.RenderTransformOrigin.X == .5,
+        // RemoveStoryboard detaches its clock on the next timing tick, which
+        // may be later than the current dispatcher's idle notification.
+        await Wait(() => !fill.HasAnimatedProperties, "progress animation clock removed", 1);
+        Require(fill.RenderTransform.Value.M11 < 1 && fill.RenderTransformOrigin.X == .5,
             "motion off displays a stationary segment for unknown progress");
         bar.IsIndeterminate = false;
         bar.Value = 25;
