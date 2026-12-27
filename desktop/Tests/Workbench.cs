@@ -310,6 +310,19 @@ static partial class Program
             win.Track.IsVisible && win.Screen.ActualHeight >= 78, "compact search and timeline remain usable");
         Require(Fits(win.TimeRow, win.EditorPanel) && Fits(win.Chinese, win.EditorPanel), "timing visible next to compact search");
         await Picture("compact-search");
+        scroll.ScrollToVerticalOffset(scroll.ScrollableHeight);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        if (!SelectionVisible())
+        {
+            Require(win.FollowButton.IsVisible && !win.FollowLabel.IsVisible &&
+                win.FollowButton.TranslatePoint(new Point(0, win.FollowButton.ActualHeight), win.Lines).Y <= 0 &&
+                win.DoneTab.TranslatePoint(new Point(win.DoneTab.ActualWidth, 0), win.FollowButton).X <= 0,
+                "compact follow control clears the filters and the last caption");
+            await Capture(win.Transcript, output, "compact-follow");
+            Click(win.FollowButton);
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Require(SelectionVisible(), "compact follow returns to the playing line");
+        }
         Click(win.WaveToggle);
         win.Width = 1480; win.Height = 960;
         Click(win.WaveToggle);
@@ -346,6 +359,9 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Lines.SelectedIndex == parked && !SelectionVisible(), "resizing preserves an independent scroll");
         Require(win.FollowButton.IsVisible, "a way back to the playing sentence");
+        Require(win.FollowLabel.IsVisible &&
+            win.FollowButton.TranslatePoint(new Point(0, win.FollowButton.ActualHeight), win.Lines).Y <= 0,
+            "follow action cannot obscure the last sentence");
         win.SeekBar.Value = doc.Lines[parked].End - 350;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         int pageAway = parked > total / 2 ? 0 : 1;

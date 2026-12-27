@@ -424,6 +424,7 @@ public partial class MainWindow
     {
         bool compact = Transcript.ActualWidth < 535 && Find.Text.Length > 0;
         NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 490);
+        FollowLabel.Visibility = ShowIf(Transcript.ActualWidth >= 540);
         bool tight = Transcript.ActualWidth < 400;
         double gap = tight ? 1 : 5;
         AllTab.Padding = ReviewTab.Padding = EditTab.Padding = DoneTab.Padding = new Thickness(tight ? 4 : 7, 3, tight ? 4 : 7, 3);

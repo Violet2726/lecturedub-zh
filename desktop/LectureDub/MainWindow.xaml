@@ -305,6 +305,15 @@
                                                 <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.ArrowDown}" FontSize="15"/>
                                             </StackPanel>
                                         </Button>
+                                        <Button x:Name="FollowButton" DockPanel.Dock="Right" Style="{StaticResource Quiet}"
+                                            Click="ResumeFollow" Visibility="Collapsed" Margin="4,0,5,4" Padding="6,0"
+                                            Background="{DynamicResource Selection}" Foreground="{DynamicResource Accent}"
+                                            AutomationProperties.Name="回到播放位置" ToolTip="回到播放位置，保留当前进度">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Focus}" FontSize="15"/>
+                                                <TextBlock x:Name="FollowLabel" Text="回到播放位置" FontSize="13" Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                        </Button>
                                         <StackPanel Orientation="Horizontal">
                                             <RadioButton x:Name="AllTab" Content="全部" Style="{StaticResource Choice}" GroupName="filter" IsChecked="True" Checked="FilterChanged" Tag="all"/>
                                             <RadioButton x:Name="ReviewTab" Content="待复核" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="review"/>
@@ -325,14 +334,6 @@
                                     <DataTemplate><local:SentenceView/></DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <Button Grid.Row="1" x:Name="FollowButton" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                                Visibility="Collapsed" Click="ResumeFollow" ToolTip="回到播放位置，保留当前进度" Margin="0,0,0,12"
-                                Background="{DynamicResource Raised}" Foreground="{DynamicResource Accent}" Padding="11,5" MinHeight="30">
-                                <StackPanel Orientation="Horizontal">
-                                    <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Focus}" FontSize="15" Margin="0,0,7,0"/>
-                                    <TextBlock Text="回到播放位置" FontSize="13"/>
-                                </StackPanel>
-                            </Button>
                             <StackPanel x:Name="EmptyList" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20" MaxWidth="300">
                                 <local:VoiceArt x:Name="PendingArt" Width="244" Height="78" Margin="0,0,0,14" IsHitTestVisible="False"/>
                                 <ContentControl x:Name="EmptyIcon" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Captions}" FontSize="28" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
