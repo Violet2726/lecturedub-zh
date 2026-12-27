@@ -94,6 +94,10 @@ static partial class Program
         }
         Require(!win.EditorPanel.IsVisible && !win.TranscriptHeader.IsVisible &&
             !win.WavePanel.IsVisible && win.EmptyAction.IsEnabled, "only useful controls before translation");
+        int previewTime = media.Duration / 3;
+        win.SeekBar.Value = previewTime;
+        await Wait(() => Math.Abs(mediaPlayer.Time - Math.Max(0, previewTime - media.VideoShiftUs / 1000)) < 200,
+            "scrub before the first transcript");
         await SourcePicture("ready");
         var translate = win.ModeButton.ContextMenu!.Items.OfType<MenuItem>().First();
         void RunDraft() => translate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -123,8 +127,15 @@ static partial class Program
         Require(p.State == "translate", "requested stop point survived interruption: " + p.Error);
         win.Projects.SelectedItem = p;
         await Wait(() => win.Projects.IsEnabled && win.Lines.Items.Count > 1, "imported working subtitles available");
+        var restored = (ReviewRow)win.Lines.SelectedItem;
+        var timeline = win.Lines.Items.Cast<ReviewRow>().ToArray();
+        int expected = Array.FindIndex(timeline, line => line.Value.End > p.Position);
+        Console.WriteLine($"Returned to {p.Position} ms, caption {restored.Index} ({restored.TimeRange})");
+        Require(p.Position >= previewTime - 200 && restored == timeline[Math.Max(0, expected)],
+            "imported transcript follows the raw preview position");
         Require(win.EditorPanel.IsVisible && win.TranscriptHeader.IsVisible && win.WavePanel.IsVisible,
             "review panels return when the transcript is usable");
+        win.Lines.SelectedIndex = 0;
         Click(win.MarkButton);
         Click(win.MarkButton);
         win.DoneTab.IsChecked = true;

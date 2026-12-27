@@ -3,7 +3,7 @@
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Icons.xaml"/>
     </ResourceDictionary.MergedDictionaries>
-    <FontFamily x:Key="Body">Segoe UI Variable Text, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
+    <FontFamily x:Key="Body">./Fonts/#Geist, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
     <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
     <FontFamily x:Key="Symbol">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
     <BooleanToVisibilityConverter x:Key="Visible"/>
@@ -13,11 +13,13 @@
         <Setter Property="FontFamily" Value="{StaticResource Body}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
     <Style x:Key="Small" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-        <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style x:Key="H2" TargetType="TextBlock">
@@ -26,7 +28,7 @@
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style x:Key="Keycap" TargetType="TextBlock" BasedOn="{StaticResource Small}">
-        <Setter Property="FontSize" Value="11.5"/>
+        <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Padding" Value="5,1"/>
     </Style>
@@ -40,9 +42,10 @@
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="FontFamily" Value="{StaticResource Body}"/>
+        <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Padding" Value="14,6"/>
         <Setter Property="MinHeight" Value="34"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontSize" Value="14"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -70,7 +73,7 @@
         <Setter Property="Background" Value="{DynamicResource Brand}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Brand}"/>
         <Setter Property="Foreground" Value="White"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontWeight" Value="Medium"/>
     </Style>
     <Style x:Key="Flat" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Background" Value="Transparent"/>
@@ -113,7 +116,7 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="TabEdge" Property="Background" Value="{DynamicResource Selection}"/>
                             <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="FontWeight" Value="Medium"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabEdge" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
@@ -125,7 +128,7 @@
     <Style x:Key="Underline" TargetType="RadioButton" BasedOn="{StaticResource Tab}">
         <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
         <Setter Property="Padding" Value="2,6,2,9"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontSize" Value="14"/>
         <Setter Property="Margin" Value="0,0,18,0"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -140,7 +143,7 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Selected" Property="Background" Value="{DynamicResource ActiveLine}"/>
                             <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="FontWeight" Value="Medium"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
                     </ControlTemplate.Triggers>
@@ -406,7 +409,7 @@
     <Style x:Key="AudioSegment" TargetType="RadioButton" BasedOn="{StaticResource Segment}">
         <Setter Property="Foreground" Value="#CBCCD7"/>
         <Setter Property="Padding" Value="10,4"/>
-        <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">

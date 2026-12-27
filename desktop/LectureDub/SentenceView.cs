@@ -10,8 +10,8 @@ namespace LectureDub;
 // automation, keyboard navigation and scrolling stay with WPF's ListBoxItem.
 internal sealed class SentenceView : FrameworkElement
 {
-    private static readonly Typeface Body = new("Segoe UI, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei");
-    private static readonly Typeface Mono = new("Cascadia Mono, Consolas");
+    private readonly Typeface body = App.Face("Body");
+    private readonly Typeface mono = App.Face("Mono");
     private FormattedText? en, zh;
     private double width;
     private const double Gutter = 100;
@@ -47,7 +47,7 @@ internal sealed class SentenceView : FrameworkElement
     private Brush Color(string key) => (Brush)FindResource(key);
     private FormattedText Text(string text, Typeface face, double size, string color) =>
         new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Color(color), null,
-            TextFormattingMode.Display, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            TextFormattingMode.Ideal, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     protected override Size MeasureOverride(Size available)
     {
@@ -55,13 +55,13 @@ internal sealed class SentenceView : FrameworkElement
         if (en == null || zh == null || available.Width != width)
         {
             width = available.Width;
-            en = Text(row.English, Body, 14.5, "Sub");
-            zh = Text(row.Chinese, Body, 16, "Text");
-            en.LineHeight = 21;
-            zh.LineHeight = 24;
+            en = Text(row.English, body, 14, "Sub");
+            zh = Text(row.Chinese, body, 16, "Text");
+            en.LineHeight = 22;
+            zh.LineHeight = 25;
             en.MaxTextWidth = zh.MaxTextWidth = Math.Max(1, width - Gutter - 18);
         }
-        return new Size(width, Math.Ceiling(en.Height + zh.Height) + 31);
+        return new Size(width, Math.Ceiling(en.Height + zh.Height) + 29);
     }
 
     private void DrawLine(DrawingContext dc, FormattedText line, string text, Brush color, string? query, double top)
@@ -84,19 +84,19 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row || en == null || zh == null) return;
-        dc.DrawText(Text(row.Time, Mono, 12.5, "Sub"), new Point(20, 15));
-        var number = Text("#" + row.Number, Mono, 11.5, "Muted");
-        dc.DrawText(number, new Point(20, 40));
+        dc.DrawText(Text(row.Time, mono, 12, "Sub"), new Point(20, 16));
+        var number = Text("#" + row.Number, mono, 12, "Muted");
+        dc.DrawText(number, new Point(20, 42));
         if (row.Badge is { Length: > 0 } badge)
         {
             string key = row.Dirty ? "Info" : row.Reviewed ? "Success" :
                 row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
-            var label = Text(badge, Body, 11.5, key);
+            var label = Text(badge, body, 12, key);
             double x = 20 + number.Width + 7;
-            var point = x + label.Width < Gutter - 2 ? new Point(x, 38.5) : new Point(20, 56);
+            var point = x + label.Width < Gutter - 2 ? new Point(x, 41) : new Point(20, 56);
             dc.DrawText(label, point);
         }
         DrawLine(dc, en, row.English, Color("Sub"), row.Query, 12);
-        DrawLine(dc, zh, row.Chinese, Color("Text"), row.Query, 17 + en.Height);
+        DrawLine(dc, zh, row.Chinese, Color("Text"), row.Query, 16 + en.Height);
     }
 }

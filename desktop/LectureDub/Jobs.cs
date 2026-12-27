@@ -115,7 +115,7 @@ public partial class MainWindow
                 {
                     Warn(null);
                     ShowPreview(false, playback?.Position ?? 0);
-                    project.Position = current?.Value.Start ?? 0;
+                    project.Position = current?.Value.Start ?? playback?.Position ?? project.Position;
                     Status.Text = "正在本地生成。可以切换到其他任务继续校对。";
                 }
                 workspace.Save(project);
@@ -127,6 +127,8 @@ public partial class MainWindow
                 project.Revision = result.Revision;
                 if (active == project)
                 {
+                    // The operator can browse this transcript or scrub the source while a job runs.
+                    project.Position = current?.Value.Start ?? playback?.Position ?? project.Position;
                     Bind(result);
                     string detail = result.Stages.FirstOrDefault(m => m.Stage == "tts")?.Summary ?? "";
                     Status.Text = result.Stage switch

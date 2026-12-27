@@ -51,6 +51,7 @@ __pycache__/
 *.whl
 *.otf
 *.ttf
+!desktop/LectureDub/Fonts/Geist-*.ttf
 *.ttc
 /examples/*
 !/examples/README.md

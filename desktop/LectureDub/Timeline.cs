@@ -11,8 +11,8 @@ internal sealed class Timeline : FrameworkElement
 {
     private Brush Ink(string key) => (Brush)FindResource(key);
     private static readonly Geometry Needle = Geometry.Parse("M-4.5 0H4.5V4L0 9L-4.5 4Z");
-    private static readonly Typeface Mono = new("Cascadia Mono, Consolas");
-    private static readonly Typeface Body = new("Segoe UI Variable Text, Microsoft YaHei UI");
+    private readonly Typeface clockFace = App.Face("Mono");
+    private readonly Typeface body = App.Face("Body");
     private readonly DrawingVisual content = new(), cursor = new();
     private int length, position;
     private bool redrawPending;
@@ -210,8 +210,8 @@ internal sealed class Timeline : FrameworkElement
     }
 
     private FormattedText Text(string value, Brush color, bool mono = true) =>
-        new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? Mono : Body,
-            mono ? 11.5 : 12.5, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? clockFace : body,
+            mono ? 12 : 13, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private void PaintCursor()
     {

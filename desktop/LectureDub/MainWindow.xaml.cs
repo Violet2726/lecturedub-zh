@@ -584,7 +584,7 @@ public partial class MainWindow : Window
         LayoutRail();
         bool slim = ActualHeight < 740;
         bool tight = ActualWidth < 940;
-        EnglishText.MaxHeight = slim ? 22 : ActualHeight < 875 ? 42 : 63;
+        EnglishText.MaxHeight = slim ? 22 : ActualHeight < 875 ? 44 : 66;
         Chinese.MinHeight = slim ? 50 : 60;
         if (e.HeightChanged)
         {

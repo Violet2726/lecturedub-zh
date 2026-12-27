@@ -12,6 +12,51 @@ using LibVLCSharp.Shared;
 // Only the catalog and scratch drafts live in the private test directory.
 static partial class Program
 {
+    private static void TestAppearance(Application app)
+    {
+        var body = (FontFamily)app.FindResource("Body");
+        FormattedText Layout(string text, Typeface face, double dpi = 1.25) =>
+            new(text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face,
+                14, Brushes.Black, null, TextFormattingMode.Ideal, dpi);
+        foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.SemiBold })
+        {
+            var face = new Typeface(body, FontStyles.Normal, weight, FontStretches.Normal);
+            var output = new DrawingGroup();
+            using (var dc = output.Open()) dc.DrawText(Layout("LectureDub 123", face), new Point());
+            Drawing run = output;
+            while (run is DrawingGroup group) run = group.Children.First();
+            var glyph = ((GlyphRunDrawing)run).GlyphRun.GlyphTypeface;
+            Console.WriteLine($"UI {weight}  {glyph.FontUri}   {glyph.Weight}  {glyph.StyleSimulations}");
+            Require(glyph.FontUri.Scheme == "pack" && glyph.FontUri.AbsolutePath.Contains("Geist-", StringComparison.OrdinalIgnoreCase)
+                && glyph.Weight == weight && glyph.StyleSimulations == StyleSimulations.None, "private font " + weight);
+        }
+        var mono = App.Face("Mono");
+        foreach (double dpi in new[] { 1, 1.25, 1.5, 2 })
+            Require(Math.Abs(Layout("11:11.111", mono, dpi).Width - Layout("08:28.467", mono, dpi).Width) < .01,
+                $"fixed transport clock at {dpi * 100}%");
+        static double Luminance(Brush brush)
+        {
+            static double Linear(double x) => x <= .04045 ? x / 12.92 : Math.Pow((x + .055) / 1.055, 2.4);
+            var c = ((SolidColorBrush)brush).Color;
+            return .2126 * Linear(c.R / 255d) + .7152 * Linear(c.G / 255d) + .0722 * Linear(c.B / 255d);
+        }
+        foreach (bool light in new[] { true, false })
+        {
+            Palette.Apply(light);
+            double Contrast(string ink, string surface)
+            {
+                double a = Luminance(ink == "White" ? Brushes.White : (Brush)app.FindResource(ink));
+                double b = Luminance((Brush)app.FindResource(surface));
+                return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
+            }
+            foreach (var pair in new[] { ("Text", "Panel"), ("Sub", "Panel"), ("Muted", "Selection"), ("Accent", "Selection"),
+                ("Amber", "Caution"), ("White", "Brand"), ("MatchInk", "Match"), ("Sub", "Clip") })
+                Require(Contrast(pair.Item1, pair.Item2) >= 4.5, $"text contrast {pair} light={light}");
+            Require(Contrast("Wave", "Rail") >= 3 && Contrast("Playhead", "Rail") >= 3 &&
+                Contrast("ActiveLine", "Selection") >= 3, $"timeline contrast light={light}");
+        }
+    }
+
     private static async Task Workbench(Workspace store, string install, string job, string output)
     {
         Directory.CreateDirectory(output);

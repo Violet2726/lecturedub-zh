@@ -24,7 +24,6 @@ static partial class Program
         {
             using var temp = new TestFolder();
             TestData(new Workspace(temp.Root));
-            if (args.Length == 0) return 0;
             if (args is ["--check-player", var playerRoot])
             {
                 var folder = Path.GetFullPath(playerRoot);
@@ -40,12 +39,14 @@ static partial class Program
             bool bench = args is ["--workbench", _, _, _];
             bool workflow = args is ["--workflow", _, _, _];
             if (bench || workflow) args = args[1..];
-            if (args.Length != 3) throw new ArgumentException("Specify install folder, real job and output for layout captures.");
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources = new ResourceDictionary
             {
                 Source = new Uri("pack://application:,,,/LectureDub;component/Theme.xaml")
             };
+            TestAppearance(app);
+            if (args.Length == 0) return 0;
+            if (args.Length != 3) throw new ArgumentException("Specify install folder, real job and output for layout captures.");
             app.Startup += async (_, _) =>
             {
                 try
@@ -130,8 +131,10 @@ static partial class Program
     private static async Task Capture(FrameworkElement page, string output, string name, MainWindow? player = null)
     {
         page.UpdateLayout();
-        var frame = new RenderTargetBitmap((int)page.ActualWidth, (int)page.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        frame.Render(page);
+        var dpi = VisualTreeHelper.GetDpi(page);
+        var frame = new RenderTargetBitmap((int)Math.Ceiling(page.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(page.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        if (player == null) frame.Render(page);
         if (player != null)
         {
             // RenderTargetBitmap omits child HWNDs. Ask VLC for a decoded frame
@@ -152,6 +155,8 @@ static partial class Program
                 await Wait(() => media.State == VLCState.Paused, name + " paused");
             }
             finally { media.SnapshotTaken -= OnSnapshot; }
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
+            frame.Render(page);
             using var input = File.OpenRead(file);
             var image = BitmapFrame.Create(input, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             var view = player.Screen;

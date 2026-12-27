@@ -2,12 +2,17 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
 
 namespace LectureDub;
 
 public partial class App : Application
 {
     private Mutex? instance;
+
+    // Canvas text and controls resolve the same font lists, including private fonts.
+    internal static Typeface Face(string key) => new((FontFamily)Current.FindResource(key),
+        FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
     protected override void OnStartup(StartupEventArgs e)
     {
