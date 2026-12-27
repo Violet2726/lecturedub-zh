@@ -44,7 +44,10 @@ internal static class Format
 }
 
 internal sealed record MediaInfo(int Duration, int Width, int Height, string Codec,
-    int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1);
+    int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1)
+{
+    [JsonIgnore] public bool Valid => Duration > 0 && Width > 0 && Height > 0 && !string.IsNullOrWhiteSpace(Codec);
+}
 
 internal sealed record Cue(int Start, int End, string Text);
 internal sealed record Evidence(string Code, string Level, string Message, string Expected, string Observed);

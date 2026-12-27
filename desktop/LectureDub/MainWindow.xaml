@@ -156,6 +156,16 @@
                         </Button.ContextMenu>
                     </Button>
                 </StackPanel>
+                <Button x:Name="ExitPreview" Click="ExpandPreview" WindowChrome.IsHitTestVisibleInChrome="True" DockPanel.Dock="Right"
+                        VerticalAlignment="Center" Style="{StaticResource Flat}" Margin="0,0,7,0" Visibility="Collapsed" AutomationProperties.Name="返回校对">
+                    <StackPanel Orientation="Horizontal">
+                        <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Shrink}" FontSize="15"/>
+                        <TextBlock Margin="8,0,10,0" Text="返回校对" FontSize="13" VerticalAlignment="Center"/>
+                        <Border Background="{DynamicResource Raised}" CornerRadius="4">
+                            <TextBlock Style="{StaticResource Keycap}" Text="Esc"/>
+                        </Border>
+                    </StackPanel>
+                </Button>
                 <DockPanel x:Name="ProjectHeader" Visibility="Collapsed" VerticalAlignment="Center" Margin="12,0,24,0">
                     <TextBlock Text="/" Foreground="{DynamicResource Muted}" Opacity="0.7" FontSize="16" Margin="0,0,17,0" VerticalAlignment="Center"/>
                     <Grid HorizontalAlignment="Left">
@@ -361,10 +371,15 @@
                                     <TextBlock Text="" x:Name="PlayerInfo" Foreground="#C3C4D0" Style="{StaticResource Small}" HorizontalAlignment="Center" TextWrapping="Wrap" Margin="16"/>
                                     <vlc:VideoView x:Name="Video" Focusable="False" AutomationProperties.Name="课程画面"/>
                                 </Grid>
-                                <StackPanel Grid.Row="1" x:Name="LiveCaptions" Visibility="Collapsed" Margin="18,6">
-                                    <TextBlock x:Name="LiveChinese" Foreground="White" MinHeight="25" TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" LineHeight="25" MaxHeight="51" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="LiveEnglish" MinHeight="21" TextAlignment="Center" Foreground="#D3D3DC" TextWrapping="Wrap" FontSize="15" LineHeight="21" MaxHeight="43" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
+                                <Grid Grid.Row="1" x:Name="LiveCaptions" Visibility="Collapsed" Margin="20,6" PreviewMouseWheel="ZoomReading">
+                                    <Grid.RowDefinitions><RowDefinition x:Name="ChineseLane"/><RowDefinition x:Name="EnglishLane"/></Grid.RowDefinitions>
+                                    <TextBlock x:Name="LiveChinese" Foreground="White" VerticalAlignment="Bottom" TextAlignment="Center" FontWeight="Medium"
+                                        LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    <TextBlock x:Name="LiveEnglish" Grid.Row="1" Foreground="#D3D3DC" VerticalAlignment="Top" TextAlignment="Center"
+                                        LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                </Grid>
                                 <Grid Grid.Row="2" Background="#1A1A1F">
                                     <Slider x:Name="SeekBar" Minimum="0" Maximum="1" Style="{StaticResource Seek}" VerticalAlignment="Top"
                                         AutomationProperties.Name="视频进度" SmallChange="1000" LargeChange="10000" ValueChanged="Scrub"
@@ -376,8 +391,11 @@
                                         <TextBox x:Name="JumpTime" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"
                                             FontFamily="{StaticResource Mono}" FontSize="13" Width="132" Height="30" MinHeight="30"
                                             Background="#27282E" Foreground="#FAFAFF" Padding="8,2"
-                                            AutomationProperties.Name="跳到时间" ToolTip="输入分:秒或时:分:秒，可带毫秒。Enter 定位，Esc 取消。"
-                                            LostKeyboardFocus="EndJump"/>
+                                            AutomationProperties.Name="跳到时间" LostKeyboardFocus="EndJump">
+                                            <TextBox.ToolTip>
+                                                <ToolTip x:Name="JumpHint" PlacementTarget="{Binding ElementName=JumpTime}" Placement="Top"/>
+                                            </TextBox.ToolTip>
+                                        </TextBox>
                                         <StackPanel x:Name="PositionGroup" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Border x:Name="AudioChoice" CornerRadius="7" Background="#0F0F13" Padding="2" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal">
@@ -613,8 +631,8 @@
                     </StackPanel>
                     <Button.ContextMenu>
                         <ContextMenu>
-                            <MenuItem x:Name="StudioType" Header="内置排版" InputGestureText="Inter" IsCheckable="True" Click="SelectTypeface"/>
-                            <MenuItem x:Name="WindowsType" Header="系统字体" IsCheckable="True" Click="SelectTypeface"/>
+                            <MenuItem x:Name="StudioType" Header="内置排版" InputGestureText="Inter" ToolTip="英文使用 Inter，中文优先使用本机 Noto Sans SC，其次为微软雅黑。" IsCheckable="True" Click="SelectTypeface"/>
+                            <MenuItem x:Name="WindowsType" Header="系统字体" ToolTip="使用当前 Windows 的消息字体，时间码保持等宽。" IsCheckable="True" Click="SelectTypeface"/>
                             <Separator/>
                             <MenuItem Header="紧凑" InputGestureText="14" Tag="14" IsCheckable="True" Click="ChooseReadingSize"/>
                             <MenuItem Header="标准" InputGestureText="16" Tag="16" IsCheckable="True" Click="ChooseReadingSize"/>

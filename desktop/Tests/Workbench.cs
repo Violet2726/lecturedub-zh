@@ -244,6 +244,7 @@ static partial class Program
         win.StudioType.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Chinese.FontFamily.Equals(win.FindResource("StudioFont")), "return to bundled typography");
+        Record("windows_type", SystemFonts.MessageFontFamily.Source);
         win.Width = win.MinWidth; win.Height = win.MinHeight;
         var split = win.TranscriptWidth.Width;
         win.TranscriptWidth.Width = new GridLength(434);
@@ -410,9 +411,12 @@ static partial class Program
         Click(win.JumpButton);
         win.JumpTime.Text = "99:99";
         Press(win.JumpTime, Key.Enter);
-        Require(win.JumpTime.IsVisible && win.SeekBar.Value == parkedTime, "invalid jump cannot move playback");
+        Require(win.JumpTime.IsVisible && win.JumpHint.IsOpen && win.SeekBar.Value == parkedTime,
+            "invalid jump cannot move playback");
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Capture(win.JumpHint, output, "jump-warning");
         Press(win.JumpTime, Key.Escape);
-        Require(!win.JumpTime.IsVisible && win.SeekBar.Value == parkedTime, "escape cancels time entry");
+        Require(!win.JumpTime.IsVisible && !win.JumpHint.IsOpen && win.SeekBar.Value == parkedTime, "escape cancels time entry");
         Click(win.JumpButton);
         int jump = row.Start + 275;
         win.JumpTime.Text = Format.Clock(jump, true);
@@ -422,6 +426,41 @@ static partial class Program
         Require(!win.JumpTime.IsVisible && win.SeekBar.Value == jump && win.Lines.SelectedIndex == index,
             "time jump keeps the interior offset");
 
+        Click(win.LibraryButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.RailPanel.IsVisible && win.WavePanel.IsVisible, "project and wave visible before focus");
+        Click(win.ExpandButton);
+        Require(!win.RailPanel.IsVisible && !win.WavePanel.IsVisible && win.ExitPreview.IsVisible, "focus hides both tools");
+        win.Width = 902;
+        win.Height = 650;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        var lengths = doc.Lines.OrderBy(line => line.Chinese.Length + line.English.Length).ToArray();
+        var shortest = lengths.FirstOrDefault(line => line.End - line.Start > 1600) ?? lengths.First();
+        var longest = lengths.LastOrDefault(line => line.End - line.Start > 1600) ?? lengths.Last();
+        double screen = win.Screen.ActualHeight;
+        foreach (var (line, label) in new[] { (shortest, "short"), (longest, "lengthy") })
+        {
+            win.SeekBar.Value = line.Start;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Require(win.LiveChinese.Text == line.Chinese && win.LiveEnglish.Text == line.English &&
+                win.Screen.ActualHeight == screen, "stable focus layout " + label);
+            Record("focus_" + label, new { line.Index, video_height = screen, captions = win.LiveCaptions.ActualHeight });
+            if (line.End - line.Start > 1600)
+            {
+                await Wait(() => Math.Abs(player.Time + media.VideoShiftUs / 1000 - line.Start) < 300, "focus seek");
+                Click(win.PlayButton);
+                await Wait(() => player.State == VLCState.Playing && win.SeekBar.Value > line.Start + 220, "focus decoded");
+                await Capture(win, output, label, win);
+            }
+        }
+        win.Width = 1480;
+        win.Height = 960;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Click(win.ExitPreview);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.WavePanel.IsVisible && win.RailPanel.IsVisible, "exit restores project and wave");
+        Click(win.LibraryButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double startWidth = win.Transcript.ActualWidth, startHeight = win.EditorPanel.ActualHeight;
         Press(win.TranscriptSplit, Key.Right);
         Press(win.EditorSplit, Key.Up);
@@ -437,8 +476,14 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(Math.Abs(win.EditorPanel.ActualHeight - heightSet) <= 1, "height restored after temporary constraint");
 
-        win.SeekBar.Value = doc.Lines[total - 2].Start;
-        Require(win.Lines.SelectedIndex == total - 2, "seeking through the player selects the timed caption");
+        var penultimate = doc.Lines[total - 2];
+        win.DoneTab.IsChecked = true;
+        win.Find.Text = "the";
+        int point = penultimate.Start + Math.Min(317, (penultimate.End - penultimate.Start) / 2);
+        win.SeekBar.Value = point;
+        Require(win.Lines.SelectedIndex == total - 2 && win.AllTab.IsChecked == true && win.Find.Text == "the" &&
+            win.SeekBar.Value == point, "seek outside a filter keeps both the search query and exact media position");
+        win.Find.Clear();
         string draft = win.Chinese.Text + "（草稿）";
         win.Chinese.Text = draft;
         await ChooseSize(18);
@@ -458,6 +503,8 @@ static partial class Program
         Require(reopen.WindowsType.IsChecked && reopen.Chinese.FontFamily.Equals(SystemFonts.MessageFontFamily),
             "Windows type survives restart");
         Require(reopen.Chinese.Text == draft, "selected sentence restored with its draft");
+        Require(reopen.SeekBar.Value == point && reopen.PlayTime.Text == Format.Clock(point, true),
+            "reopen at the saved offset inside a sentence");
         reopen.Width = 1480; reopen.Height = 960;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(!reopen.WavePanel.IsVisible && Math.Abs(reopen.Transcript.ActualWidth - widthSet) <= 1 &&

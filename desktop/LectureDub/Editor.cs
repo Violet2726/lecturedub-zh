@@ -23,6 +23,10 @@ public partial class MainWindow
     private bool TimePending => current != null &&
         (!Format.TryTime(FromTime.Text, out var from) || !Format.TryTime(ToTime.Text, out var to) ||
          from != current.Value.Start || to != current.Value.End);
+    // Keep an exact seek within the chosen sentence. Auditioning neighbours
+    // or editing a cue while playback continues must not change the edit target.
+    private int ReviewPosition => current is { Value: var cue } &&
+        (SeekBar.Value < cue.Start || SeekBar.Value >= cue.End) ? cue.Start : (int)SeekBar.Value;
     private Cue[] DraftCues => rows.Select(row => row.Value).ToArray();
 
     private Draft? ReadDraft(Project project)
@@ -94,7 +98,7 @@ public partial class MainWindow
                 Lines.SelectedItem = row;
                 SetEditor(row);
                 RevealAfterLayout();
-                if (doc != null) ShowPreview(CanHear, row?.Value.Start ?? position);
+                if (doc != null) ShowPreview(CanHear, position);
             }
             else SetEditor(null);
         }
@@ -258,9 +262,7 @@ public partial class MainWindow
         TotalText.Text = rows.Count == 0 ? "" : rows.Count + " 句";
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
         NextReview.Visibility = ShowIf(flags > 0);
-        int reviewed = rows.Count(r => r.Reviewed);
-        DoneTab.Content = reviewed > 0 ? $"已核对 {reviewed}" : "已核对";
-        DoneTab.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
+        SetReviewedCount();
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
         Find.IsEnabled = rows.Count > 0;
         if (active?.NeedsRecovery == true)
@@ -320,6 +322,11 @@ public partial class MainWindow
     private void FilterChanged(object sender, RoutedEventArgs e)
     {
         if (sender is RadioButton { Tag: string key }) filter = key;
+        RefreshFilter();
+    }
+
+    private void RefreshFilter()
+    {
         if (view == null || binding) return;
         var selected = current;
         view.Refresh();
@@ -378,6 +385,14 @@ public partial class MainWindow
         LabelFont();
         Lines.FontSize = Chinese.FontSize = Spoken.FontSize = size;
         EnglishText.FontSize = Heard.FontSize = size - 2;
+        // Reserve two lines in each language for the whole viewing session.
+        // A soft wrap or a gap in speech must never resize the decoded picture.
+        LiveChinese.FontSize = size + 2;
+        LiveEnglish.FontSize = size - 1;
+        LiveChinese.LineHeight = Math.Ceiling(LiveChinese.FontSize * 1.4);
+        LiveEnglish.LineHeight = Math.Ceiling(LiveEnglish.FontSize * 1.4);
+        ChineseLane.Height = new GridLength(2 * LiveChinese.LineHeight + 1);
+        EnglishLane.Height = new GridLength(2 * LiveEnglish.LineHeight + 1);
         Spoken.LineHeight = SentenceView.Leading(size);
         EnglishText.LineHeight = Heard.LineHeight = SentenceView.Leading(size - 2);
         LayoutReading();
@@ -398,11 +413,20 @@ public partial class MainWindow
         EnglishText.MaxHeight = EnglishText.LineHeight * lines;
     }
 
+    private void SetReviewedCount()
+    {
+        int reviewed = rows.Count(r => r.Reviewed);
+        DoneTab.Content = reviewed > 0 && Transcript.ActualWidth >= 400 ? $"已核对 {reviewed}" : "已核对";
+        DoneTab.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
+    }
+
     private void LayoutSearch()
     {
         bool compact = Transcript.ActualWidth < 535 && Find.Text.Length > 0;
         NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 490);
-        double gap = Transcript.ActualWidth < 420 ? 1 : 5;
+        bool tight = Transcript.ActualWidth < 400;
+        double gap = tight ? 1 : 5;
+        AllTab.Padding = ReviewTab.Padding = EditTab.Padding = DoneTab.Padding = new Thickness(tight ? 4 : 7, 3, tight ? 4 : 7, 3);
         AllTab.Margin = ReviewTab.Margin = EditTab.Margin = new Thickness(0, 0, gap, 0);
         TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
         FindBox.Margin = new Thickness(compact ? 0 : 18, 0, 0, 0);
@@ -468,14 +492,9 @@ public partial class MainWindow
         Find.Clear();
         Find.Focus();
     }
-    private void ShowAll()
-    {
-        Find.Clear();
-        AllTab.IsChecked = true;
-    }
     private void EmptyClick(object sender, RoutedEventArgs e)
     {
-        if (rows.Count != 0) ShowAll();
+        if (rows.Count != 0) AllTab.IsChecked = true;
         else if (active?.NeedsRecovery == true) Reload(sender, e);
         else if (!Ready) EnvironmentMenu(sender, e);
         else if (active?.State is "failed" or "interrupted") Generate(sender, e);
@@ -497,7 +516,7 @@ public partial class MainWindow
         var row = rows.FirstOrDefault(r => r.NeedsReview && r.Index > (current?.Index ?? 0))
             ?? rows.FirstOrDefault(r => r.NeedsReview);
         if (row == null) { Status.Text = "当前没有待复核提示，仍可自行抽查。"; return; }
-        if (view?.Contains(row) != true) ShowAll();
+        if (view?.Contains(row) != true) AllTab.IsChecked = true;
         SelectRow(row);
     }
 
@@ -516,7 +535,7 @@ public partial class MainWindow
         bool timeChanged = current.Value.Start != cue.Start || current.Value.End != cue.End;
         current.Change(cue);
         if (!current.Dirty) current.Mark(active.Checked.Contains(current.Original.Identity));
-        if (Dubbed.IsChecked == true) ShowPreview(false, cue.Start);
+        if (Dubbed.IsChecked == true) ShowPreview(false, ReviewPosition);
         if (timeChanged || wasDirty != current.Dirty)
         {
             Track.InvalidateVisual();
@@ -540,7 +559,7 @@ public partial class MainWindow
     {
         if (!Editable || history.Step(redo) is not { } edit) return;
         var row = rows[edit.Index];
-        if (view?.Contains(row) != true) ShowAll();
+        if (view?.Contains(row) != true) AllTab.IsChecked = true;
         bool wasTyping = Chinese.IsKeyboardFocusWithin && row == current;
         int caret = Chinese.CaretIndex;
         SelectRow(row);
@@ -653,14 +672,14 @@ public partial class MainWindow
         if (!SaveDraft()) return false;
         if (ReviewRow.Invalid(rows, active.Media.Duration) is int i)
         {
-            ShowAll();
+            AllTab.IsChecked = true;
             SelectRow(rows[i]);
             Warn($"第 {i + 1} 句缺少文字、时间重叠或越界。请修正后再保存。");
             return false;
         }
         int count = rows.Count(r => r.Dirty);
         var project = active;
-        project.Position = current?.Value.Start ?? 0;
+        project.Position = ReviewPosition;
         var doc = await engine.Save(project, document.Revision, "zh", DraftCues);
         workspace.ClearDraft(project);
         project.State = project.Edition(doc);
@@ -681,7 +700,7 @@ public partial class MainWindow
         if (indices.Length == 0) return;
         var cues = document.English.ToArray();
         if (!Dialogs.English(this, cues, indices)) return;
-        active.Position = current.Value.Start;
+        active.Position = ReviewPosition;
         var doc = await engine.Save(active, document.Revision, "en", cues);
         active.State = active.Edition(doc);
         active.Error = active.ErrorKind = null;
@@ -695,7 +714,7 @@ public partial class MainWindow
         if (active == null || document == null || current == null || !await SaveChanges() || current == null) return;
         var reading = Dialogs.Reading(this, current.Original);
         if (reading == null || reading == current.Original.Spoken) return;
-        active.Position = current.Value.Start;
+        active.Position = ReviewPosition;
         var doc = await engine.Request<Document>(new
         {
             op = "spoken",
@@ -711,24 +730,39 @@ public partial class MainWindow
         Status.Text = "已保存本句读法，画面字幕保持不变。更新成片后可回听。";
     });
 
-    private async void Mark(object sender, RoutedEventArgs e) => await Guard(async () =>
+    private async void Mark(object sender, RoutedEventArgs e) => await ReviewLine(toggle: true);
+
+    internal async Task ReviewLine(bool toggle = false)
     {
-        if (current == null || active == null || !await SaveChanges() || current == null) return;
-        var row = current;
-        bool mark = !row.Reviewed;
-        if (mark) active.Checked.Add(row.Original.Identity);
-        else active.Checked.Remove(row.Original.Identity);
-        workspace.Save(active);
-        row.Mark(mark);
-        RefreshLine();
-        RefreshCounts();
-        Track.InvalidateVisual();
-        if (mark)
+        bool editing = Chinese.IsKeyboardFocusWithin;
+        await Guard(async () =>
         {
-            var next = view?.Cast<ReviewRow>().FirstOrDefault(r => r.Index > row.Index);
-            if (next != null) SelectRow(next);
-        }
-        if (filter is "marked" or "review") FilterChanged(sender, e);
-        Status.Text = mark ? $"已核对第 {row.Index} 句" : $"已撤销第 {row.Index} 句的核对标记";
-    });
+            if (current == null || active == null || !await SaveChanges() || current == null) return;
+            var row = current;
+            // Ctrl+Enter always advances. Only an explicit click can undo approval.
+            bool mark = !toggle || !row.Reviewed;
+            if (mark != row.Reviewed)
+            {
+                string id = row.Original.Identity;
+                if (mark) active.Checked.Add(id);
+                else active.Checked.Remove(id);
+                try { workspace.Save(active); }
+                catch
+                {
+                    if (mark) active.Checked.Remove(id);
+                    else active.Checked.Add(id);
+                    throw;
+                }
+                row.Mark(mark);
+                RefreshLine();
+                RefreshCounts();
+                Track.InvalidateVisual();
+            }
+            if (mark && view?.Cast<ReviewRow>().FirstOrDefault(r => r.Index > row.Index) is { } next)
+                SelectRow(next);
+            if (filter is "marked" or "review") RefreshFilter();
+            Status.Text = mark ? $"已核对第 {row.Index} 句" : $"已撤销第 {row.Index} 句的核对标记";
+        });
+        if (editing && Chinese.IsEnabled && Chinese.IsVisible) Chinese.Focus();
+    }
 }

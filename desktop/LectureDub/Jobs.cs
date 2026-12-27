@@ -122,7 +122,7 @@ public partial class MainWindow
                 {
                     Warn(null);
                     ShowPreview(false, playback?.Position ?? 0);
-                    project.Position = current?.Value.Start ?? playback?.Position ?? project.Position;
+                    project.Position = ReviewPosition;
                     Status.Text = "正在本地生成。可以切换到其他任务继续校对。";
                 }
                 workspace.Save(project);
@@ -135,7 +135,7 @@ public partial class MainWindow
                 if (active == project)
                 {
                     // The operator can browse this transcript or scrub the source while a job runs.
-                    project.Position = current?.Value.Start ?? playback?.Position ?? project.Position;
+                    project.Position = ReviewPosition;
                     Bind(result);
                     string detail = result.Stages.FirstOrDefault(m => m.Stage == "tts")?.Summary ?? "";
                     Status.Text = result.Stage switch
@@ -265,7 +265,7 @@ public partial class MainWindow
             preferences = preferences with { Storage = panel.Storage };
             if (!unreadableSettings) workspace.Settings = preferences;
         }
-        if (panel.Verified != null || health == null) await RefreshHealth(panel.Verified);
+        if (panel.CheckedResources || health == null) await RefreshHealth(panel.Verified);
         if (Ready && active == null && projects.Count > 0) await SelectProject(projects[0]);
     });
 }

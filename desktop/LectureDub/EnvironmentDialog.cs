@@ -22,6 +22,7 @@ internal sealed class EnvironmentDialog : Dialogs
     private bool cancelled;
     private CancellationTokenSource? verification;
     public string Storage { get; private set; }
+    public bool CheckedResources { get; private set; }
     public Health? Verified { get; private set; }
 
     public EnvironmentDialog(Engine engine, Workspace workspace, Health? status, string storage, bool available)
@@ -149,6 +150,8 @@ internal sealed class EnvironmentDialog : Dialogs
     {
         if (processing) return;
         processing = true;
+        CheckedResources = true;
+        Verified = null;
         cancelled = false;
         stop.IsEnabled = true;
         showMissing.IsEnabled = false;

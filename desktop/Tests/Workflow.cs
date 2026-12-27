@@ -49,9 +49,10 @@ static partial class Program
         var alternatePath = Path.Combine(completed.Output, "dubbed.mp4");
         var alternate = new Project
         {
-            Input = alternatePath, Output = Path.Combine(store.Root, "alternate"),
+            Input = alternatePath, Output = Path.Combine(store.Root, "alternate"), State = "running",
             Media = await engine.Request<MediaInfo>(new { op = "probe", input = alternatePath })
         };
+        Directory.CreateDirectory(Path.Combine(alternate.Output, "runs"));
         store.Save(alternate);
         store.Settings = new Preferences(Last: completed.Id, Volume: 0);
         var win = new MainWindow(store, engine) { ShowActivated = false, Width = 1340, Height = 878 };
@@ -75,6 +76,9 @@ static partial class Program
         Press(win.TaskFind, System.Windows.Input.Key.Enter);
         await Wait(() => win.Projects.IsEnabled && win.TitleText.Text == alternate.Name &&
             win.TaskFind.Text.Length == 0 && !win.ExportButton.IsEnabled, "explicit switch opens found task");
+        Require(win.Projects.SelectedItem is Project { State: "interrupted", NeedsRecovery: false } &&
+            win.GenerateButton.IsEnabled && win.EmptyAction.Content?.ToString() == "继续生成",
+            "a first run stopped before its configuration is resumable");
         win.Projects.SelectedItem = win.Projects.Items.Cast<Project>().Single(item => item.Output == completed.Output);
         await Wait(() => win.Projects.IsEnabled && win.Chinese.Text == entryText + "（校订）",
             "returning to a filtered task restores its draft");
@@ -174,10 +178,30 @@ static partial class Program
         Require(win.EditorPanel.IsVisible && win.TranscriptHeader.IsVisible && win.WavePanel.IsVisible,
             "review panels return when the transcript is usable");
         win.Lines.SelectedIndex = 0;
+        string metadata = Path.Combine(store.Root, "Library", p.Id + ".json");
+        using (File.OpenRead(metadata))
+        {
+            await win.ReviewLine();
+            Require(win.Lines.SelectedIndex == 0 && p.Checked.Count == 0 && !timeline[0].Reviewed && win.Banner.IsVisible,
+                "failed approval rolls back in memory");
+            win.Projects.SelectedItem = win.Projects.Items.Cast<Project>().Single(item => item.Output == completed.Output);
+            Require(win.Projects.SelectedItem == p && win.TitleText.Text == p.Name,
+                "failed switch keeps the editor and library in sync");
+        }
         Click(win.MarkButton);
         Click(win.MarkButton);
         win.DoneTab.IsChecked = true;
         Require(win.Lines.Items.Count == 2, "filter two reviewed sentences");
+        win.Lines.SelectedIndex = 0;
+        await win.ReviewLine();
+        Require(win.Lines.SelectedIndex == 1 && win.Lines.Items.Count == 2 && p.Checked.Count == 2,
+            "review shortcut advances without revoking a previous approval");
+        Click(win.MarkButton);
+        Require(win.Lines.Items.Count == 1 && p.Checked.Count == 1, "explicit unmark updates the reviewed filter");
+        win.AllTab.IsChecked = true;
+        win.Lines.SelectedIndex = 1;
+        await win.ReviewLine();
+        win.DoneTab.IsChecked = true;
         win.Lines.SelectedIndex = 0;
         win.Track.FocusSelection();
         var zoom = win.FitButton.Content;

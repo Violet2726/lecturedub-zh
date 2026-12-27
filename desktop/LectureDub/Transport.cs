@@ -15,6 +15,11 @@ public partial class MainWindow
     {
         if (expanded == value) return;
         expanded = value;
+        overlayOpen = false;
+        LayoutRail();
+        LayoutWave();
+        HeaderActions.Visibility = ShowIf(!expanded && active != null);
+        ExitPreview.Visibility = ShowIf(expanded);
         LayoutPreview();
         // Keep the same native video window and the user's splitter positions.
         Grid.SetColumn(ViewingPane, expanded ? 0 : 2);
@@ -22,12 +27,8 @@ public partial class MainWindow
         ExpandButton.Content = FindResource(expanded ? "Icon.Shrink" : "Icon.Expand");
         ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";
         ShowCaption(playback?.Position ?? 0);
-        if (expanded)
-        {
-            if (Track.IsVisible) Track.Focus();
-            else SeekBar.Focus();
-        }
-        else if (current != null)
+        if (expanded) SeekBar.Focus();
+        else if (current != null && anchorSelection)
         {
             Lines.Focus();
             Lines.ScrollIntoView(current);
@@ -106,6 +107,7 @@ public partial class MainWindow
     {
         if (playback == null || active == null || busy) return;
         playback.Pause();
+        JumpHint.Content = "输入分:秒或时:分:秒，可带毫秒。Enter 定位，Esc 取消。";
         JumpTime.Text = PlayTime.Text;
         PositionGroup.Visibility = Visibility.Collapsed;
         JumpTime.Visibility = Visibility.Visible;
@@ -115,6 +117,7 @@ public partial class MainWindow
 
     private void EndJump(object sender, KeyboardFocusChangedEventArgs e)
     {
+        JumpHint.IsOpen = false;
         PositionGroup.Visibility = Visibility.Visible;
         JumpTime.Visibility = Visibility.Collapsed;
     }
@@ -125,12 +128,12 @@ public partial class MainWindow
         {
             if (!Format.TryTime(JumpTime.Text, out int ms) || ms >= active.Media.Duration)
             {
-                Status.Text = $"请输入早于 {active.Duration} 的时间，例如 00:12.500";
+                JumpHint.Content = $"请输入早于 {Format.Clock(active.Media.Duration, true)} 的时间，例如 00:12.500";
+                JumpHint.IsOpen = true;
                 JumpTime.SelectAll();
                 return;
             }
             SeekTo(ms);
-            Status.Text = "已定位到 " + Format.Clock(ms, true);
         }
         SeekBar.Focus();
     }
@@ -216,7 +219,7 @@ public partial class MainWindow
         if (i >= 0)
         {
             Anchor(true);
-            if (view?.Contains(rows[i]) != true) ShowAll();
+            if (view?.Contains(rows[i]) != true) AllTab.IsChecked = true;
             SelectRow(rows[i], follow: true);
         }
         playback.Seek(ms);
@@ -365,7 +368,7 @@ public partial class MainWindow
         else if (key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) ToggleLibrary(sender, e);
         else if (overlayOpen && key == Key.Escape) DismissLibrary();
         else if (active == null) return;
-        else if (rows.Count > 0 && !expanded && Keyboard.Modifiers is ModifierKeys.Control or (ModifierKeys.Control | ModifierKeys.Shift)
+        else if (rows.Count > 0 && Keyboard.Modifiers is ModifierKeys.Control or (ModifierKeys.Control | ModifierKeys.Shift)
             && key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract or Key.D0 or Key.NumPad0)
             SetReadingSize(key is Key.D0 or Key.NumPad0 ? 16 :
                 preferences.ReadingSize + (key is Key.Add or Key.OemPlus ? 2 : -2));
@@ -390,7 +393,7 @@ public partial class MainWindow
                 case Key.E when ExportButton.IsEnabled: Export(sender, e); break;
                 case Key.F when rows.Count > 0: SetExpanded(false); Find.Focus(); Find.SelectAll(); break;
                 case Key.G: StartJump(sender, e); break;
-                case Key.Enter when Editable: Mark(sender, e); break;
+                case Key.Enter when Editable: _ = ReviewLine(); break;
                 case Key.R when Editable: EditSpoken(sender, e); break;
                 case Key.D1: Segment(false); break;
                 case Key.D2: Segment(true); break;

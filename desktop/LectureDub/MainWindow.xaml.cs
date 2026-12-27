@@ -53,7 +53,7 @@ public partial class MainWindow : Window
             MaxButton.Content = large ? "\uE923" : "\uE922";
         };
         Projects.ItemsSource = projects;
-        Transcript.SizeChanged += (_, _) => LayoutSearch();
+        Transcript.SizeChanged += (_, _) => { LayoutSearch(); SetReviewedCount(); };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
         PreviewMouseDown += (_, _) =>
@@ -234,7 +234,8 @@ public partial class MainWindow : Window
         Projects.IsEnabled = TaskFind.IsEnabled = !busy;
         EngineButton.IsEnabled = WelcomeButton.IsEnabled = !busy && !checkingEngine;
         Welcome.Visibility = ShowIf(active == null);
-        ProjectArea.Visibility = ProjectHeader.Visibility = HeaderActions.Visibility = DetailsButton.Visibility = ShowIf(active != null);
+        ProjectArea.Visibility = ProjectHeader.Visibility = DetailsButton.Visibility = ShowIf(active != null);
+        HeaderActions.Visibility = ShowIf(!expanded && active != null);
         if (active == null) return;
         LastDelivery.IsEnabled = active.LastExport != null;
         RecoveryButton.IsEnabled = !busy && !active.IsBusy;
@@ -334,8 +335,9 @@ public partial class MainWindow : Window
         if (active != null)
         {
             if (TimePending && !ReadTime() || !SaveDraft()) { Projects.SelectedItem = active; return; }
-            active.Position = current?.Value.Start ?? playback?.Position ?? 0;
-            workspace.Save(active);
+            active.Position = ReviewPosition;
+            try { workspace.Save(active); }
+            catch { Projects.SelectedItem = active; throw; }
         }
         DismissLibrary();
         SetExpanded(false);
@@ -359,6 +361,8 @@ public partial class MainWindow : Window
         AllTab.IsChecked = true;
         if (!project.IsBusy)
         {
+            bool existing = project.Revision != null || project.HasDraft ||
+                project.State is "translate" or "align" or "edited" or "mux";
             try
             {
                 if (opened != null || Directory.Exists(Path.Combine(project.Output, "runs")))
@@ -369,9 +373,13 @@ public partial class MainWindow : Window
                     if (project.State is not ("failed" or "interrupted")) project.State = project.Edition(doc);
                     Bind(doc);
                 }
-                else if (project.Revision != null || project.HasDraft ||
-                    project.State is "translate" or "align" or "edited" or "mux")
+                else if (existing)
                     throw new IOException($"未找到任务的运行记录。请检查磁盘或还原工作目录。{project.Output}");
+            }
+            catch (EngineException ex) when (ex.Kind == "cache" && !existing && project.State is "interrupted" or "failed")
+            {
+                // The first run may stop between creating runs/ and committing its configuration.
+                Warn(ex.Message);
             }
             catch (Exception ex)
             {
@@ -483,6 +491,7 @@ public partial class MainWindow : Window
         if (known != null) { await SelectProject(known); return; }
         var info = Workspace.Read<JobInfo>(Path.Combine(folder, "job.json"))
             ?? throw new InvalidDataException("目录里没有 job.json 记录。");
+        if (info.Media is not { Valid: true }) throw new InvalidDataException("任务记录缺少有效的视频信息，请检查 job.json。");
         if (!Workspace.IsLocal(info.Input)) throw new InvalidDataException("只支持本地 Windows 任务。其他片源请用导入功能。");
         var doc = await engine.Open(new Project { Input = info.Input, Output = folder, Media = info.Media });
         var restored = new Project
@@ -602,6 +611,11 @@ public partial class MainWindow : Window
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
     {
+        if (expanded)
+        {
+            SetExpanded(false);
+            if (RailPanel.IsVisible) return;
+        }
         if (Narrow) overlayOpen = !overlayOpen;
         else preferences = preferences with { Library = RailPanel.Visibility != Visibility.Visible };
         LayoutRail();
@@ -611,14 +625,15 @@ public partial class MainWindow : Window
     private void LayoutRail()
     {
         if (RailPanel == null) return;
-        bool show = Narrow ? overlayOpen : preferences.Library ?? (ActualWidth >= 1370 && projects.Count > 1);
+        bool show = !expanded && (Narrow ? overlayOpen : preferences.Library ?? (ActualWidth >= 1370 && projects.Count > 1));
         double width = ActualWidth >= 1530 ? 286 : 258;
         RailPanel.Visibility = ShowIf(show);
         if (!show && TaskFind.Text.Length > 0) TaskFind.Clear();
         RailPanel.Width = width;
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
         BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
-        NewButton.Visibility = ShowIf(!show && projects.Count > 0);
+        LibraryButton.Visibility = ShowIf(!expanded);
+        NewButton.Visibility = ShowIf(!expanded && !show && projects.Count > 0);
         LibraryButton.Background = show ? BrushAt("Raised") : Brushes.Transparent;
     }
 
@@ -677,7 +692,7 @@ public partial class MainWindow : Window
         double free = ActualHeight - (RunCard.Visibility == Visibility.Visible ? 50 : 0)
             - (Banner.Visibility == Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
         // Keep enough space for the ruler, a usable waveform and the overview together.
-        bool fits = rows.Count > 0 && free >= 536;
+        bool fits = !expanded && rows.Count > 0 && free >= 536;
         bool visible = fits && (preferences.Timeline ?? free >= 605);
         double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 133 : 162;
         double panes = free - track - 85;
@@ -688,7 +703,7 @@ public partial class MainWindow : Window
         InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
             InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
-        WaveToggle.Visibility = ShowIf(active != null && rows.Count > 0);
+        WaveToggle.Visibility = ShowIf(!expanded && active != null && rows.Count > 0);
         WavePanel.Visibility = ShowIf(visible);
         TimelineHeight.Height = new GridLength(track);
     }
@@ -759,7 +774,7 @@ public partial class MainWindow : Window
         {
             if (active != null)
             {
-                active.Position = current?.Value.Start ?? playback?.Position ?? 0;
+                active.Position = ReviewPosition;
                 workspace.Save(active);
             }
             if (!unreadableSettings) workspace.Settings = preferences with { Last = active?.Id, Volume = (int)Sound.Value };

@@ -186,7 +186,7 @@ internal sealed class Workspace(string directory)
                 var project = Read<Project>(file);
                 if (project == null || !Guid.TryParseExact(project.Id, "N", out _) ||
                     !StringComparer.OrdinalIgnoreCase.Equals(ProjectPath(project), file) ||
-                    project.Media is not { Duration: > 0, Width: > 0, Height: > 0 } || string.IsNullOrWhiteSpace(project.Media.Codec) ||
+                    project.Media is not { Valid: true } ||
                     project.Options == null || project.Checked == null ||
                     !IsLocal(project.Input) || !IsLocal(project.Output))
                     throw new InvalidDataException("任务记录无效");
