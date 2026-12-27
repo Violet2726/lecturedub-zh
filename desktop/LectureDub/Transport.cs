@@ -187,6 +187,12 @@ public partial class MainWindow
         if (key == Key.F1) Shortcuts(sender,e);
         else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender,e);
         else if (active == null) return;
+        else if ((key == Key.F3 || key == Key.Enter && Find.IsKeyboardFocusWithin)
+            && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+        {
+            SetExpanded(false);
+            GoToMatch(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1);
+        }
         else if (key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) SetExpanded(!expanded);
         else if (expanded && key == Key.Escape) SetExpanded(false);
         else if (Keyboard.Modifiers == ModifierKeys.Control)

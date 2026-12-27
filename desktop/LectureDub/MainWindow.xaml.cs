@@ -66,11 +66,12 @@ public partial class MainWindow : Window
                 errors.Add("设置无法读取。已恢复默认显示。");
             }
             Sound.Value = Math.Clamp(preferences.Volume, 0, 100);
-            foreach (var p in workspace.Load(errors)) projects.Add(p);
+            var catalog = await Task.Run(() => workspace.Load(errors));
+            foreach (var p in catalog) projects.Add(p);
             initialized = true;
-            await RefreshHealth();
             var first = projects.FirstOrDefault(p => p.Id == preferences.Last) ?? projects.FirstOrDefault();
-            if (first != null) await SelectProject(first);
+            if (first == null) await RefreshHealth();
+            else await Task.WhenAll(RefreshHealth(), SelectProject(first));
             if (errors.Count > 0) Inform("部分记录未能打开", string.Join("\n",errors));
         });
     }
@@ -89,7 +90,8 @@ public partial class MainWindow : Window
             WelcomeInfo.Text = Ready ? "拖入英文讲解视频，生成普通话配音和双语字幕。\n可先校对译稿，再生成声音与成片。" :
                 "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
             WelcomeButton.Content = Ready ? "选择视频" : "准备引擎";
-            Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
+            if (active == null || verified != null || !Ready)
+                Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
             UpdateControls();
         }
         catch
@@ -206,9 +208,11 @@ public partial class MainWindow : Window
             return;
         }
         project.LastOpened = DateTime.Now;
-        workspace.Save(project);
-        preferences = preferences with { Last = project.Id };
-        workspace.Settings = preferences;
+        if (preferences.Last != project.Id)
+        {
+            preferences = preferences with { Last = project.Id };
+            workspace.Settings = preferences;
+        }
         TitleText.Text = project.Name;
         TitleText.ToolTip = project.Input;
         TotalTime.Text = "/ " + project.Duration;
@@ -230,6 +234,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error);
         if (document == null)
         {
+            workspace.Save(project);
             ShowPreview(false, project.Position);
             RefreshCounts();
         }
@@ -395,7 +400,7 @@ public partial class MainWindow : Window
         RailWidth.Width = new GridLength(ActualWidth < 1100 ? 175 : ActualWidth < 1350 ? 204 : 234);
         TimelineHeight.Height = new GridLength(ActualHeight < 790 ? 94 : 133);
         HeaderHeight.Height = new GridLength(ActualHeight < 790 ? 62 : 74);
-        FindBox.Width = ActualWidth < 1200 ? 133 : 174;
+        FindBox.MaxWidth = ActualWidth < 1200 ? 160 : 225;
         TotalTime.Visibility = Sound.Visibility = ShowIf(ActualWidth >= 1250);
     }
 

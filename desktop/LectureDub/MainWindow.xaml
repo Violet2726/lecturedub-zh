@@ -223,11 +223,17 @@
                                     <DockPanel LastChildFill="True">
                                         <TextBlock Text="双语校对" Margin="2,0,8,0" Style="{StaticResource H2}"/>
                                         <TextBlock x:Name="TotalText" Style="{StaticResource Small}"/>
-                                        <Grid HorizontalAlignment="Right" Width="174" x:Name="FindBox">
-                                            <TextBox x:Name="Find" VerticalAlignment="Center" FontSize="13" Padding="30,4,22,4" TextChanged="FilterChanged" AutomationProperties.Name="搜索原文、译文、读音或句号"/>
+                                        <StackPanel x:Name="FindTools" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" Margin="4,0,0,0">
+                                            <TextBlock x:Name="FindCount" Style="{StaticResource Small}" Margin="4,0,3,0" AutomationProperties.LiveSetting="Polite"/>
+                                            <Button x:Name="PreviousHit" Style="{StaticResource IconButton}" ToolTip="上一处   Shift+F3" Width="27" FontSize="12" Content="&#xE74A;" Click="SearchBack"/>
+                                            <Button x:Name="NextHit" Style="{StaticResource IconButton}" ToolTip="下一处   F3" Width="27" FontSize="12" Content="&#xE74B;" Click="SearchForward"/>
+                                            <Button x:Name="ClearFind" Style="{StaticResource IconButton}" ToolTip="清空搜索   Esc" Width="27" FontSize="11" Content="&#xE8BB;" Click="ClearSearch"/>
+                                        </StackPanel>
+                                        <Grid MaxWidth="220" HorizontalAlignment="Stretch" x:Name="FindBox">
+                                            <TextBox x:Name="Find" VerticalAlignment="Center" FontSize="13" Padding="30,4,8,4" TextChanged="SearchChanged" AutomationProperties.Name="查找双语、读稿、回听或句号" ToolTip="输入文字或 #句号，按 Enter 跳转，Shift+Enter 返回"/>
                                             <TextBlock Text="&#xE721;" IsHitTestVisible="False" Style="{StaticResource Glyph}" FontSize="13" Margin="10,0" HorizontalAlignment="Left" Foreground="{StaticResource Muted}"/>
                                             <TextBlock x:Name="FindHint" IsHitTestVisible="False" Text="搜索   Ctrl+F" Style="{StaticResource Small}" Margin="31,0,0,1"/>
-                                            <Button x:Name="ClearFind" Style="{StaticResource IconButton}" ToolTip="清空搜索" FontSize="11" Height="26" MinHeight="26" Width="23" HorizontalAlignment="Right" Content="&#xE8BB;" Margin="0,0,3,0" Click="ClearSearch" Visibility="Collapsed"/>
+
                                         </Grid>
                                     </DockPanel>
                                     <DockPanel Margin="0,10,0,0">
@@ -245,6 +251,15 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="8,11,10,12">
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SearchHit}" Value="True">
+                                                            <Setter Property="Background" Value="#1CBD9A40"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="69"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                             <StackPanel Margin="4,1,8,0">
                                                 <TextBlock FontSize="13" FontWeight="SemiBold" Text="{Binding Time}" ToolTip="{Binding TimeRange}" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Sub}"/>

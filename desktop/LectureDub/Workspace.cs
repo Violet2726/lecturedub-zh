@@ -49,6 +49,19 @@ internal sealed class Project : Observable
         }
     }
 
+    private bool hasDraft;
+    [JsonIgnore] public bool HasDraft
+    {
+        get => hasDraft;
+        set
+        {
+            if (hasDraft == value) return;
+            hasDraft = value;
+            Raise();
+            Raise(nameof(Status));
+        }
+    }
+
     [JsonIgnore] public string BeforeQueue { get; set; } = "ready";
     [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(Input);
     [JsonIgnore] public bool IsRunning => State is "running" or "stopping";
@@ -59,6 +72,7 @@ internal sealed class Project : Observable
         "queued" => "排队中",
         "running" => "生成中",
         "stopping" => "正在停止",
+        _ when HasDraft => "有草稿",
         "interrupted" => "可继续",
         "failed" => "需处理",
         "translate" => "译稿就绪",
@@ -152,6 +166,7 @@ internal sealed class Workspace(string directory)
                     project.Error = "上次退出时任务尚未完成。继续后将复用已验证的片段。";
                     Save(project);
                 }
+                project.HasDraft = File.Exists(DraftPath(project));
                 projects.Add(project);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
@@ -180,8 +195,19 @@ internal sealed class Workspace(string directory)
             throw new InvalidDataException($"草稿无法读取，已保留原文件。请备份并检查后重新载入。{file}", ex);
         }
     }
-    public void StoreDraft(Project project, Draft draft) => Write(DraftPath(project), draft);
-    public void ClearDraft(Project project) => File.Delete(DraftPath(project));
+    public void StoreDraft(Project project, Draft draft)
+    {
+        Write(DraftPath(project), draft);
+        project.HasDraft = true;
+    }
+
+    public void ClearDraft(Project project)
+    {
+        // File.Delete ignores a missing file but throws if the parent has never existed.
+        try { File.Delete(DraftPath(project)); }
+        catch (DirectoryNotFoundException) { }
+        project.HasDraft = false;
+    }
 
     public string ArchiveDraft(Project project, Draft draft)
     {

@@ -1,0 +1,140 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using LectureDub;
+using LibVLCSharp.Shared;
+
+// An opt-in test on a real local lecture, without starting a model or editing the job.
+// Only the catalog and scratch drafts live in the private test directory.
+static partial class Program
+{
+    private static async Task Workbench(Workspace store, string install, string job, string output)
+    {
+        Directory.CreateDirectory(output);
+        var engine = new Engine(new Workspace(Workspace.Home), Path.GetFullPath(install));
+        var session = Stopwatch.StartNew();
+        var stats = new Dictionary<string, object>();
+        void Record(string key, object value)
+        {
+            stats.Add(key, value);
+            Console.WriteLine($"{key}  {JsonSerializer.Serialize(value)}");
+            File.WriteAllBytes(Path.Combine(output,"metrics.json"),JsonSerializer.SerializeToUtf8Bytes(stats,Format.Json));
+        }
+        using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job,"job.json")));
+        var source = header.RootElement.GetProperty("input").GetString()!;
+        var media = await engine.Request<MediaInfo>(new { op="probe", input=source });
+        Record("probe_ms",session.ElapsedMilliseconds);
+        store.Settings = new Preferences(Volume:0);
+        var project = new Project { Input=source, Output=Path.GetFullPath(job), Media=media };
+        store.Save(project);
+        var timer = Stopwatch.StartNew();
+        var win = new MainWindow(store,engine) { ShowActivated=false,Width=1480,Height=960 };
+        win.Show();
+        await Wait(()=>win.Lines.Items.Count>1 && win.Projects.IsEnabled,"opened a real transcript");
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Record("startup_to_editor_ms",timer.ElapsedMilliseconds);
+        var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Missing player");
+        await Wait(()=>player.State==VLCState.Paused && player.VoutCount>0,"source decoder ready");
+        Record("startup_to_video_ms",timer.ElapsedMilliseconds);
+        Record("dpi",VisualTreeHelper.GetDpi(win).PixelsPerDip);
+        var total=win.Lines.Items.Count;
+        Record("lines",total);
+        Record("duration_ms",media.Duration);
+        Record("working_set_mib",Environment.WorkingSet / 1048576);
+        var watch = Stopwatch.StartNew();
+        var doc=await engine.Open(project);
+        Record("open_ms",watch.ElapsedMilliseconds);
+        Require(doc.Lines.Length==total,"complete work document");
+        Record("flags",doc.Lines.Count(line=>line.Notes.Length>0));
+        async Task Sample(string key,int count,Action<int> action)
+        {
+            var samples=new List<double>();
+            for(int i=0;i<count;i++)
+            {
+                var start=Stopwatch.GetTimestamp();
+                action(i);
+                await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                samples.Add(Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds,2));
+            }
+            samples.Sort();
+            Record(key,new {count,median=samples[count/2],p95=samples[(int)Math.Ceiling(count*.95)-1],max=samples[^1]});
+        }
+        static T? Child<T>(DependencyObject obj) where T:DependencyObject
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(obj);i++)
+            {
+                var child=VisualTreeHelper.GetChild(obj,i);
+                if(child is T target) return target;
+                if(Child<T>(child) is T nested) return nested;
+            }
+            return null;
+        }
+        var scroll=Child<ScrollViewer>(win.Lines) ?? throw new InvalidOperationException("Missing transcript scroll region");
+        await Sample("scroll_ms",24,i=>scroll.ScrollToVerticalOffset((i+1)*scroll.ScrollableHeight/25));
+        await Sample("jump_ms",20,i=>win.Lines.SelectedIndex=(int)((long)(i+1)*(total-1)/21));
+        win.Lines.SelectedIndex=total/2;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        var before=win.PlayTime.Text;
+        var queries=new[]{"a","ar","ari","arit","arith","arithm","arithme","arithmet","arithmetic","","区","区间","","probability","the",""};
+        await Sample("search_input_ms",queries.Length,i=>win.Find.Text=queries[i]);
+        await Task.Delay(350);
+        Record("search_changed_playhead",win.PlayTime.Text!=before);
+        Require(win.PlayTime.Text==before, "find without a seek");
+        win.Find.Clear();
+        win.Lines.SelectedIndex=total/2;
+        var initial=win.Chinese.Text;
+        await Sample("edit_ms",30,i=>win.Chinese.Text=initial+new string('文',i+1));
+        win.Chinese.Text=initial;
+        await Sample("timeline_zoom_ms",24,i=>win.Track.Zoom(i%2==0?2:.5));
+        int index=Array.FindIndex(doc.Lines,l=>l.Notes.Length!=0 && l.End-l.Start>2400);
+        if(index<0) index=total/2;
+        win.Lines.SelectedIndex=index;
+        var row=doc.Lines[index];
+        var target=Math.Max(0,row.Start-media.VideoShiftUs/1000);
+        await Wait(()=>Math.Abs(player.Time-target)<200,"paused seek on original lecture");
+        async Task Picture(string name)
+        {
+            win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Wait(()=>player.State==VLCState.Playing && player.Time>target+250,"AV clock advances");
+            await Capture(win.Frame,output,name,win);
+        }
+        await Picture("review");
+        Require(win.Banner.Visibility!=Visibility.Visible, "no false autosave warning after undo");
+        foreach(var (width,height) in new[]{(1200,760),(1024,680)})
+        {
+            win.Width=width;
+            win.Height=height;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            await Picture($"width-{width}");
+        }
+        win.Width=1480;win.Height=960;
+        win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Picture("focus");
+        win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        win.Lines.SelectedIndex=total-2;
+        string draft=win.Chinese.Text+"（草稿）";
+        win.Chinese.Text=draft;
+        await Task.Delay(850);
+        Record("draft_bytes",new DirectoryInfo(Path.Combine(store.Root,"Drafts")).GetFiles("*.json").Sum(f=>f.Length));
+        win.Close();
+        timer.Restart();
+        var reopen = new MainWindow(store,engine){ShowActivated=false,Width=1350,Height=860};
+        reopen.Show();
+        await Wait(()=>reopen.Lines.Items.Count==total && reopen.SaveButton.IsEnabled,"recoverable draft");
+        Record("restore_ms",timer.ElapsedMilliseconds);
+        Require(reopen.Chinese.Text==draft,"selected sentence restored with its draft");
+        reopen.UndoLine.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(!reopen.SaveButton.IsEnabled && store.GetDraft(project)==null,"revert clears just this draft");
+        reopen.Close();
+        Require(!reopen.IsVisible,"can close an unchanged project");
+        using var process=Process.GetCurrentProcess();
+        Record("peak_process_mib",process.PeakWorkingSet64 / 1048576);
+        var after=await engine.Open(project);
+        Require(doc.Revision==after.Revision,"unchanged real job");
+    }
+}

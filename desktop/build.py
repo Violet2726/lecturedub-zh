@@ -94,7 +94,6 @@ def build(output, cache):
     assets = [a for a in ASSETS if a["group"] == "windows-build"]
     tools = [fetch(a, root=cache) for a in assets]
     run("dotnet", "restore", PROJECT, "--locked-mode")
-    run("dotnet", "run", "--project", DESKTOP / "Tests", "-c", "Release")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as folder:
         stage = Path(folder)
@@ -114,6 +113,18 @@ def build(output, cache):
         ):
             raise SystemExit("Missing interpreter or media player in the published payload")
         enable_utf8(payload / "python/python.exe")
+        # Index the exact DLLs that ship, using the same LibVLC API as playback.
+        run(
+            "dotnet",
+            "run",
+            "--project",
+            DESKTOP / "Tests",
+            "-c",
+            "Release",
+            "--",
+            "--check-player",
+            payload / "libvlc/win-x64",
+        )
         remove = stage / "remove.nsh"
         removals(payload, remove)
         name = f"LectureDub-ZH-{__version__}-win-x64-Setup.exe"

@@ -13,6 +13,13 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
     public bool Flagged => Original.Notes.Length != 0;
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
+    public bool SearchHit { get; private set; }
+    public void SetHit(bool active)
+    {
+        if (SearchHit == active) return;
+        SearchHit = active;
+        Raise(nameof(SearchHit));
+    }
     public bool Modified => Original.Manual || Original.CustomSpoken || Dirty;
     public bool NeedsReview => Flagged && !Reviewed;
     public Cue Value { get; private set; } = new(original.Start, original.End, original.Chinese);
@@ -24,9 +31,12 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
 
     public void Change(Cue cue)
     {
+        bool dirty = Dirty;
+        var previous = Value;
         Value = cue;
         if (Dirty) Reviewed = false;
-        Raise(string.Empty);
+        if (dirty != Dirty || previous.Start != cue.Start || previous.End != cue.End) Raise(string.Empty);
+        else if (previous.Text != cue.Text) Raise(nameof(Chinese));
     }
 
     public void Mark(bool value)

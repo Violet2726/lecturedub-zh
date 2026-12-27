@@ -13,7 +13,8 @@ public partial class MainWindow
     private ICollectionView? view;
     private ReviewRow? current;
     private string filter = "all";
-    private bool following, changingAudio;
+    private readonly List<ReviewRow> hits = [];
+    private bool following, changingAudio, draftPending;
     private int storedVolume = 80;
     private int rateIndex = 1;
     private readonly float[] rates = [0.75f, 1f, 1.25f, 1.5f];
@@ -30,6 +31,7 @@ public partial class MainWindow
         {
             // An unreadable draft must never be cleared by autosave on the next navigation.
             var draft = active != null && doc != null ? workspace.GetDraft(active) : null;
+            draftPending = false;
             document = doc;
             current = null;
             rows = doc == null || active == null ? [] :
@@ -54,8 +56,9 @@ public partial class MainWindow
                 workspace.Save(active);
             }
             view = CollectionViewSource.GetDefaultView(rows);
-            view.Filter = item => ((ReviewRow)item).Matches(filter, Find.Text.Trim());
+            view.Filter = item => ((ReviewRow)item).Matches(filter, "");
             Lines.ItemsSource = view;
+            FindMatches();
             var media = active?.Media;
             int position = active?.Position ?? 0;
             Track.Reset(media?.Duration ?? 0, doc?.Waveform ?? [], rows);
@@ -87,6 +90,7 @@ public partial class MainWindow
         try
         {
             current = row;
+            ShowHitNumber();
             Inspector.Visibility = ShowIf(row != null);
             NoSelection.Visibility = ShowIf(row == null);
             Track.Select(row);
@@ -179,13 +183,11 @@ public partial class MainWindow
     private void FilterChanged(object sender, RoutedEventArgs e)
     {
         if (sender is RadioButton { Tag: string key }) filter = key;
-        if (Find == null || FindHint == null || ClearFind == null) return;
-        FindHint.Visibility = ShowIf(Find.Text.Length == 0);
-        ClearFind.Visibility = ShowIf(Find.Text.Length > 0);
         if (view == null || binding) return;
         var selected = current;
         view.Refresh();
         SelectRow(selected != null && view.Contains(selected) ? selected : view.Cast<ReviewRow>().FirstOrDefault());
+        FindMatches();
         RefreshCounts();
     }
 
@@ -200,7 +202,55 @@ public partial class MainWindow
         finally { following = false; }
     }
 
-    private void ClearSearch(object sender, RoutedEventArgs e) => Find.Clear();
+    private void SearchChanged(object sender, TextChangedEventArgs e) => FindMatches();
+
+    // Finding a word never moves the playhead. Only explicit navigation seeks.
+    private void FindMatches()
+    {
+        if (FindTools == null) return;
+        var query = Find.Text.Trim();
+        FindHint.Visibility = ShowIf(Find.Text.Length == 0);
+        FindTools.Visibility = ShowIf(Find.Text.Length != 0);
+        hits.Clear();
+        foreach (var row in rows)
+        {
+            bool match = query.Length != 0 && row.Matches(filter,query);
+            row.SetHit(match);
+            if (match) hits.Add(row);
+        }
+        PreviousHit.IsEnabled = NextHit.IsEnabled = hits.Count > 0;
+        ShowHitNumber();
+    }
+
+    private void ShowHitNumber()
+    {
+        if (FindCount == null || Find.Text.Length == 0) return;
+        int i = current?.SearchHit == true ? hits.IndexOf(current) : -1;
+        FindCount.Text = i >= 0 ? $"{i+1} / {hits.Count}" : $"{hits.Count} 处";
+        FindCount.Foreground = BrushAt(hits.Count == 0 ? "Amber" : "Accent");
+    }
+
+    private void GoToMatch(int direction)
+    {
+        if (hits.Count == 0) { Find.Focus(); return; }
+        int index = current?.Index ?? 0;
+        var row = direction > 0 ? hits.FirstOrDefault(r => r.Index > index) ?? hits[0]
+            : hits.LastOrDefault(r => r.Index < index) ?? hits[^1];
+        if (row == current)
+        {
+            playback?.Pause();
+            playback?.Seek(row.Value.Start);
+        }
+        SelectRow(row);
+    }
+
+    private void SearchForward(object sender, RoutedEventArgs e) => GoToMatch(1);
+    private void SearchBack(object sender, RoutedEventArgs e) => GoToMatch(-1);
+    private void ClearSearch(object sender, RoutedEventArgs e)
+    {
+        Find.Clear();
+        Find.Focus();
+    }
     private void ShowAll()
     {
         Find.Clear();
@@ -215,10 +265,9 @@ public partial class MainWindow
     private void Step(int direction)
     {
         if (view == null) return;
-        var list = view.Cast<ReviewRow>().ToList();
-        if (list.Count == 0) return;
-        int i = current == null ? -1 : list.IndexOf(current);
-        SelectRow(list[Math.Clamp(i + direction, 0, list.Count - 1)]);
+        if (Lines.Items.Count == 0) return;
+        int index = Math.Clamp(Lines.SelectedIndex + direction, 0, Lines.Items.Count - 1);
+        SelectRow((ReviewRow)Lines.Items[index]);
     }
 
     private void Previous(object sender, RoutedEventArgs e) => Step(-1);
@@ -241,13 +290,20 @@ public partial class MainWindow
     private void ChangeCue(Cue cue)
     {
         if (active == null || current == null || current.Value == cue) return;
+        bool wasDirty = current.Dirty;
+        bool timeChanged = current.Value.Start != cue.Start || current.Value.End != cue.End;
         current.Change(cue);
         if (!current.Dirty) current.Mark(active.Checked.Contains(current.Original.Identity));
         if (Dubbed.IsChecked == true) ShowPreview(false, cue.Start);
-        Track.Redraw();
-        RefreshLine();
-        UpdateControls();
-        Status.Text = Dirty ? "有未保存的校订    ·    Ctrl+S 保存到工作稿" : "工作稿未修改";
+        if (timeChanged || wasDirty != current.Dirty)
+        {
+            Track.Redraw();
+            RefreshLine();
+            UpdateControls();
+        }
+        if (Find.Text.Length > 0) FindMatches();
+        draftPending = true;
+        Status.Text = Dirty ? "正在编辑    ·    Ctrl+S 保存工作稿" : "工作稿未修改";
         draftTimer.Stop();
         draftTimer.Start();
     }
@@ -302,11 +358,16 @@ public partial class MainWindow
     private bool SaveDraft()
     {
         draftTimer.Stop();
-        if (active == null || document == null) return true;
+        if (active == null || document == null || !draftPending) return true;
         try
         {
-            if (Dirty) workspace.StoreDraft(active, new Draft(document.Revision, DraftCues));
-            else workspace.ClearDraft(active);
+            if (Dirty)
+            {
+                workspace.StoreDraft(active, new Draft(document.Revision, DraftCues));
+                Status.Text = "草稿已自动保留    ·    Ctrl+S 写入工作稿";
+            }
+            else if (active.HasDraft) workspace.ClearDraft(active);
+            draftPending = false;
             return true;
         }
         catch (Exception ex) { Warn("暂时无法保存草稿。请保持窗口打开。" + ex.Message); return false; }

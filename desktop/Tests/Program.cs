@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 using LibVLCSharp.Shared;
 using LectureDub;
 
-static class Program
+static partial class Program
 {
     private static void Require(bool value, string description)
     {
@@ -25,9 +25,21 @@ static class Program
             using var temp = new TestFolder();
             TestData(new Workspace(temp.Root));
             if (args.Length == 0) return 0;
+            if (args is ["--check-player",var playerRoot])
+            {
+                var folder = Path.GetFullPath(playerRoot);
+                Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH",null);
+                Core.Initialize(folder);
+                using var runtime = new LibVLC("--quiet","--no-metadata-network-access","--reset-plugins-cache");
+                var index = new FileInfo(Path.Combine(folder,"plugins","plugins.dat"));
+                Require(index.Exists && index.Length>0, $"indexed packaged LibVLC {runtime.Version}");
+                return 0;
+            }
             if (args is ["--measure", var install, var root, var request])
                 return Measure.Execute(install, root, request).GetAwaiter().GetResult();
-            if (args.Length != 3) throw new ArgumentException("Specify install folder, real completed job and output for layout captures.");
+            bool bench = args is ["--workbench", _, _, _];
+            if (bench) args = args[1..];
+            if (args.Length != 3) throw new ArgumentException("Specify install folder, real job and output for layout captures.");
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources = new ResourceDictionary
             {
@@ -37,7 +49,9 @@ static class Program
             {
                 try
                 {
-                    await TestReview(new Workspace(Path.Combine(temp.Root,"preview")),args[0],args[1],args[2]);
+                    var store = new Workspace(Path.Combine(temp.Root,"preview"));
+                    if (bench) await Workbench(store,args[0],args[1],args[2]);
+                    else await TestReview(store,args[0],args[1],args[2]);
                     app.Shutdown();
                 }
                 catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
@@ -69,6 +83,8 @@ static class Program
         var p = new Project { Input=Path.Combine(workspace.Root,"课 & 1.mp4"), Output=Path.Combine(workspace.Root,"job"),
             Media=new(6000,1280,720,"h264",null,0), State="running" };
         workspace.Save(p);
+        workspace.ClearDraft(p);
+        Require(!p.HasDraft && workspace.GetDraft(p)==null,"fresh workspace can close without a draft folder");
         workspace.StoreDraft(p,new Draft("revision",rows.Select(r => r.Value).ToArray()));
         var recovered = workspace.Load([]).Single();
         Require(recovered.State=="interrupted" && workspace.GetDraft(recovered)?.Cues[0].Text=="校订","crash recovery and draft persistence");
@@ -213,8 +229,12 @@ static class Program
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         win.UpdateLayout();
         Require(Math.Abs(win.Screen.ActualWidth-small)<1,"preview splitter restored");
+        var beforeSearch = win.PlayTime.Text;
         win.Find.Text="#2";
-        Require(win.Lines.Items.Count==1 && win.EnglishText.Text==doc.Lines[1].English, "jump by original index");
+        Require(win.Lines.Items.Count==doc.Lines.Length && win.PlayTime.Text==beforeSearch && win.FindCount.Text=="1 处",
+            "typing a query keeps context");
+        win.NextHit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(win.EnglishText.Text==doc.Lines[1].English && win.Lines.SelectedIndex==1,"jump by original index");
         win.Find.Clear();
         win.Lines.SelectedIndex=1;
         win.ToTime.Text = Format.Clock(doc.Lines[1].End - 10,true);
