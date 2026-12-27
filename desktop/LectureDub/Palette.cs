@@ -33,7 +33,6 @@ internal static class Palette
         ("Playhead", 0xFF9688, 0xDE453C),
         ("Key", 0x35353E, 0xEBEBF1),
         ("Match", 0x554322, 0xFAE393),
-        ("MatchInk", 0xFFF0BE, 0x372609),
     ];
 
     public static bool IsLight { get; private set; }

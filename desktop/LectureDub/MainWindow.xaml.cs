@@ -196,7 +196,7 @@ public partial class MainWindow : Window
         {
             "conflict" or "cache" => ("重新载入", Reload),
             "dependency" or "device" or "gpu_memory" => ("检查引擎", EnvironmentMenu),
-            "input" when active != null && !File.Exists(active.Input) &&
+            "input" or "preview" when active != null && !File.Exists(active.Input) &&
                 File.Exists(Path.Combine(active.Output, "job.json")) => ("定位原片", Relink),
             "input" => ("生成设置", Configure),
             "disk_full" or "permission" or "io" => ("任务目录", Reveal),

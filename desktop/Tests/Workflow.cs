@@ -258,6 +258,16 @@ static partial class Program
             Require(Convert.ToHexStringLower(SHA256.HashData(stream)) == file.Value.GetString(), "verified " + file.Name);
         }
         await Wait(() => win.Projects.IsEnabled, "completed dialog released");
+        // Only the transient catalog entry changes. Leave the media itself untouched.
+        var catalogEntry = (Project)win.Projects.SelectedItem;
+        catalogEntry.Input = Path.Combine(store.Root, "moved.mp4");
+        win.Original.IsChecked = true;
+        Require(win.RecoveryButton.IsVisible && win.RecoveryButton.Content?.ToString() == "定位原片" &&
+            win.ExportButton.IsEnabled, "missing source offers relink without discarding verified output");
+        catalogEntry.Input = path;
+        win.Dubbed.IsChecked = true;
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && mediaPlayer.VoutCount > 0,
+            "verified video still previews after a missing source");
         win.Close();
         Require((await engine.Open(completed)).Revision == original.Revision, "source job untouched");
     }

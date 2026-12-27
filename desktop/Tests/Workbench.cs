@@ -50,7 +50,7 @@ static partial class Program
                 return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
             }
             foreach (var pair in new[] { ("Text", "Panel"), ("Sub", "Panel"), ("Muted", "Selection"), ("Accent", "Selection"),
-                ("Amber", "Caution"), ("White", "Brand"), ("MatchInk", "Match"), ("Sub", "Clip") })
+                ("Amber", "Caution"), ("White", "Brand"), ("Sub", "Match"), ("Text", "Match"), ("Sub", "Clip") })
                 Require(Contrast(pair.Item1, pair.Item2) >= 4.5, $"text contrast {pair} light={light}");
             Require(Contrast("Wave", "Rail") >= 3 && Contrast("Playhead", "Rail") >= 3 &&
                 Contrast("ActiveLine", "Selection") >= 3, $"timeline contrast light={light}");
@@ -237,6 +237,17 @@ static partial class Program
         }
         Require(SelectionVisible(), "large selected sentence remains visible after shrinking");
         await Picture("minimum");
+        var sourceLine = (ReviewRow)win.Lines.SelectedItem;
+        var visual = Child<SentenceView>((ListBoxItem)win.Lines.ItemContainerGenerator.ContainerFromItem(sourceLine))!;
+        double beforeHit = visual.ActualHeight;
+        win.Find.Text = string.IsNullOrWhiteSpace(sourceLine.English) ? sourceLine.Chinese : sourceLine.English;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        var marks = VisualTreeHelper.GetDrawing(visual).Children.OfType<GeometryDrawing>()
+            .Where(g => g.Brush == win.FindResource("Match")).Select(g => g.Bounds.Top).Distinct().Count();
+        Record("highlight_lines", marks);
+        Require(marks > 0 && visual.ActualHeight == beforeHit, "highlights preserve wrapped line layout");
+        await Picture("wrap");
+        win.Find.Clear();
         win.TranscriptWidth.Width = split;
         win.Width = 1480; win.Height = 960;
         await ChooseSize(16);

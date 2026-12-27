@@ -1,8 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
-using System.Windows.Media;
 using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.TextFormatting;
 
 namespace LectureDub;
 
@@ -12,17 +13,27 @@ internal sealed class SentenceView : FrameworkElement
 {
     private readonly Typeface body = App.Face("Body");
     private readonly Typeface mono = App.Face("Mono");
-    private FormattedText? en, zh;
-    private double width;
+    private readonly List<(TextLine Line, Point Origin, string Text, int Start)> lines = [];
+    private TextFormatter? formatter;
+    private double width, height;
     private bool stacked;
     private double TextLeft => stacked ? 20 : 100;
 
-    public SentenceView() => DataContextChanged += (_, e) =>
+    public SentenceView()
     {
-        if (e.OldValue is ReviewRow old) old.PropertyChanged -= Changed;
-        if (e.NewValue is ReviewRow next) next.PropertyChanged += Changed;
-        ResetText();
-    };
+        DataContextChanged += (_, e) =>
+        {
+            if (e.OldValue is ReviewRow old) old.PropertyChanged -= Changed;
+            if (e.NewValue is ReviewRow next) next.PropertyChanged += Changed;
+            ResetText();
+        };
+        Unloaded += (_, _) =>
+        {
+            ResetText();
+            formatter?.Dispose();
+            formatter = null;
+        };
+    }
 
     private void Changed(object? sender, PropertyChangedEventArgs e)
     {
@@ -33,13 +44,12 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.Property == TextElement.FontSizeProperty) ResetText();
-        if (e.Property == TextElement.ForegroundProperty) InvalidateVisual();
+        if (e.Property == TextElement.FontSizeProperty || e.Property == TextElement.ForegroundProperty) ResetText();
     }
 
     private void ResetText()
     {
-        en = zh = null;
+        ReleaseLines();
         InvalidateMeasure();
         InvalidateVisual();
     }
@@ -53,47 +63,87 @@ internal sealed class SentenceView : FrameworkElement
 
     internal static double Leading(double size) => Math.Ceiling(size * 1.55);
 
+    private void ReleaseLines()
+    {
+        foreach (var item in lines) item.Line.Dispose();
+        lines.Clear();
+    }
+
     protected override Size MeasureOverride(Size available)
     {
         if (DataContext is not ReviewRow row || !double.IsFinite(available.Width)) return new Size();
-        if (en == null || zh == null || available.Width != width)
+        if (lines.Count == 0 || width != available.Width)
         {
+            ReleaseLines();
             width = available.Width;
             double size = TextElement.GetFontSize(this);
-            en = Text(row.English, body, size - 2, "Sub");
-            zh = Text(row.Chinese, body, size, "Text");
-            en.LineHeight = Leading(size - 2);
-            zh.LineHeight = Leading(size);
-            // A side column costs too many characters on a narrow reading pane.
+            // Stack the time and number above the text if fewer than 17 ideographs would fit.
             stacked = width - 118 < 17 * size;
-            en.MaxTextWidth = zh.MaxTextWidth = Math.Max(1, width - TextLeft - 18);
+            height = stacked ? 31 : 12;
+            Format(row.English, size - 2, Color("Sub"));
+            height += 4;
+            Format(row.Chinese, size, Color("Text"));
+            // An empty translation still needs room for its timestamp and review status.
+            height = Math.Max(Math.Ceiling(height) + 13, stacked ? 48 : Leading(size - 2) + 50);
         }
-        return new Size(width, Math.Ceiling(en.Height + zh.Height) + (stacked ? 48 : 29));
+        return new Size(width, height);
     }
 
-    private void DrawLine(DrawingContext dc, FormattedText line, string text, Brush color, string? query, double top)
+    private void Format(string text, double size, Brush brush)
     {
-        line.SetForegroundBrush(color);
-        if (!string.IsNullOrEmpty(query))
+        formatter ??= TextFormatter.Create(TextFormattingMode.Ideal);
+        var run = new Ink(body, size, brush) { PixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip };
+        var source = new Caption(text, run) { PixelsPerDip = run.PixelsPerDip };
+        var paragraph = new Paragraph(run);
+        for (int start = 0; start < text.Length;)
         {
-            int pos = 0;
-            while ((pos = text.IndexOf(query, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
-            {
-                var shape = line.BuildHighlightGeometry(new Point(TextLeft, top), pos, query.Length);
-                if (shape != null) dc.DrawGeometry(Color("Match"), null, shape);
-                line.SetForegroundBrush(Color("MatchInk"), pos, query.Length);
-                pos += query.Length;
-            }
+            using var previous = start == 0 ? null : lines[^1].Line.GetTextLineBreak();
+            var line = formatter.FormatLine(source, start, Math.Max(1, width - TextLeft - 18), paragraph, previous);
+            lines.Add((line, new Point(TextLeft, height), text, start));
+            height += line.Height;
+            start += line.Length;
         }
-        dc.DrawText(line, new Point(TextLeft, top));
+    }
+
+    private sealed class Caption(string text, Ink run) : TextSource
+    {
+        public override TextRun GetTextRun(int index) => index < text.Length
+            ? new TextCharacters(text, index, text.Length - index, run) : new TextEndOfParagraph(1);
+        public override TextSpan<CultureSpecificCharacterBufferRange> GetPrecedingText(int limit) =>
+            new(limit, new CultureSpecificCharacterBufferRange(run.CultureInfo, new CharacterBufferRange(text, 0, limit)));
+        public override int GetTextEffectCharacterIndexFromTextSourceCharacterIndex(int index) => index;
+    }
+
+    private sealed class Ink(Typeface face, double size, Brush brush) : TextRunProperties
+    {
+        public override Typeface Typeface => face;
+        public override double FontRenderingEmSize => size;
+        public override double FontHintingEmSize => size;
+        public override Brush ForegroundBrush => brush;
+        public override Brush? BackgroundBrush => null;
+        public override CultureInfo CultureInfo => CultureInfo.CurrentUICulture;
+        public override TextDecorationCollection? TextDecorations => null;
+        public override TextEffectCollection? TextEffects => null;
+    }
+
+    private sealed class Paragraph(Ink ink) : TextParagraphProperties
+    {
+        public override TextRunProperties DefaultTextRunProperties => ink;
+        public override double LineHeight => Leading(ink.FontRenderingEmSize);
+        public override FlowDirection FlowDirection => FlowDirection.LeftToRight;
+        public override TextAlignment TextAlignment => TextAlignment.Left;
+        public override TextWrapping TextWrapping => TextWrapping.Wrap;
+        public override TextMarkerProperties? TextMarkerProperties => null;
+        public override bool FirstLineInParagraph => true;
+        public override double Indent => 0;
     }
 
     protected override void OnRender(DrawingContext dc)
     {
-        if (DataContext is not ReviewRow row || en == null || zh == null) return;
+        if (DataContext is not ReviewRow row) return;
         dc.DrawText(Text(row.Time, mono, 12, "Sub"), new Point(20, stacked ? 11 : 16));
         var number = Text("#" + row.Number, mono, 12, "Muted");
-        double numberX = stacked ? 96 : 20, badgeY = stacked ? 11 : 20 + en.LineHeight;
+        double numberX = stacked ? 96 : 20, badgeY = stacked ? 11 : 20 + Leading(TextElement.GetFontSize(this) - 2);
         dc.DrawText(number, new Point(numberX, badgeY));
         if (row.Badge is { Length: > 0 } badge)
         {
@@ -104,8 +154,31 @@ internal sealed class SentenceView : FrameworkElement
             var point = stacked || x + label.Width <= TextLeft - 2 ? new Point(x, badgeY - 1) : new Point(20, badgeY + 12);
             dc.DrawText(label, point);
         }
-        double top = stacked ? 31 : 12;
-        DrawLine(dc, en, row.English, Color("Sub"), row.Query, top);
-        DrawLine(dc, zh, row.Chinese, Color("Text"), row.Query, top + 4 + en.Height);
+        // A hit can span a soft wrap. Locate it once, then ask each participating
+        // line for the exact glyph bounds without changing kerning or line breaks.
+        int match = -1;
+        var query = row.Query;
+        var highlight = query == null ? null : Color("Match");
+        foreach (var (line, origin, text, start) in lines)
+        {
+            if (!string.IsNullOrEmpty(query))
+            {
+                if (start == 0) match = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+                int limit = Math.Min(start + line.Length, text.Length);
+                while (match >= 0 && match < limit)
+                {
+                    int first = Math.Max(match, start), end = match + query.Length;
+                    foreach (var box in line.GetTextBounds(first, Math.Min(end, limit) - first))
+                    {
+                        var rect = box.Rectangle;
+                        rect.Offset((Vector)origin);
+                        dc.DrawRoundedRectangle(highlight, null, rect, 2, 2);
+                    }
+                    if (end > limit) break;
+                    match = text.IndexOf(query, end, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            line.Draw(dc, origin, InvertAxes.None);
+        }
     }
 }

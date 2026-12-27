@@ -80,7 +80,7 @@ public partial class MainWindow
                 {
                     Video.Visibility = Visibility.Hidden;
                     PlayerInfo.Text = message;
-                    Warn(message);
+                    Warn(message, Original.IsChecked == true ? "preview" : null);
                 };
                 playback.PlayingChanged += playing => PlayButton.Content = FindResource(playing ? "Icon.Pause" : "Icon.Play");
                 playback.LoopChanged += enabled =>
