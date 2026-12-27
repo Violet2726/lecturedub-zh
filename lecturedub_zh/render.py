@@ -291,7 +291,8 @@ def align(job: Job):
     tag = job.cache / "alignment.json"
     last = read(tag, {})
     if last.get("key") != mix_key or not valid(job.cache / "mandarin.wav", last.get("file")):
-        write(tag, dict(key=mix_key, file=_timeline(job, aligned)))
+        last = dict(key=mix_key, file=_timeline(job, aligned))
+        write(tag, last)
     flags = [r["index"] for r in report if r["notes"]]
     metrics = dict(video_ms=job.duration, count=len(items), review=flags, lines=report)
     write(job.run / "review.json", metrics)
@@ -299,6 +300,7 @@ def align(job: Job):
         summary=f"新对齐 {len(generated)}/{len(items)} 条，建议复核 {len(flags)} 条",
         generated=len(generated),
         generated_lines=generated,
+        preview=digest(metrics, last["file"]),
         shortened_pauses={
             r["index"]: r["pause_removed_ms"] for r in report if r["pause_removed_ms"]
         },

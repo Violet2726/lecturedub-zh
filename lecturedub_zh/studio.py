@@ -27,15 +27,17 @@ from .common import (
     ff,
     notify,
     read,
+    reading_fingerprint,
     sha,
     source_info,
     valid,
     write,
 )
+from .language import read_overrides, spoken
 from .offline import deny_ip, local_environment, exclusive
 from .paths import local_path
 from .review import _draft, _source_timing, checked_report
-from .subtitles import Cue, overlaps, parse_srt, read_srt, srt
+from .subtitles import Cue, has_text, overlaps, parse_srt, read_srt, srt
 
 
 def latest(folder: Path) -> Job:
@@ -54,7 +56,11 @@ def latest(folder: Path) -> Job:
 
 
 def revision(job: Job):
-    return digest(job.cfg["sha256"], *(sha(p) if p.is_file() else None for p in (job.en, job.zh)))
+    return digest(
+        job.cfg["sha256"],
+        reading_fingerprint(job.path),
+        *(sha(p) if p.is_file() else None for p in (job.en, job.zh)),
+    )
 
 
 def require_revision(job, expected):
@@ -86,13 +92,44 @@ def save(job: Job, request):
         raise DubError("字幕条目不完整，请检查换行。")
     if normalized == original:
         return
+    commit_edit(job, path, srt(normalized), before)
+
+
+def save_spoken(job, request):
+    before = request["revision"]
+    require_revision(job, before)
+    cues = read_srt(job.zh, job.duration)
+    index = request["index"]
+    if type(index) is not int or not 1 <= index <= len(cues):
+        raise DubError("指定读稿的位置已变化，请重载工作稿。", kind="conflict")
+    cue = cues[index - 1]
+    edits = read_overrides(job)
+    script = request["spoken"].strip()
+    if not script or script == spoken(cue.text, job.cfg.get("readings")):
+        if cue not in edits:
+            return
+        del edits[cue]
+    else:
+        if not script.isprintable() or not has_text(script):
+            raise DubError("请输入一行可读文字。")
+        if edits.get(cue) == script:
+            return
+        edits[cue] = script
+    data = [dict(**key.json(), spoken=value) for key, value in edits.items()]
+    commit_edit(
+        job, job.path / "spoken.json", json.dumps(data, ensure_ascii=False, indent=2) + "\n", before
+    )
+
+
+def commit_edit(job, path, data, before):
     with atomic(path) as tmp:
-        tmp.write_bytes(srt(normalized).encode("utf-8"))
+        tmp.write_bytes(data.encode("utf-8"))
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = job.path / "edits" / f"{stamp}-{path.name}"
         backup.parent.mkdir(exist_ok=True)
-        with backup.open("xb") as f:
-            f.write(path.read_bytes())
+        if path.exists():
+            with backup.open("xb") as f:
+                f.write(path.read_bytes())
         require_revision(job, before)
 
 
@@ -126,22 +163,29 @@ def snapshot(job):
     report = None
     if en and zh:
         stage = "edited"
-        if status == "complete":
+        script_matches = job.cfg.get("spoken_sha256") == reading_fingerprint(job.path)
+        source_matches = read(job.run / "asr.json", {}).get("english_sha256") == sha(job.en)
+        text_matches = read(job.run / "translate.json", {}).get("chinese_sha256") == sha(job.zh)
+        current = source_matches and text_matches and script_matches
+        if status == "complete" and current:
             try:
                 report = checked_report(job.path)
                 stage = "mux"
             except DubError as exc:
                 warning = str(exc)
-        source_matches = read(job.run / "asr.json", {}).get("english_sha256") == sha(job.en)
-        text_matches = read(job.run / "translate.json", {}).get("chinese_sha256") == sha(job.zh)
-        if status == "paused" and source_matches and text_matches:
+        if status == "paused" and current:
             stop = job.cfg.get("stop_after")
             if stop == "translate":
                 stage = "translate"
             if stop == "align":
                 report = read(job.run / "review.json", {})
-                alignment = read(job.cache / "alignment.json", {})
-                if report.get("lines") and valid(job.cache / "mandarin.wav", alignment.get("file")):
+                audio = read(job.cache / "alignment.json", {}).get("file")
+                proof = read(job.run / "align.json", {}).get("preview")
+                if (
+                    report.get("lines")
+                    and proof == digest(report, audio)
+                    and valid(job.cache / "mandarin.wav", audio)
+                ):
                     stage = "align"
                 else:
                     warning, report = "配音预览不完整，请重新生成。", None
@@ -156,9 +200,11 @@ def snapshot(job):
         for c in initial
         if isinstance(c, dict) and {"start", "end", "text"} <= c.keys()
     }
+    overrides = read_overrides(job)
     lines = (report or {}).get("lines", [])
     for row, indices in zip(lines, overlaps(zh if lines else [], en), strict=True):
         row["sources"] = list(indices)
+        row["custom_spoken"] = Cue(row["start"], row["end"], row["chinese"]) in overrides
         row["manual"] = (
             bool(baseline) and (row["start"], row["end"], row["chinese"]) not in baseline
         )
@@ -268,7 +314,7 @@ def health(verify):
         gpu.close()
     missing, models = [], []
     for entry in read(CODE / "assets.lock.json"):
-        if entry["group"] != "models":
+        if entry["group"] not in {"models", "fonts"}:
             continue
         name = entry["path"]
         path = ROOT / name
@@ -279,7 +325,7 @@ def health(verify):
             and sha(path) != entry["sha256"]
         ):
             missing.append(name)
-        elif entry["size"] > 10_000_000:
+        elif entry["group"] == "models" and entry["size"] > 10_000_000:
             models.append(path.name)
     from .common import TOOLS
 
@@ -379,6 +425,9 @@ def dispatch(request):
     with exclusive(job.cache / "edit.lock"):
         if op == "save":
             save(job, request)
+            return snapshot(job)
+        if op == "spoken":
+            save_spoken(job, request)
             return snapshot(job)
         if op == "deliver":
             return deliver(job, request)

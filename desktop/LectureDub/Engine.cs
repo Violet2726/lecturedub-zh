@@ -44,7 +44,9 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         foreach (var name in env.Keys.Where(k =>
             k.StartsWith("PYTHON", StringComparison.OrdinalIgnoreCase) ||
             k.StartsWith("LECTUREDUB_", StringComparison.OrdinalIgnoreCase) ||
-            k.StartsWith("CUDA_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            k.StartsWith("LLAMA_", StringComparison.OrdinalIgnoreCase) ||
+            k.StartsWith("GGML_", StringComparison.OrdinalIgnoreCase) ||
+            k.StartsWith("CUDA_", StringComparison.OrdinalIgnoreCase) && k != "CUDA_VISIBLE_DEVICES").ToArray())
             env.Remove(name);
         env["PYTHONPATH"] = Path.Combine(workspace.Runtime, "packages");
         env["LECTUREDUB_ZH_HOME"] = workspace.Runtime;
@@ -128,8 +130,14 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
     public Task<Document> Save(Project project, string revision, string track, Cue[] cues) =>
         Request<Document>(new { op = "save", project.Output, revision, track, cues });
 
-    public Task<Document> Run(Project project, IProgress<EngineEvent> progress, CancellationToken token) =>
-        Request<Document>(new { op = "run", project.Input, project.Output, project.Options, project.Stop }, progress, token);
+    public Task<Document> Run(Project project, IProgress<EngineEvent> progress, CancellationToken token)
+    {
+        var opts = project.Options;
+        string?[] paths = [project.Input,project.Output,opts.English,opts.Chinese,opts.Reference,opts.Glossary];
+        if (paths.Any(path => path != null && !Workspace.IsLocal(path)))
+            throw new EngineException("input","任务的素材和参考文件必须在本机磁盘上。");
+        return Request<Document>(new { op = "run", project.Input, project.Output, project.Options, project.Stop }, progress, token);
+    }
 }
 
 /// <summary>Attach before sending the request. Windows owns cleanup even if the UI is terminated.</summary>

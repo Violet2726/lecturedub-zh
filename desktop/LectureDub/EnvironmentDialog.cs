@@ -18,6 +18,7 @@ internal sealed class EnvironmentDialog : Dialogs
     private Process? installer;
     private bool cancelled;
     public string Storage { get; private set; }
+    public Health? Verified { get; private set; }
 
     public EnvironmentDialog(Engine engine, Workspace workspace, Health? status, string storage, bool available)
         : base("本地引擎与存储", "完成",645)
@@ -151,6 +152,7 @@ internal sealed class EnvironmentDialog : Dialogs
             }
             message.Text = "正在核对模型与运行库摘要…";
             var result = await engine.Request<Health>(new { op="health", verify=true });
+            Verified = result;
             ShowHealth(result);
             if (result.Missing.Length == 0) message.Text="已核对模型和关键运行库，资源完整。";
         }

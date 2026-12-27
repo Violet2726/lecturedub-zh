@@ -358,7 +358,14 @@
                                             <Grid Margin="0,7,0,3">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                                <TextBlock Text="读稿" Style="{StaticResource Small}" VerticalAlignment="Top" Margin="0,2"/>
+                                                <Button x:Name="ReadingButton" Style="{StaticResource Flat}" VerticalAlignment="Top"
+                                                    HorizontalAlignment="Left" Margin="-5,-4,0,0" Height="27" MinHeight="27" Padding="4,0" Foreground="{StaticResource Accent}"
+                                                    ToolTip="只改本句读法，保留画面字幕   Ctrl+R" Click="EditSpoken" AutomationProperties.Name="修订本句朗读稿">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock x:Name="ReadTitle" Text="读稿" FontSize="12"/>
+                                                        <TextBlock Text="&#xE70F;" Style="{StaticResource Glyph}" FontSize="10" Margin="3,1,0,0"/>
+                                                    </StackPanel>
+                                                </Button>
                                                 <TextBlock x:Name="Spoken" Grid.Column="1" FontSize="13" Foreground="{StaticResource Sub}" TextWrapping="Wrap" LineHeight="20"/>
                                                 <TextBlock Text="回听" Grid.Row="1" Style="{StaticResource Small}" VerticalAlignment="Top" Margin="0,5,0,1"/>
                                                 <TextBlock x:Name="Heard" Grid.Row="1" Grid.Column="1" FontSize="13" Margin="0,3,0,0" TextWrapping="Wrap" Foreground="{StaticResource Sub}" LineHeight="20"/>

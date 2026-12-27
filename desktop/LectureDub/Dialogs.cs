@@ -150,6 +150,35 @@ internal class Dialogs : Window
         return button;
     }
 
+    internal static string? Reading(Window owner, Line line)
+    {
+        var d = new Dialogs($"第 {line.Index} 句的读法","保存读稿",590) { Owner=owner };
+        d.Add("画面字幕","Muted",13);
+        d.Add(line.Chinese,"Text",16);
+        d.Section("指定朗读稿");
+        var edit = new TextBox
+        {
+            Text=line.Spoken, TextWrapping=TextWrapping.Wrap, MinHeight=85, MaxHeight=185,
+            FontSize=16, VerticalScrollBarVisibility=ScrollBarVisibility.Auto
+        };
+        AutomationProperties.SetName(edit,"指定朗读稿");
+        d.Body.Children.Add(edit);
+        d.Add("按实际希望听到的读音填写，例如把变量 x 写成“艾克斯”。只影响当前文字和时段的配音，不更改字幕。","Muted",13);
+        if (line.CustomSpoken)
+        {
+            var reset = d.ActionButton("恢复自动读稿","Flat");
+            d.Actions.Children.Insert(0,reset);
+            reset.Click += (_,_) => { edit.Text = ""; d.DialogResult=true; };
+        }
+        d.Accept.Click += (_,_) =>
+        {
+            if (string.IsNullOrWhiteSpace(edit.Text)) { d.ShowError("请填写要朗读的文字。"); return; }
+            d.DialogResult=true;
+        };
+        d.Loaded += (_,_) => edit.Focus();
+        return d.ShowDialog()==true ? edit.Text.Trim() : null;
+    }
+
     internal static bool English(Window owner, Cue[] cues, int[] indices)
     {
         var d = new Dialogs("修订英文原稿", "保存原稿", 620) { Owner=owner };
@@ -250,7 +279,7 @@ internal class Dialogs : Window
         foreach (var (keys,action) in new[]
         {
             ("Ctrl + O","导入媒体"), ("Ctrl + F","搜索双语、读稿、回听或 #句号"),
-            ("F2","编辑当前译文"), ("F4","下一处待复核"),
+            ("F2","编辑当前译文"), ("Ctrl + R","修订本句朗读稿"), ("F4","下一处待复核"),
             ("Alt + ↑  /  ↓","上一句或下一句"), ("空格","播放或暂停"), ("L","循环当前句"),
             ("Ctrl + 1  /  2","听原声或配音"), ("↑  /  ↓","在时间框调整 100 毫秒，按住 Shift 调整 10 毫秒"),
             ("Ctrl + Enter","核对并继续"), ("Ctrl + S","保存工作稿"), ("Ctrl + E","导出成片"),

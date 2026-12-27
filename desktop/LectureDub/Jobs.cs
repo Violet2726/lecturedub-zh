@@ -9,6 +9,7 @@ namespace LectureDub;
 public partial class MainWindow
 {
     private readonly List<Project> queue = [];
+    private bool exitPending;
     private readonly Stopwatch elapsed = new();
     private CancellationTokenSource? stopSource;
     private string? runningStage;
@@ -25,7 +26,7 @@ public partial class MainWindow
         if (active is not { IsRunning: false } p || !Ready) return;
         if (queue.Remove(p))
         {
-            p.State = document?.Stage ?? "ready";
+            p.State = p.BeforeQueue;
             workspace.Save(p);
             Status.Text = "已取消排队。";
             return;
@@ -39,6 +40,7 @@ public partial class MainWindow
         if (project.IsBusy) return;
         project.Stop = stop;
         project.Error = project.ErrorKind = null;
+        project.BeforeQueue = project.State;
         project.State = "queued";
         workspace.Save(project);
         queue.Add(project);
@@ -149,6 +151,12 @@ public partial class MainWindow
                 Status.Text = project.State == "interrupted" ? "任务可继续" : "生成未完成。请查看任务详情。";
             }
             running = null;
+            if (exitPending)
+            {
+                exitPending = false;
+                Close();
+                if (closing) return;
+            }
             RunCard.Visibility = Visibility.Collapsed;
             UpdateControls();
         }
@@ -199,7 +207,7 @@ public partial class MainWindow
             preferences = preferences with { Storage = panel.Storage };
             workspace.Settings = preferences;
         }
-        await RefreshHealth(false);
+        await RefreshHealth(panel.Verified ?? health);
         if (Ready && active == null && projects.Count > 0) await SelectProject(projects[0]);
     });
 }

@@ -153,6 +153,7 @@ public partial class MainWindow
                 case Key.E when ExportButton.IsEnabled: Export(sender, e); break;
                 case Key.F: Find.Focus(); Find.SelectAll(); break;
                 case Key.Enter when Editable: Mark(sender,e); break;
+                case Key.R when Editable: EditSpoken(sender,e); break;
                 case Key.D1: Segment(false); break;
                 case Key.D2: Segment(true); break;
                 default: return;

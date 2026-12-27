@@ -46,7 +46,7 @@ public partial class MainWindow
                         Warn("外部稿件已变化。已将本地草稿另存，未覆盖任一版本。 " + copy);
                     }
                 }
-                if (!string.IsNullOrEmpty(doc.Warning) && doc.Stage != "edited") Warn(doc.Warning);
+                if (!string.IsNullOrEmpty(doc.Warning)) Warn(doc.Warning);
                 workspace.Save(active);
             }
             view = CollectionViewSource.GetDefaultView(rows);
@@ -62,7 +62,11 @@ public partial class MainWindow
                 if (i < 0) i = rows.FindIndex(r => r.Value.Start >= position);
                 var row = i >= 0 && view.Contains(rows[i]) ? rows[i] : view.Cast<ReviewRow>().FirstOrDefault();
                 Lines.SelectedItem = row;
-                if (row != null) Lines.ScrollIntoView(row);
+                if (row != null)
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (Lines.SelectedItem == row) Lines.ScrollIntoView(row);
+                    }, System.Windows.Threading.DispatcherPriority.Loaded);
                 SetEditor(row);
                 if (doc != null) ShowPreview(CanHear, row?.Value.Start ?? position);
             }
@@ -121,9 +125,15 @@ public partial class MainWindow
         var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
         EvidenceText.Text = row.Dirty ? "" : string.Join("\n", evidence.Concat(other));
         EvidenceBox.Visibility = ShowIf(EvidenceText.Text.Length > 0);
+        ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定" : "读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
+        if (line.CustomSpoken && row.Dirty)
+        {
+            LineWarning.Text = "原句的指定读稿会单独保留。文字或时间改变后，请重新确认读法。";
+            LineWarning.Visibility = Visibility.Visible;
+        }
+        else LineWarning.Visibility = Visibility.Collapsed;
         Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "生成配音后显示";
-        LineWarning.Visibility = Visibility.Collapsed;
     }
 
     private void SelectLine(object sender, SelectionChangedEventArgs e)
@@ -180,8 +190,8 @@ public partial class MainWindow
         following = follow;
         try
         {
-            Lines.SelectedItem = row;
-            if (row != null) Lines.ScrollIntoView(row);
+            if (row != null && row == Lines.SelectedItem) Lines.ScrollIntoView(row);
+            else Lines.SelectedItem = row;
         }
         finally { following = false; }
     }
@@ -330,6 +340,23 @@ public partial class MainWindow
         active.State = doc.Stage;
         Bind(doc);
         Status.Text = "英文稿已保存。更新时自动重译相关语段，人工校订将保留。";
+    });
+
+    private async void EditSpoken(object sender, RoutedEventArgs e) => await Guard(async () =>
+    {
+        if (active == null || document == null || current == null || !await SaveChanges() || current == null) return;
+        var reading = Dialogs.Reading(this, current.Original);
+        if (reading == null || reading == current.Original.Spoken) return;
+        active.Position = current.Value.Start;
+        var doc = await engine.Request<Document>(new
+        {
+            op = "spoken", active.Output, document.Revision, current.Index, spoken = reading
+        });
+        active.State = doc.Stage;
+        active.Error = null;
+        Warn(null);
+        Bind(doc);
+        Status.Text = "已保存本句读法，画面字幕保持不变。更新成片后可回听。";
     });
 
     private async void Mark(object sender, RoutedEventArgs e) => await Guard(async () =>

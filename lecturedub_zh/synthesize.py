@@ -7,7 +7,7 @@ import re
 import time
 
 from .common import SR, DubError, Job, atomic, digest, progress, read, record, valid, write
-from .language import spoken
+from .language import read_overrides, spoken
 from .subtitles import read_srt
 from .translate import units
 from .voxcpm import VoxCPM
@@ -40,8 +40,9 @@ def make_plan(job):
     identity = read(job.cache / "reference.json")["file"]["sha256"]
     cues = read_srt(job.zh, job.duration)
     rows = []
+    overrides = read_overrides(job)
     for idx, cue in enumerate(cues):
-        line = spoken(cue.text, job.cfg.get("readings"))
+        line = overrides.get(cue) or spoken(cue.text, job.cfg.get("readings"))
         if not units(line):
             raise DubError(f"字幕第 {idx + 1} 条没有可朗读的中英文或数字。")
         key = digest(VERSION, identity, line)

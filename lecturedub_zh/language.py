@@ -98,6 +98,41 @@ def spoken(text, readings=None):
     return text
 
 
+def read_overrides(job):
+    """A custom delivery belongs to this exact caption, never to an ordinal."""
+    from .common import read
+    from .subtitles import Cue, has_text
+
+    path = job.path / "spoken.json"
+    if not path.exists():
+        return {}
+    data = read(path)
+    edits = {}
+    if not isinstance(data, list):
+        raise DubError("spoken.json 无法读取，请先核对指定读稿。", kind="conflict")
+    for row in data:
+        try:
+            cue = Cue(row["start"], row["end"], row["text"])
+            script = row["spoken"]
+            if not (
+                type(cue.start) is int
+                and type(cue.end) is int
+                and 0 <= cue.start < cue.end <= job.duration
+                and isinstance(cue.text, str)
+                and isinstance(script, str)
+                and script.isprintable()
+                and has_text(script)
+                and cue not in edits
+            ):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DubError(
+                "spoken.json 中的指定读稿无效或重复，请核对原文件。", kind="conflict"
+            ) from exc
+        edits[cue] = script
+    return edits
+
+
 def reading_notes(text, script, transcript=""):
     """Leave ambiguous homophones for the editor. A new seed cannot disambiguate them."""
     notes = []

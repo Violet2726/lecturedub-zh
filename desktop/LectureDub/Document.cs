@@ -52,7 +52,7 @@ internal sealed record Listen(string? Transcript, bool Suspect, bool Limit);
 
 internal sealed record Line(int Index, int Start, int End, string English, string Chinese, string Spoken,
     int[] Sources, string[] Notes, Evidence[] TranslationChecks, Listen Qc, double? Speed,
-    int? SpeechEnd, int? RawMs, int? FittedMs, int? Take, string Identity, bool Manual);
+    int? SpeechEnd, int? RawMs, int? FittedMs, int? Take, string Identity, bool Manual, bool CustomSpoken = false);
 
 internal sealed record Metric(string Stage, string? Summary, double Seconds, double? PeakMib,
     int? Generated, int? Total, bool? Cached);

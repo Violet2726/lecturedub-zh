@@ -49,6 +49,7 @@ internal sealed class Project : Observable
         }
     }
 
+    [JsonIgnore] public string BeforeQueue { get; set; } = "ready";
     [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(Input);
     [JsonIgnore] public bool IsRunning => State is "running" or "stopping";
     [JsonIgnore] public bool IsBusy => IsRunning || State == "queued";

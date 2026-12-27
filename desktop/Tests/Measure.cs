@@ -9,7 +9,7 @@ internal sealed class Measure : IProgress<EngineEvent>
 {
     private sealed record Scenario(string Input, string Output, Options Options, string? Stop,
         string? CancelStage, int CancelAfter, string? Delivery, string? ReplaceEnglish,
-        int? EditLine, string? Text, int? ShiftEndMs);
+        int? EditLine, string? Text, int? ShiftEndMs, string? Spoken);
 
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private readonly CancellationTokenSource cancel = new();
@@ -46,7 +46,8 @@ internal sealed class Measure : IProgress<EngineEvent>
             var original = cues[index - 1];
             cues[index - 1] = original with { Text=request.ReplaceEnglish ?? request.Text ?? original.Text,
                 End=original.End + (request.ShiftEndMs ?? 0) };
-            var next = await engine.Save(project,doc.Revision,track,cues);
+            var next = request.Spoken == null ? await engine.Save(project,doc.Revision,track,cues) :
+                await engine.Request<Document>(new {op="spoken",project.Output,doc.Revision,index,request.Spoken});
             if (next.Stage=="mux" || next.Revision==doc.Revision) throw new InvalidDataException("Edited revision not marked stale.");
             Console.WriteLine($"Edited {track} {index}, stale media blocked");
         }

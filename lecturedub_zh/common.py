@@ -124,6 +124,13 @@ def write(path: Path, obj):
     write_text(path, json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
+def reading_fingerprint(folder):
+    path = folder / "spoken.json"
+    if path.is_symlink() or path.exists() and not path.is_file():
+        raise DubError("指定读稿必须是本地普通文件。", kind="conflict")
+    return sha(path) if path.is_file() else None
+
+
 def file_identity(path):
     """Cheap mid-run guard. A fresh invocation still hashes the complete input."""
     s = path.stat()
@@ -444,6 +451,8 @@ class Job:
 
     def ensure_current(self, *, publish=False):
         """Check known stage inputs. Same-tick writes can evade stat comparisons."""
+        if self.cfg.get("spoken_sha256") != reading_fingerprint(self.path):
+            raise DubError("运行期间指定读稿发生变化，请核对并重新生成。", kind="conflict")
         expected = self.cfg.get("source_stat")
         if expected and (
             not self.source.is_file()

@@ -52,7 +52,7 @@ public partial class MainWindow : Window
     private bool Ready => health is { Missing.Length: 0 };
     private string Storage => preferences.Storage ?? workspace.DefaultStorage;
     private bool Editable => active is { IsBusy: false } && !busy && document != null;
-    private bool CanHear => active is { IsBusy: false } && document?.Stage is "mux" or "align" && !Dirty;
+    private bool CanHear => active?.State is "mux" or "align" && document?.Stage == active.State && !Dirty;
     private bool CanExport => CanHear && active?.State == "mux" && document?.Stage == "mux";
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -68,19 +68,19 @@ public partial class MainWindow : Window
             Sound.Value = Math.Clamp(preferences.Volume, 0, 100);
             foreach (var p in workspace.Load(errors)) projects.Add(p);
             initialized = true;
-            await RefreshHealth(false);
+            await RefreshHealth();
             var first = projects.FirstOrDefault(p => p.Id == preferences.Last) ?? projects.FirstOrDefault();
             if (first != null) await SelectProject(first);
             if (errors.Count > 0) Inform("部分记录未能打开", string.Join("\n",errors));
         });
     }
 
-    private async Task RefreshHealth(bool verify)
+    private async Task RefreshHealth(Health? verified = null)
     {
-        Status.Text = verify ? "正在核对模型与运行库摘要…" : "正在检查本地引擎…";
+        Status.Text = "正在检查本地引擎…";
         try
         {
-            health = await engine.Request<Health>(new { op = "health", verify });
+            health = verified ?? await engine.Request<Health>(new { op = "health" });
             EngineIndicator.Fill = BrushAt(Ready ? "Accent" : "Amber");
             EngineLabel.Text = Ready ? "本地引擎就绪" : "需要准备资源";
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
@@ -89,7 +89,7 @@ public partial class MainWindow : Window
             WelcomeInfo.Text = Ready ? "拖入英文讲解视频，生成普通话配音和双语字幕。\n可先校对译稿，再生成声音与成片。" :
                 "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
             WelcomeButton.Content = Ready ? "选择视频" : "准备引擎";
-            Status.Text = Ready ? (verify ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
+            Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
             UpdateControls();
         }
         catch
@@ -320,7 +320,11 @@ public partial class MainWindow : Window
         var edit = new ProjectDialog([p.Input], p.Options, Directory.Exists(p.Output)) { Owner = this };
         if (edit.ShowDialog() != true || edit.Options == p.Options) return;
         p.Options = edit.Options;
-        if (document != null) p.State = "edited";
+        if (document != null)
+        {
+            p.State = "edited";
+            ShowPreview(false, playback?.Position ?? 0);
+        }
         workspace.Save(p);
         Status.Text = "已保存生成设置，更新成片后生效";
         await Task.CompletedTask;
@@ -398,8 +402,16 @@ public partial class MainWindow : Window
     {
         if (!initialized || closing) return;
         if (busy) { e.Cancel = true; Status.Text = "当前操作完成后即可退出"; return; }
-        if (running != null && !Confirm("停止并退出", "当前生成会停止，已完成的音频会保留。下次打开可继续本次任务。"))
-        { e.Cancel = true; return; }
+        if (running != null)
+        {
+            e.Cancel = true;
+            if (exitPending || !Confirm("停止并退出","当前生成会停止，已完成的音频会保留。下次打开可继续本次任务。")) return;
+            if (!SaveDraft()) return;
+            exitPending = true;
+            StopTask(this,new RoutedEventArgs());
+            Status.Text = "正在保留已完成的片段，随后退出…";
+            return;
+        }
         if (!SaveDraft()) { e.Cancel = true; return; }
         try
         {
@@ -412,7 +424,6 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { Report(ex); e.Cancel = true; return; }
         closing = true;
-        stopSource?.Cancel();
     }
 
     private void OnClosed(object? sender, EventArgs e)

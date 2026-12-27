@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using LibVLCSharp.Shared;
 using LectureDub;
 
 static class Program
@@ -19,6 +19,7 @@ static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         try
         {
             using var temp = new TestFolder();
@@ -81,11 +82,39 @@ static class Program
         Require(when(), description);
     }
 
-    private static void Capture(FrameworkElement page, string output, string name)
+    private static async Task Capture(FrameworkElement page, string output, string name, MainWindow? player = null)
     {
         page.UpdateLayout();
         var frame = new RenderTargetBitmap((int)page.ActualWidth,(int)page.ActualHeight,96,96,PixelFormats.Pbgra32);
         frame.Render(page);
+        if (player != null)
+        {
+            // RenderTargetBitmap omits child HWNDs. Ask VLC for a decoded frame
+            // at the cursor and fit it inside the measured viewport.
+            using var temp = new TestFolder();
+            string file = Path.Combine(temp.Root, name + "-video.png");
+            var media = player.Video.MediaPlayer!;
+            var saved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnSnapshot(object? sender, MediaPlayerSnapshotTakenEventArgs args) => saved.TrySetResult();
+            media.SnapshotTaken += OnSnapshot;
+            try
+            {
+                Require(media.TakeSnapshot(0, file, 960, 0), "native picture requested");
+                await saved.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            finally { media.SnapshotTaken -= OnSnapshot; }
+            using var input = File.OpenRead(file);
+            var image = BitmapFrame.Create(input, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            var view = player.Screen;
+            var location = view.TranslatePoint(new Point(), page);
+            double factor = Math.Min(view.ActualWidth / image.PixelWidth, view.ActualHeight / image.PixelHeight);
+            double w = image.PixelWidth * factor, h = image.PixelHeight * factor;
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+                dc.DrawImage(image, new Rect(location.X + (view.ActualWidth - w) / 2,
+                    location.Y + (view.ActualHeight - h) / 2, w, h));
+            frame.Render(visual);
+        }
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(frame));
         Directory.CreateDirectory(output);
@@ -97,25 +126,53 @@ static class Program
     {
         using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job,"job.json")));
         var source = header.RootElement.GetProperty("input").GetString()!;
-        var media = header.RootElement.GetProperty("media").Deserialize<MediaInfo>(Format.Json)!;
-        var engine = new Engine(store, Path.GetFullPath(install));
+        var engine = new Engine(new Workspace(Workspace.Home), Path.GetFullPath(install));
+        var media = await engine.Request<MediaInfo>(new { op="probe", input=source });
+        store.Settings = new Preferences(Volume:0);
         var project = new Project { Input=source, Output=Path.GetFullPath(job), Media=media, State="mux" };
         var doc = await engine.Open(project);
         Require(doc.Stage=="mux" && doc.Lines.Length > 1 && doc.Waveform.Length > 0, "verified document over UTF-8 process pipes");
+        project.Options = doc.Options;
         var win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
         win.Show();
         await Wait(()=>win.WelcomeButton.IsEnabled,"initial environment check returned");
-        Capture(win.Frame,output,"welcome");
+        await Capture(win.Frame,output,"welcome");
         win.Close();
         store.Save(project);
         win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
         win.Show();
         await Wait(()=>win.Lines.Items.Count == doc.Lines.Length && win.Projects.IsEnabled, "full document loaded");
-        win.Lines.SelectedIndex=Math.Min(8,doc.Lines.Length-1);
-        await Task.Delay(1700);
+        int index = Math.Min(8, doc.Lines.Length - 1);
+        win.Lines.SelectedIndex=index;
+        var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Playback not initialized.");
+        var cue = doc.Lines[index];
+        string? lastState = null;
+        await Wait(() =>
+        {
+            string state = $"{player.State}   vout={player.VoutCount}   {player.Time}   {win.Warning.Text}   {win.PlayerInfo.Text}";
+            if (state != lastState) Console.WriteLine(lastState = state);
+            if (win.PlayerInfo.Text.Length != 0) throw new InvalidOperationException(win.PlayerInfo.Text);
+            return player.State == VLCState.Paused && player.VoutCount > 0;
+        }, "native video paused");
+        await Task.Delay(550);
+        Console.WriteLine($"Position {player.Time} ms at cue {cue.Start} ms, audio {player.AudioTrack}, viewport {win.Screen.ActualWidth:0} × {win.Screen.ActualHeight:0}.");
+        Require(Math.Abs(player.Time-cue.Start)<160, "paused seek to matching sentence");
         Require(win.Chinese.Text==doc.Lines[win.Lines.SelectedIndex].Chinese && win.ExportButton.IsEnabled,
             "selection and delivery follow the verified report");
-        Capture(win.Frame,output,"review");
+        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Wait(()=>player.State==VLCState.Playing && player.Time>cue.Start+260, "preview clock advances");
+        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Wait(()=>player.State==VLCState.Paused, "preview paused");
+        await Task.Delay(200);
+        await Capture(win.Frame,output,"review",win);
+        var container = win.Lines.ItemContainerGenerator.ContainerFromIndex(index) as ListBoxItem;
+        Require(container != null && container.IsSelected &&
+            container.TranslatePoint(new Point(),win.Lines).Y is double top && top > -2 && top < win.Lines.ActualHeight,
+            "selected line visible in virtualized list");
+        long position = player.Time;
+        win.Original.IsChecked = true;
+        await Wait(()=>player.State==VLCState.Paused && Math.Abs(player.Time-position)<550 && player.VoutCount>0,
+            "original and Mandarin preview share a timebase");
         win.Find.Text="#2";
         Require(win.Lines.Items.Count==1 && win.EnglishText.Text==doc.Lines[1].English, "jump by original index");
         win.Find.Clear();
@@ -124,8 +181,14 @@ static class Program
         Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled,"edited edition cannot expose old video");
         win.Width=1024;
         win.Height=680;
-        await Task.Delay(550);
-        Capture(win.Frame,output,"compact");
+        await Wait(()=>player.State==VLCState.Paused && Math.Abs(player.Time-doc.Lines[1].Start)<250,
+            "source seek after editing");
+        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Wait(()=>player.State==VLCState.Playing && player.Time>doc.Lines[1].Start+260, "source playback");
+        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Wait(()=>player.State==VLCState.Paused,"source paused");
+        await Task.Delay(200);
+        await Capture(win.Frame,output,"compact",win);
         win.Close();
         Require(store.GetDraft(project)?.Cues[1].Text==doc.Lines[1].Chinese+"。","draft retained without touching real SRT");
         var reopen = new MainWindow(store,engine) { ShowActivated=false, Width=1230,Height=820 };

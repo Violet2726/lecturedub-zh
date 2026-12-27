@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from lecturedub_zh import studio
-from lecturedub_zh.common import DubError, Job, read, record, sha, write
+from lecturedub_zh.common import DubError, Job, digest, read, record, sha, write
 from lecturedub_zh.review import _draft, publish_review
 from lecturedub_zh.subtitles import Cue, srt
 
@@ -47,7 +47,9 @@ class Studio(unittest.TestCase):
         timeline.write_bytes(b"voice only")
         write(job.cache / "alignment.json", dict(file=record(timeline)))
         write(job.cache / "mux.json", dict(file=record(job.mp4)))
-        write(run / "review.json", _draft(job))
+        report = _draft(job)
+        write(run / "review.json", report)
+        write(run / "align.json", dict(preview=digest(report, record(timeline))))
         publish_review(job, "mux")
         write(run / "metrics.json", dict(status="complete"))
         self.doc = self.do("open")
@@ -71,6 +73,7 @@ class Studio(unittest.TestCase):
         self.assertEqual(self.job.en.read_bytes(), en)
         self.assertEqual(current["stage"], "edited")
         self.assertEqual(current["lines"][0]["start"], 50)
+        self.assertFalse(current["warning"])
         self.assertEqual(next((self.job.path / "edits").glob("*-zh.srt")).read_bytes(), before)
         self.assertNotIn("speed", current["lines"][0])
         with self.assertRaises(DubError) as failure:
@@ -142,11 +145,58 @@ class Studio(unittest.TestCase):
         for stop in ("translate", "align"):
             write(job.run / "config.json", {**job.cfg, "stop_after": stop})
             self.assertEqual(self.do("open")["stage"], stop)
+        before = read(job.run / "review.json")
+        wrong = {**before, "lines": list(reversed(before["lines"]))}
+        write(job.run / "review.json", wrong)
+        invalid = self.do("open")
+        self.assertEqual(invalid["stage"], "edited")
+        self.assertIn("预览不完整", invalid["warning"])
+        self.assertEqual(invalid["lines"][0]["chinese"], before["lines"][0]["chinese"])
+        write(job.run / "review.json", before)
         (job.cache / "mandarin.wav").write_bytes(b"broken")
         self.assertEqual(self.do("open")["stage"], "edited")
         job.zh.unlink()
         self.assertEqual(self.do("open")["lines"], [])
         self.assertEqual(self.do("open")["stage"], "source")
+
+    def test_spoken_edits_only_change_one_recording_and_block_stale_delivery(self):
+        from lecturedub_zh.synthesize import make_plan
+        from lecturedub_zh.common import reading_fingerprint
+        from lecturedub_zh.review import checked_report
+
+        job = self.job
+        write(job.cache / "reference.json", {"file": {"sha256": "ref"}})
+        old = make_plan(job)
+        tracks = [sha(job.en), sha(job.zh)]
+        doc = self.do(
+            "spoken", revision=self.doc["revision"], index=1, spoken="如果艾克斯大于二，打开文件。"
+        )
+        self.assertEqual(doc["stage"], "edited")
+        self.assertTrue(doc["lines"][0]["custom_spoken"])
+        self.assertFalse(doc["lines"][1]["custom_spoken"])
+        new = make_plan(job)
+        self.assertEqual(new[0]["spoken"], doc["lines"][0]["spoken"])
+        self.assertNotEqual(old[0]["key"], new[0]["key"])
+        self.assertEqual(old[1], new[1])
+        self.assertEqual(tracks, [sha(job.en), sha(job.zh)])
+        with self.assertRaises(DubError):
+            checked_report(job.path)
+        with self.assertRaises(DubError):
+            job.ensure_current()
+        job.cfg["spoken_sha256"] = reading_fingerprint(job.path)
+        job.ensure_current()
+        with self.assertRaises(DubError):
+            self.do("spoken", revision=self.doc["revision"], index=1, spoken="不能覆盖。")
+        doc = self.do("spoken", revision=doc["revision"], index=1, spoken="")
+        self.assertFalse(doc["lines"][0]["custom_spoken"])
+        self.assertEqual(make_plan(job), old)
+        self.assertEqual(len(list((job.path / "edits").glob("*-spoken.json"))), 1)
+
+    def test_reading_never_follows_a_different_caption_in_the_same_slot(self):
+        doc = self.do("spoken", revision=self.doc["revision"], index=2, spoken="只给旧句的读法。")
+        updated = self.do("save", revision=doc["revision"], track="zh", cues=self.cues)
+        self.assertFalse(any(line["custom_spoken"] for line in updated["lines"]))
+        self.assertNotIn("只给旧句", updated["lines"][1]["spoken"])
 
     def test_saving_during_generation_cannot_race(self):
         with (

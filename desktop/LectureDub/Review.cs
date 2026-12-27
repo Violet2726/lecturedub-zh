@@ -13,7 +13,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
     public bool Flagged => Original.Notes.Length != 0;
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
-    public bool Modified => Original.Manual || Dirty;
+    public bool Modified => Original.Manual || Original.CustomSpoken || Dirty;
     public bool NeedsReview => Flagged && !Reviewed;
     public Cue Value { get; private set; } = new(original.Start, original.End, original.Chinese);
     public string Badge => Dirty ? "未保存" : Reviewed ? "已核对" : Conflict ? "语义" :

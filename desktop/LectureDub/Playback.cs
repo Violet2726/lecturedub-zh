@@ -60,6 +60,9 @@ internal sealed class Playback : IDisposable
         length = duration;
         shift = (int)Math.Round(videoShiftUs / 1000d);
         using var media = new Media(vlc, path, FromType.FromPath);
+        // A zero-time pause may stop the demuxer before it has created a video
+        // output. Prime it with a positive seek, then apply the exact pending time.
+        media.AddOption(FormattableString.Invariant($":start-time={Math.Max(1, ms - shift) / 1000d:F3}"));
         media.AddOption(":start-paused");
         media.AddOption(":no-spu");
         if (audio != null)

@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 
 from .common import CommandError, DubError, Job, digest, ff, read, sha, write, write_text
-from .language import reading_notes, spoken
+from .language import read_overrides, reading_notes, spoken
+from .common import reading_fingerprint
 from .translate import translation_notes
 
 
@@ -56,10 +57,13 @@ def _draft(job):
     from .subtitles import read_srt
 
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
+    overrides = read_overrides(job)
     rows = []
     for cue, page in zip(zh, paired(zh, en), strict=True):
         item = dict(
-            index=page.index, **cue.json(), spoken=spoken(cue.text, job.cfg.get("readings"))
+            index=page.index,
+            **cue.json(),
+            spoken=overrides.get(cue) or spoken(cue.text, job.cfg.get("readings")),
         )
         rows.append(annotate(item, page.en, job.cfg.get("glossary", {})))
     return dict(video_ms=job.duration, count=len(rows), lines=rows)
@@ -104,6 +108,8 @@ def publish_review(job, stage):
             "dubbed.mp4": read(job.cache / "mux.json")["file"]["sha256"],
             ".cache/mandarin.wav": read(job.cache / "alignment.json")["file"]["sha256"],
         }
+        if checksum := reading_fingerprint(job.path):
+            report["files"]["spoken.json"] = checksum
         report.pop("digest", None)
         report["digest"] = digest(report)
         write(job.path / "review.json", report)
@@ -116,6 +122,8 @@ def checked_report(folder, *, timeline=False):
     if not report.get("lines") or checksum != digest(report):
         raise DubError("成片复核记录不完整，请先重新执行配音。", kind="cache")
     files = report["files"]
+    if files.get("spoken.json") != reading_fingerprint(folder):
+        raise DubError("指定读稿已改变，需重新生成。", kind="conflict")
     paths = ["en.srt", "zh.srt", "dubbed.mp4"]
     if timeline:
         paths.append(".cache/mandarin.wav")
