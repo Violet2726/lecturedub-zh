@@ -53,9 +53,10 @@ public partial class MainWindow : Window
             MaxButton.Content = large ? "\uE923" : "\uE922";
         };
         Projects.ItemsSource = projects;
-        Transcript.SizeChanged += (_, _) => { LayoutSearch(); SetReviewedCount(); };
+        Transcript.SizeChanged += (_, _) => { LayoutSearch(); SetReviewedCount(); LayoutOverlay(); };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
+        Chinese.SizeChanged += (_, _) => LayoutTranslation();
         PreviewMouseDown += (_, _) =>
         {
             if (overlayOpen && !RailPanel.IsMouseOver && !LibraryButton.IsMouseOver) DismissLibrary();
@@ -273,15 +274,20 @@ public partial class MainWindow : Window
         Dubbed.ToolTip = CanHear ? (document?.Stage == "align" ? "预听未混音的中文人声" : "切换到中文成片")
             : "生成配音预览或成片后可用";
         bool primary = !CanExport && Ready && !active.IsBusy && !active.NeedsRecovery;
-        GenerateGroup.Background = BrushAt(primary ? "Text" : "Raised");
-        GenerateGroup.BorderBrush = BrushAt(primary ? "Text" : "Edge");
-        ModeButton.Foreground = BrushAt(primary ? "Panel" : "Text");
+        GenerateGroup.Background = BrushAt(primary ? "Brand" : "Raised");
+        GenerateGroup.BorderBrush = BrushAt(primary ? "Brand" : "Edge");
+        ModeButton.Foreground = primary ? Brushes.White : BrushAt("Text");
         ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
+        PlayDub.ToolTip = CanHear ? "听本句配音   Ctrl+2" : Dirty || active.State == "edited" ?
+            "保存校订并更新配音后可试听" : "生成配音预览或成片后可试听";
         EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
         ProjectStatus.Text = Dirty ? "校订中" : active.Status;
+        ExportButton.ToolTip = CanExport ? "校验并导出成片与字幕   Ctrl+E" : active.NeedsRecovery ?
+            "恢复工作稿后才能导出" : Dirty || TimePending || active.State == "edited" ?
+            "保存校订并更新成片后即可导出" : "生成成片后即可导出";
         ProjectStatus.Foreground = BrushAt(active.NeedsRecovery ? "Coral" : Dirty || active.State is "edited" or "interrupted" ? "Amber" :
-            active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : "Success");
+            active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : active.State == "ready" ? "Muted" : "Success");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         DetailsButton.ToolTip = document?.RunSummary ?? "查看任务详情和各阶段用时";
@@ -615,7 +621,9 @@ public partial class MainWindow : Window
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 
     private bool overlayOpen;
-    private bool Narrow => ActualWidth < 1130;
+    // A docked library should leave room for the transcript gutter, about
+    // 22 ideographs, and the previous/next buttons in the standard split.
+    private bool Narrow => ActualWidth - 276 < Math.Max(510 / .55, (118 + 22 * preferences.ReadingSize) / .45);
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
     {
@@ -628,21 +636,38 @@ public partial class MainWindow : Window
         else preferences = preferences with { Library = RailPanel.Visibility != Visibility.Visible };
         LayoutRail();
         if (TaskFind.IsVisible) { TaskFind.Focus(); TaskFind.SelectAll(); }
+        else if (Projects.IsVisible) Projects.Focus();
+        else LibraryButton.Focus();
     }
 
     private void LayoutRail()
     {
         if (RailPanel == null) return;
+        if (!Narrow) overlayOpen = false;
         bool show = !expanded && (Narrow ? overlayOpen : preferences.Library ?? (ActualWidth >= 1370 && projects.Count > 1));
         double width = ActualWidth >= 1530 ? 286 : 258;
         RailPanel.Visibility = ShowIf(show);
         if (!show && TaskFind.Text.Length > 0) TaskFind.Clear();
-        RailPanel.Width = width;
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
+        Transcript.IsEnabled = TranscriptSplit.IsEnabled = !overlayOpen;
+        CloseLibrary.Visibility = ShowIf(overlayOpen);
+        if (overlayOpen) LayoutOverlay();
+        else
+        {
+            RailPanel.Margin = default;
+            RailPanel.Width = width;
+        }
         BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
         LibraryButton.Visibility = ShowIf(!expanded);
         NewButton.Visibility = ShowIf(!expanded && !show && projects.Count > 0);
         LibraryButton.Background = show ? BrushAt("Raised") : Brushes.Transparent;
+    }
+
+    private void LayoutOverlay()
+    {
+        if (!overlayOpen) return;
+        RailPanel.Width = Transcript.ActualWidth > 0 ? Transcript.ActualWidth + WorkPanes.Margin.Left : 300;
+        RailPanel.Margin = new Thickness(0, 0, 0, TimelineHeight.Height.Value);
     }
 
     private void DismissLibrary()
@@ -704,22 +729,22 @@ public partial class MainWindow : Window
         bool visible = fits && (preferences.Timeline ?? free >= 605);
         double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 133 : 162;
         double panes = free - track - 85;
-        PreviewHeight.MinHeight = Math.Clamp(panes - 196, 94, 136);
+        PreviewHeight.MinHeight = Math.Clamp(panes - 224, 110, 136);
         InspectorHeight.MaxHeight = Math.Max(160, panes - PreviewHeight.MinHeight);
         InspectorHeight.MinHeight = Math.Min(200, InspectorHeight.MaxHeight);
-        double standard = free < 655 ? 210 : free < 740 ? 230 : free < 875 ? 250 : 283;
+        double standard = free < 655 ? 224 : free < 740 ? 232 : free < 875 ? 256 : 284;
         InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
             InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
         WaveToggle.Visibility = ShowIf(!expanded && active != null && rows.Count > 0);
         WavePanel.Visibility = ShowIf(visible);
         TimelineHeight.Height = new GridLength(track);
+        LayoutOverlay();
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (RailWidth == null || TimelineHeight == null || EnglishText == null) return;
-        if (!Narrow) overlayOpen = false;
         LayoutRail();
         bool tight = ActualWidth < 940;
         WorkPanes.Margin = tight ? default : new Thickness(6, 0, 6, 0);
@@ -756,9 +781,11 @@ public partial class MainWindow : Window
         PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= (hours ? 560 : 508) && rows.Count > 0);
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
         DurationText.Visibility = ShowIf(width >= (hours ? 482 : 454));
-        TimeRow.Margin = new Thickness(width < 442 ? 0 : 31, 6, 0, 1);
-        EditNumber.Visibility = ShowIf(width >= 465);
-        MarkText.Visibility = ShowIf(width >= 412);
+        TimeRow.Margin = new Thickness(width < 488 ? 0 : 41, 6, 0, 1);
+        MarkText.Visibility = ShowIf(width >= 440);
+        MarkKey.Visibility = ShowIf(width >= 600 && current?.Reviewed != true);
+        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 550);
+        TextTab.Content = width < 460 ? "译文" : "编辑译文";
         Context.Content = width >= 430 ? "连听上下句" : "连听";
     }
 

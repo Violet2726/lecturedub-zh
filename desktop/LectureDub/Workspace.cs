@@ -96,7 +96,7 @@ internal sealed class Project : Observable
         "translate" => "译稿就绪",
         "align" => "配音就绪",
         "edited" => "待更新",
-        "mux" => "已完成",
+        "mux" => "成片就绪",
         _ => "待生成"
     };
 
@@ -137,6 +137,19 @@ internal sealed class Workspace(string directory)
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LectureDub-ZH");
     public string Root { get; } = Path.GetFullPath(directory);
     public string Runtime => Path.Combine(Root, "Runtime");
+
+    // A separate data drive can be mounted at the per-user runtime directory.
+    public string RuntimeLocation
+    {
+        get
+        {
+            var folder = new DirectoryInfo(Runtime);
+            return folder.LinkTarget == null ? Runtime : folder.ResolveLinkTarget(true)?.FullName ?? Runtime;
+        }
+    }
+
+    public bool CanStoreJobs(string path) =>
+        IsLocal(path) && !Within(Runtime, path) && !Within(RuntimeLocation, path);
     public string DefaultStorage => Path.Combine(Root, "Jobs");
     private string Catalog => Path.Combine(Root, "Library");
     public string Drafts => Path.Combine(Root, "Drafts");
@@ -148,7 +161,7 @@ internal sealed class Workspace(string directory)
         get
         {
             var settings = Read<Preferences>(Path.Combine(Root, "preferences.json")) ?? new();
-            if (settings.Storage != null && (!IsLocal(settings.Storage) || Within(Runtime, settings.Storage)))
+            if (settings.Storage != null && !CanStoreJobs(settings.Storage))
                 throw new InvalidDataException("新任务目录不可用");
             return settings;
         }

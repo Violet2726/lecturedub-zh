@@ -61,7 +61,7 @@ internal sealed class SentenceView : FrameworkElement
         new(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Color(color), null,
             TextFormattingMode.Ideal, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
-    internal static double Leading(double size) => Math.Ceiling(size * 1.55);
+    internal static double Leading(double size) => Math.Ceiling(size * 1.5);
 
     private void ReleaseLines()
     {
@@ -79,12 +79,12 @@ internal sealed class SentenceView : FrameworkElement
             double size = TextElement.GetFontSize(this);
             // Stack the time and number above the text if fewer than 17 ideographs would fit.
             stacked = width - 118 < 17 * size;
-            height = stacked ? 31 : 12;
+            height = stacked ? 31 : 11;
             Format(row.English, size - 2, Color("Sub"));
             height += 4;
             Format(row.Chinese, size, Color("Text"));
             // An empty translation still needs room for its timestamp and review status.
-            height = Math.Max(Math.Ceiling(height) + 13, stacked ? 48 : Leading(size - 2) + 50);
+            height = Math.Max(Math.Ceiling(height) + 12, stacked ? 48 : Leading(size - 2) + 48);
         }
         return new Size(width, height);
     }
@@ -141,9 +141,9 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row) return;
-        dc.DrawText(Text(row.Time, mono, 12, "Muted"), new Point(20, stacked ? 11 : 16));
+        dc.DrawText(Text(row.Time, mono, 13, "Muted"), new Point(20, stacked ? 9 : 14));
         var number = Text("#" + row.Number, mono, 12, "Muted");
-        double numberX = stacked ? 96 : 20, badgeY = stacked ? 11 : 20 + Leading(TextElement.GetFontSize(this) - 2);
+        double numberX = stacked ? 102 : 20, badgeY = stacked ? 10 : 18 + Leading(TextElement.GetFontSize(this) - 2);
         dc.DrawText(number, new Point(numberX, badgeY));
         if (row.Badge is { Length: > 0 } badge)
         {

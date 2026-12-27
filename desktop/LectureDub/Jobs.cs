@@ -205,7 +205,7 @@ public partial class MainWindow
     {
         if (!CanExport || active == null || document == null) return;
         var p = active;
-        var dest = Dialogs.Delivery(this, p, rows.Count(r => r.NeedsReview));
+        var dest = Dialogs.Delivery(this, p, rows);
         if (dest == null) return;
         using var cancel = new CancellationTokenSource();
         deliverySource = cancel;

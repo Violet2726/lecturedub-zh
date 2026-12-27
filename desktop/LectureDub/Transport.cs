@@ -73,6 +73,7 @@ public partial class MainWindow
         var prior = frameRequest;
         frameRequest = null;
         prior?.Cancel();
+        StartPreview.Visibility = Visibility.Collapsed;
     }
 
     private void PreparePreview()
@@ -115,6 +116,7 @@ public partial class MainWindow
                 Video.Visibility = Visibility.Hidden;
                 PreviewPoster.Source = image;
                 PreviewPoster.Opacity = 1;
+                StartPreview.Visibility = ShowIf(rows.Count == 0 && playback?.Position == 0);
                 PreviewLoading.Visibility = Visibility.Collapsed;
                 frameRequest = null;
                 return;
@@ -441,6 +443,8 @@ public partial class MainWindow
         {
             if (!ReadTime()) { e.Handled = true; return; }
         }
+        if (overlayOpen && (key is Key.F2 or Key.F3 or Key.F4 or Key.F11 ||
+            Keyboard.Modifiers == ModifierKeys.Control && key == Key.F)) DismissLibrary();
         if (key == Key.F1) Shortcuts(sender, e);
         else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender, e);
         else if (key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) ToggleLibrary(sender, e);

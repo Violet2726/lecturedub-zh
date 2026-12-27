@@ -134,6 +134,8 @@ static partial class Program
         Require(workspace.Load(errors).Single().Id == p.Id && errors.Count == 1 &&
             File.Exists(Path.Combine(workspace.Root, "Library", entry.Id + ".json")), "bad metadata isolated without deleting a job");
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
+        Require(workspace.CanStoreJobs(workspace.DefaultStorage) && !workspace.CanStoreJobs(workspace.Runtime) &&
+            !workspace.CanStoreJobs(Path.Combine(workspace.RuntimeLocation, "jobs")), "jobs stay outside runtime storage");
     }
 
     private static async Task Wait(Func<bool> when, string description, int timeoutSeconds = 30)

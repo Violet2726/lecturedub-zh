@@ -60,6 +60,12 @@ static partial class Program
         await Wait(() => win.ExportButton.IsEnabled && win.ImportButton.IsEnabled, "open before import");
         await Wait(() => !win.PreviewLoading.IsVisible && !win.Video.IsVisible &&
             win.PreviewPoster.Source != null && win.PreviewPoster.Source != completed.Poster, "paused opening frame from media");
+        win.SeekBar.Value = original.Lines[1].Start + 1;
+        win.DoneTab.IsChecked = true;
+        Require(win.EmptyList.IsVisible, "empty approval filter");
+        win.AllTab.IsChecked = true;
+        Require(win.Lines.SelectedIndex == 1 && win.SeekBar.Value == original.Lines[1].Start + 1,
+            "leaving empty results preserves the reading position");
         Click(win.LibraryButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.TaskFind.IsVisible, "multi-project search visible");
@@ -72,6 +78,7 @@ static partial class Program
                 ScrollViewer.GetCanContentScroll(win.Projects), "disabled list keeps themed chrome " + action.Item2);
             modal.Close();
             await Wait(() => win.Projects.IsEnabled, "library restored " + action.Item2);
+            Require(win.TaskFind.IsKeyboardFocusWithin, "task search focus survives " + action.Item2);
         }
         string entryText = win.Chinese.Text;
         var entryTime = win.PlayTime.Text;
@@ -148,10 +155,12 @@ static partial class Program
         }
         Require(!win.EditorPanel.IsVisible && !win.TranscriptHeader.IsVisible &&
             !win.WavePanel.IsVisible && win.EmptyAction.IsEnabled, "only useful controls before translation");
+        await Wait(() => win.StartPreview.IsVisible, "first-frame action available on imported material");
         int previewTime = media.Duration / 3;
         win.SeekBar.Value = previewTime;
         await Wait(() => Math.Abs(mediaPlayer.Time - Math.Max(0, previewTime - media.VideoShiftUs / 1000)) < 200,
             "scrub before the first transcript");
+        Require(!win.StartPreview.IsVisible, "the start action is not shown at an interior seek");
         await SourcePicture("ready");
         var translate = win.ModeButton.ContextMenu!.Items.OfType<MenuItem>().First();
         void RunDraft() => translate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

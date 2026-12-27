@@ -145,7 +145,10 @@ public partial class MainWindow
         DurationText.Text = $"{(row.Value.End - row.Value.Start) / 1000.0:0.00} 秒";
         UndoLine.IsEnabled = row.Dirty;
         MarkText.Text = row.Reviewed ? "已核对" : "核对并继续";
-        MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记" : "核对并跳到下一句   Ctrl+Enter";
+        MarkKey.Visibility = ShowIf(ViewingPane.ActualWidth >= 600 && !row.Reviewed);
+        MarkButton.SetResourceReference(ForegroundProperty, row.Reviewed ? "Success" : "Accent");
+        MarkButton.SetResourceReference(BackgroundProperty, row.Reviewed ? "Field" : "Selection");
+        MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记。Ctrl+Enter 继续到下一句" : "核对并跳到下一句   Ctrl+Enter";
         EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
             $"调速 {speed:0.00}×    ·    {(line.Take == 1 ? "重读" : "首读")}" : "校订译稿";
         EditSummary.ToolTip = line.RawMs is int raw ?
@@ -164,9 +167,10 @@ public partial class MainWindow
         }
         EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length > 0);
         UpdateEvidence();
-        ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定" : "读稿";
+        ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定读稿" : "配音读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
-        Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "生成配音后显示";
+        Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "暂无回听转写";
+        Heard.ToolTip = "由配音音频自动识别，仅供核查读法，不代表翻译正确。";
     }
 
     private void UpdateEvidence()
@@ -215,7 +219,7 @@ public partial class MainWindow
 
     private void ResumeFollow(object sender, RoutedEventArgs e)
     {
-        int at = ReviewRow.At(rows, playback?.Position ?? 0);
+        int at = ReviewRow.At(rows, playback?.FramePosition ?? 0);
         var row = at >= 0 && view?.Contains(rows[at]) == true ? rows[at] : current;
         Anchor(true);
         if (row != null) SelectRow(row, follow: true);
@@ -291,13 +295,16 @@ public partial class MainWindow
                 "failed" => "生成未完成",
                 "interrupted" => "已保留生成进度",
                 _ when busy => "正在打开任务",
+                _ when active?.Options.Chinese != null => "中文定稿已选好",
                 _ => "准备好翻译这段视频了"
             };
             EmptyInfo.Text = active?.IsBusy == true ? "可在右侧预览原片，或切换任务继续校对。" :
                 resume ? $"继续生成{goal}时，将复用已校验的片段。" :
-                busy ? "正在读取本地工作稿…" : "可以先校对译稿，或从右上角直接生成成片。";
+                busy ? "正在读取本地工作稿…" : active?.Options.Chinese != null ?
+                "载入已有字幕校对，或从右上角直接生成成片。" : "可以先校对译稿，或从右上角直接生成成片。";
             EmptyAction.Visibility = ShowIf(!busy && active?.IsBusy != true);
-            EmptyAction.Content = checkingEngine ? "正在检查引擎" : !Ready ? "准备引擎" : resume ? "继续生成" : "先生成译稿";
+            EmptyAction.Content = checkingEngine ? "正在检查引擎" : !Ready ? "准备引擎" : resume ? "继续生成" :
+                active?.Options.Chinese != null ? "载入字幕校对" : "先生成译稿";
         }
         else
         {
@@ -329,8 +336,12 @@ public partial class MainWindow
     {
         if (view == null || binding) return;
         var selected = current;
+        // Clearing an empty filter must not jump to the beginning of the lesson.
+        if (selected == null && playback != null && ReviewRow.At(rows, playback.FramePosition) is int i && i >= 0)
+            selected = rows[i];
         view.Refresh();
-        SelectRow(selected != null && view.Contains(selected) ? selected : view.Cast<ReviewRow>().FirstOrDefault());
+        if (selected != null && view.Contains(selected)) SelectRow(selected, follow: true);
+        else SelectRow(view.Cast<ReviewRow>().FirstOrDefault());
         FindMatches();
         RefreshCounts();
     }
@@ -384,6 +395,9 @@ public partial class MainWindow
             if (choice.Tag is string tag) choice.IsChecked = tag == size.ToString();
         LabelFont();
         Lines.FontSize = Chinese.FontSize = Spoken.FontSize = size;
+        TextBlock.SetLineHeight(Chinese, SentenceView.Leading(size));
+        TextBlock.SetLineStackingStrategy(Chinese, LineStackingStrategy.BlockLineHeight);
+        LayoutRail();
         EnglishText.FontSize = Heard.FontSize = size - 2;
         // Reserve two lines in each language for the whole viewing session.
         // A soft wrap or a gap in speech must never resize the decoded picture.
@@ -406,25 +420,40 @@ public partial class MainWindow
         double height = EditorPanel.ActualHeight;
         bool compact = height < 245;
         EditorPanel.Padding = compact ? new Thickness(14, 3, 13, 6) : new Thickness(18, 8, 16, 12);
-        Chinese.Padding = new Thickness(10, compact ? 2 : 7, 10, compact ? 2 : 7);
+        LayoutTranslation();
         double available = height - (compact ? 137 : 154) - 2 * SentenceView.Leading(Chinese.FontSize)
             - (EvidenceBox.Visibility == Visibility.Visible ? 31 : 0);
         int lines = Math.Clamp((int)(available / EnglishText.LineHeight), 1, 6);
         EnglishText.MaxHeight = EnglishText.LineHeight * lines;
     }
 
+    private void LayoutTranslation()
+    {
+        // Constrain the scrolling viewport to whole lines. An interpolated
+        // splitter height otherwise leaves the next baseline partially visible.
+        double room = Chinese.ActualHeight - 2;
+        double line = TextBlock.GetLineHeight(Chinese);
+        if (room <= 0 || !double.IsFinite(line)) return;
+        double count = Math.Max(1, Math.Floor((room - 4) / line));
+        double rest = Math.Max(0, room - count * line - 1);
+        double top = Math.Min(8, Math.Floor(rest / 2));
+        Chinese.Padding = new Thickness(10, top, 10, rest - top);
+    }
+
     private void SetReviewedCount()
     {
         int reviewed = rows.Count(r => r.Reviewed);
-        DoneTab.Content = reviewed > 0 && Transcript.ActualWidth >= 400 ? $"已核对 {reviewed}" : "已核对";
+        DoneTab.Content = Transcript.ActualWidth >= 480 ? $"已核对 {reviewed}/{rows.Count}" :
+            Transcript.ActualWidth >= 400 ? $"已核对 {reviewed}" : "已核对";
         DoneTab.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
     }
 
     private void LayoutSearch()
     {
         bool compact = Transcript.ActualWidth < 535 && Find.Text.Length > 0;
-        NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 490);
-        FollowLabel.Visibility = ShowIf(Transcript.ActualWidth >= 540);
+        FindPlaceholder.Text = Transcript.ActualWidth >= 470 ? "查找双语稿或 #序号" : "查找";
+        NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 540);
+        FollowLabel.Visibility = ShowIf(Transcript.ActualWidth >= 596);
         bool tight = Transcript.ActualWidth < 400;
         double gap = tight ? 1 : 5;
         AllTab.Padding = ReviewTab.Padding = EditTab.Padding = DoneTab.Padding = new Thickness(tight ? 4 : 7, 3, tight ? 4 : 7, 3);

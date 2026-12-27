@@ -249,11 +249,13 @@ internal class Dialogs : Window
     protected TextBox FileField(string label, string? filter, string? path = null, string? hint = null, bool optional = false)
     {
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+        System.Windows.Input.KeyboardNavigation.SetTabNavigation(row, System.Windows.Input.KeyboardNavigationMode.Local);
         var caption = Text(label, "Sub", 13);
         caption.Width = 85;
         caption.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(caption);
         var button = ActionButton("");
+        button.TabIndex = 2;
         button.MinWidth = 38;
         button.Padding = new Thickness(4);
         button.Content = Symbol("Folder", 17, "Sub");
@@ -261,10 +263,10 @@ internal class Dialogs : Window
         AutomationProperties.SetName(button, "选择" + label);
         DockPanel.SetDock(button, Dock.Right);
         row.Children.Add(button);
-        var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13, AllowDrop = true };
+        var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13, AllowDrop = true, TabIndex = 0 };
         var clear = new Button
         {
-            Content = FindResource("Icon.Close"), Style = (Style)FindResource("ActionIcon"),
+            Content = FindResource("Icon.Close"), Style = (Style)FindResource("ActionIcon"), TabIndex = 1,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 4, 0), ToolTip = "清空" + label, FontSize = 13
         };
@@ -421,10 +423,15 @@ internal class Dialogs : Window
         return d.ShowDialog() == true;
     }
 
-    internal static (string Folder, bool Voice)? Delivery(Window owner, Project project, int flags)
+    internal static (string Folder, bool Voice)? Delivery(Window owner, Project project, IReadOnlyList<ReviewRow> rows)
     {
         var d = new Dialogs("导出成片", "校验并导出", 626, "Export") { Owner = owner };
-        d.MediaSummary([project.Input], project.Media);
+        d.MediaSummary([project.Input], project.Media, "成片就绪");
+        int reviewed = rows.Count(r => r.Reviewed), flags = rows.Count(r => r.NeedsReview);
+        string note = flags > 0 ? $"还有 {flags} 处提示待复核，仍可导出。" :
+            reviewed == rows.Count ? "全部句子已核对。" : "可直接导出，也可以返回继续校对。";
+        d.Add($"人工核对 {reviewed} / {rows.Count} 句    ·    {note}", flags > 0 ? "Amber" : "Sub", 13)
+            .Margin = new Thickness(0, 12, 0, 0);
         d.Section("交付内容");
         var contents = new StackPanel();
         void Artifact(string label, string files)
@@ -441,7 +448,6 @@ internal class Dialogs : Window
         Artifact("校验清单", "delivery.json    ·    SHA-256");
         d.Body.Children.Add(contents);
         var voice = d.Check("附带对齐后的普通话干声    ·    mandarin.wav，48 kHz", false);
-        if (flags > 0) d.Add($"还有 {flags} 处提示未核对。可返回试听，也可继续导出。", "Amber", 13);
         d.Section("交付位置");
         var rootPath = Path.GetDirectoryName(project.LastExport) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         if (!Workspace.IsLocal(rootPath) || !Directory.Exists(rootPath))
@@ -622,7 +628,7 @@ internal class Dialogs : Window
         Group(left, "双语校对",
             ("上一句或下一句", "Alt + ↑ / ↓"), ("编辑译文", "F2"), ("核对并继续", "Ctrl + Enter"),
             ("下一处待复核", "F4"), ("修改读稿", "Ctrl + R"), ("撤销或重做", "Ctrl + Z / Y"),
-            ("保存工作稿", "Ctrl + S"), ("查找文字或 #句号", "Ctrl + F"), ("下一处匹配", "Enter / F3"),
+            ("保存工作稿", "Ctrl + S"), ("查找文字或 #序号", "Ctrl + F"), ("下一处匹配", "Enter / F3"),
             ("上一处匹配", "Shift + F3"));
         Group(left, "任务",
             ("导入视频", "Ctrl + O"), ("展开或收起任务库", "Ctrl + B"), ("导出成片", "Ctrl + E"));

@@ -65,11 +65,22 @@ internal sealed class EnvironmentDialog : Dialogs
         if (!available) message.Text = "正在生成，任务结束后可校验或修复引擎。";
         Section("引擎资源");
         Add("离线导入时，选择包含 models、windows、wheelhouse 和 .tools 的文件夹。", "Sub", 13);
-        var drive = new DriveInfo(Path.GetPathRoot(workspace.Root)!);
+        string location = workspace.Runtime;
         string free = "";
-        try { free = $"    ·    {drive.Name} 可用 {drive.AvailableFreeSpace / 1073741824d:N1} GiB"; }
-        catch (IOException) { }
-        Add("仅选择联网准备时才会下载资源。首次安装建议预留 30 GB" + free, "Muted", 12);
+        try
+        {
+            location = workspace.RuntimeLocation;
+            var drive = new DriveInfo(Path.GetPathRoot(location)!);
+            free = $"    ·    可用 {drive.AvailableFreeSpace / 1073741824d:N1} GiB";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            free = "    ·    无法读取磁盘信息";
+        }
+        var storagePath = Add("引擎目录    " + location + free, "Muted", 13);
+        storagePath.ToolTip = workspace.Runtime;
+        if (status is not { Missing.Length: 0 })
+            Add("首次安装建议预留 30 GB。仅点击联网准备并确认后才会下载。", "Muted", 12);
         var offline = ActionButton("导入离线资源", status is { Missing.Length: 0 } ? null : "Primary");
         var online = ActionButton("联网准备");
         var verify = ActionButton("完整校验");
@@ -81,7 +92,6 @@ internal sealed class EnvironmentDialog : Dialogs
         Section("任务存储");
         var root = FileField("新任务目录", null, storage);
         Add("新位置只影响后续导入。现有任务、原片和人工稿件保持原位。", "Muted", 12);
-        Add("引擎目录    " + workspace.Runtime, "Muted", 12);
         stop = ActionButton("停止下载");
         stop.Visibility = Visibility.Collapsed;
         Actions.Children.Insert(0, stop);
@@ -105,7 +115,7 @@ internal sealed class EnvironmentDialog : Dialogs
             var dest = PathValue(root);
             try
             {
-                if (!Workspace.IsLocal(dest) || Workspace.Within(workspace.Runtime, dest))
+                if (!workspace.CanStoreJobs(dest))
                     throw new IOException("请使用引擎目录以外的本地磁盘目录。");
                 Directory.CreateDirectory(dest);
                 Storage = Path.GetFullPath(dest);

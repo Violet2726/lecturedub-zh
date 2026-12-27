@@ -20,6 +20,7 @@ internal sealed class Timeline : FrameworkElement
     private enum Gesture { None, Seek, Overview, Start, End }
     private Gesture gesture;
     private int tentative, grabOffset;
+    private Point? hover;
 
     public Timeline()
     {
@@ -145,10 +146,12 @@ internal sealed class Timeline : FrameworkElement
         e.Handled = true;
     }
 
+    private int PointerTime(Point p, Gesture action) => action == Gesture.Overview
+        ? (int)Math.Round(length * Math.Clamp(p.X / Math.Max(1, ActualWidth), 0, 1)) : TimeAt(p.X);
+
     private void Drag(Point p)
     {
-        tentative = gesture == Gesture.Overview
-            ? (int)Math.Round(length * Math.Clamp(p.X / Math.Max(1, ActualWidth), 0, 1)) : TimeAt(p.X);
+        tentative = PointerTime(p, gesture);
         if (gesture is Gesture.Start or Gesture.End && selected != null)
             tentative = ClampBoundary(rows, selected.Index - 1, length, gesture == Gesture.Start, tentative + grabOffset);
         PaintCursor();
@@ -165,8 +168,19 @@ internal sealed class Timeline : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var p = e.GetPosition(this);
+        hover = p;
         if (IsMouseCaptured) Drag(p);
-        else Cursor = Hit(p) is Gesture.Start or Gesture.End ? Cursors.SizeWE : Cursors.Hand;
+        else
+        {
+            Cursor = Hit(p) is Gesture.Start or Gesture.End ? Cursors.SizeWE : Cursors.Hand;
+            PaintCursor();
+        }
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        hover = null;
+        PaintCursor();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -204,6 +218,14 @@ internal sealed class Timeline : FrameworkElement
         }
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi) => InvalidateVisual();
+
+    private double Align(double x)
+    {
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        return Math.Round(x * scale) / scale;
+    }
+
     private FormattedText Text(string value, Brush color, bool mono = true) =>
         new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? clockFace : App.Body,
             mono ? 12 : 13, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
@@ -214,21 +236,38 @@ internal sealed class Timeline : FrameworkElement
         double w = ActualWidth, h = ActualHeight;
         if (visible <= 0 || w < 12 || h < 26) return;
         int ms = gesture == Gesture.None ? position : tentative;
-        double x = X(ms);
+        double x = Align(X(ms));
         var head = Ink("Playhead");
         dc.PushTransform(new TranslateTransform(x, 12));
-        dc.DrawLine(new Pen(head, 1.5), new Point(0, 4), new Point(0, OverviewTop - 14));
+        var start = new Point(0, 4);
+        var end = new Point(0, OverviewTop - 14);
+        dc.DrawLine(new Pen(Ink("Rail"), 3), start, end);
+        dc.DrawLine(new Pen(head, 1.5), start, end);
         dc.DrawGeometry(head, null, Needle);
         dc.Pop();
         dc.DrawRectangle(head, null, new Rect(w * ms / length - 1, h - 11, 2, 10));
-        if (gesture != Gesture.None)
+        if (gesture != Gesture.None || hover.HasValue)
         {
-            var label = Text(Format.Clock(ms, true), Brushes.White);
-            double offset = Math.Clamp(x - label.Width / 2, 4, Math.Max(4, w - label.Width - 5));
-            dc.DrawRoundedRectangle(Ink("Brand"), null, new Rect(offset - 4, 0, label.Width + 8, 17), 3, 3);
+            var p = hover.GetValueOrDefault();
+            var action = gesture == Gesture.None ? Hit(p) : gesture;
+            bool preview = gesture == Gesture.None;
+            if (preview)
+                ms = action switch
+                {
+                    Gesture.Start => selected!.Value.Start,
+                    Gesture.End => selected!.Value.End,
+                    _ => PointerTime(p, action)
+                };
+            double at = action == Gesture.Overview ? w * ms / length : Align(X(ms));
+            if (preview && action != Gesture.Overview)
+                dc.DrawLine(new Pen(Ink("Muted"), 1), new Point(at, 18), new Point(at, OverviewTop - 3));
+            var label = Text(Format.Clock(ms, true), preview ? Ink("Text") : Brushes.White);
+            double offset = Align(Math.Clamp(at - label.Width / 2, 6, Math.Max(6, w - label.Width - 6)));
+            dc.DrawRoundedRectangle(Ink(preview ? "Raised" : "Brand"), null,
+                new Rect(offset - 6, 0, label.Width + 12, 18), 4, 4);
             dc.DrawText(label, new Point(offset, 1));
         }
-        if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(Ink("ActiveLine"), 1), new Rect(.5, .5, w - 1, h - 1));
+        if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(Ink("Focus"), 1), new Rect(.5, .5, w - 1, h - 1));
     }
 
     // WPF coalesces selection, layout and zoom changes into its next render pass.
@@ -248,7 +287,7 @@ internal sealed class Timeline : FrameworkElement
         {
             double x = X(t);
             var label = Text(Format.Clock((int)t, step < 1000), labelInk);
-            if (x >= 0 && x + label.Width < w) dc.DrawText(label, new Point(x + 1, 0));
+            if (x >= 0 && x + label.Width < w) dc.DrawText(label, new Point(Align(x + 1), 0));
             for (int j = 0; j < 5; j++)
             {
                 double tick = X(t + step * j / 5);
@@ -314,15 +353,15 @@ internal sealed class Timeline : FrameworkElement
             label.MaxLineCount = 1;
             label.Trimming = TextTrimming.CharacterEllipsis;
             label.LineHeight = 18;
-            dc.DrawText(label, new Point(x + inset, bottom - band + (band - label.LineHeight) / 2));
+            dc.DrawText(label, new Point(Align(x + inset), Align(bottom - band + (band - label.LineHeight) / 2)));
         }
         if (CanEdit && b - a >= 16)
             foreach (double x in new[] { a, b })
                 if (x >= 0 && x <= w)
                 {
-                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(x - 2, 20, 4, bottom - 20), 2, 2);
-                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(x - 4, mid - 6, 8, 12), 3, 3);
-                    dc.DrawRectangle(Ink("Panel"), null, new Rect(x - 1, mid - 3, 2, 6));
+                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(Align(x) - 1, 20, 2, bottom - 20), 2, 2);
+                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(Align(x) - 4, mid - 8, 8, 16), 3, 3);
+                    dc.DrawRectangle(Ink("Panel"), null, new Rect(Align(x) - 1, mid - 4, 2, 8));
                 }
     }
 }

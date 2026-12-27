@@ -56,10 +56,17 @@ static partial class Program
                 return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
             }
             foreach (var pair in new[] { ("Text", "Panel"), ("Sub", "Panel"), ("Muted", "Selection"), ("Accent", "Selection"),
-                ("Amber", "Caution"), ("White", "Brand"), ("Sub", "Match"), ("Text", "Match"), ("Sub", "Clip") })
+                ("Amber", "Caution"), ("White", "Brand"), ("Sub", "Match"), ("Text", "Match"), ("Sub", "Clip"),
+                ("Text", "Field"), ("Muted", "Rail"), ("Muted", "Key"), ("Accent", "Field"), ("Sub", "Selection"),
+                ("Info", "Selection"), ("Success", "Selection"), ("Coral", "Selection"), ("Amber", "Selection"),
+                ("PlayerText", "Player"), ("PlayerText", "PlayerActive"), ("PlayerAccent", "Player") })
                 Require(Contrast(pair.Item1, pair.Item2) >= 4.5, $"text contrast {pair} light={light}");
             Require(Contrast("Wave", "Rail") >= 3 && Contrast("Playhead", "Rail") >= 3 &&
-                Contrast("ActiveLine", "Selection") >= 3, $"timeline contrast light={light}");
+                Contrast("ActiveLine", "Selection") >= 3 && Contrast("Playhead", "Selection") >= 3 &&
+                Contrast(light ? "Rail" : "Playhead", "Brand") >= 3, $"timeline contrast light={light}");
+            Require(Contrast("Focus", "Field") >= 3 && Contrast("Focus", "Panel") >= 3 &&
+                Contrast("InputEdge", "Field") >= 3 && Contrast("InputEdge", "Panel") >= 3,
+                $"focus and field contrast light={light}");
         }
     }
 
@@ -112,6 +119,10 @@ static partial class Program
         Require(TextOptions.GetTextRenderingMode(win) == TextRenderingMode.Grayscale &&
             TextOptions.GetTextRenderingMode(win.Chinese) == TextRenderingMode.Grayscale,
             "consistent grayscale rendering across the window and editor");
+        Require(TextOptions.GetTextHintingMode(win) == TextHintingMode.Fixed && win.UseLayoutRounding &&
+            win.SnapsToDevicePixels && win.Chinese.FontWeight == FontWeights.Normal &&
+            TextBlock.GetLineHeight(win.Chinese) == SentenceView.Leading(win.Chinese.FontSize),
+            "static aligned text and consistent editor leading");
         Record("lines", total);
         Record("duration_ms", media.Duration);
         Record("working_set_mib", Environment.WorkingSet / 1048576);
@@ -278,6 +289,8 @@ static partial class Program
             return y >= -1 && end <= win.Lines.ActualHeight + 1;
         }
         Require(SelectionVisible(), "large selected sentence remains visible after shrinking");
+        Require(win.Chinese.ViewportHeight >= TextBlock.GetLineHeight(win.Chinese) * 2,
+            "two whole translation lines at the minimum window size");
         await Picture("minimum");
         var sourceLine = (ReviewRow)win.Lines.SelectedItem;
         var visual = Child<SentenceView>((ListBoxItem)win.Lines.ItemContainerGenerator.ContainerFromItem(sourceLine))!;
@@ -314,6 +327,17 @@ static partial class Program
         Require(win.Find.ActualWidth >= 135 && win.Chinese.ActualHeight >= 40 &&
             win.Track.IsVisible && win.Screen.ActualHeight >= 78, "compact search and timeline remain usable");
         Require(Fits(win.TimeRow, win.EditorPanel) && Fits(win.Chinese, win.EditorPanel), "timing visible next to compact search");
+        double transcriptWidth = win.Transcript.ActualWidth, viewWidth = win.ViewingPane.ActualWidth;
+        Click(win.LibraryButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.RailPanel.IsVisible && !win.Transcript.IsEnabled && win.RailWidth.ActualWidth == 0 &&
+            Math.Abs(win.RailPanel.ActualWidth - transcriptWidth) < 2 && win.ViewingPane.ActualWidth == viewWidth &&
+            win.RailPanel.TranslatePoint(new Point(0, win.RailPanel.ActualHeight), win.WavePanel).Y <= 1,
+            "compact library covers the transcript only and preserves media width");
+        Click(win.CloseLibrary);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(!win.RailPanel.IsVisible && win.Transcript.IsEnabled && win.Find.Text == "the",
+            "library dismissal restores the search");
         await Picture("compact-search");
         scroll.ScrollToVerticalOffset(scroll.ScrollableHeight);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);

@@ -18,7 +18,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="Item" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Item" Background="Transparent" CornerRadius="{StaticResource ControlCorner}" Padding="{TemplateBinding Padding}">
                             <DockPanel>
                                 <ContentControl x:Name="Icon" Content="{TemplateBinding Icon}" Style="{StaticResource Glyph}" FontSize="16" Margin="0,0,10,0"/>
                                 <TextBlock DockPanel.Dock="Right" x:Name="Hint" Foreground="{DynamicResource Muted}" FontSize="12"
@@ -36,7 +36,7 @@
                                 <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
                                 <Setter Property="FontWeight" Value="Medium"/>
                             </Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.46"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource Disabled}"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -52,13 +52,14 @@
         <Style TargetType="ContextMenu">
             <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
             <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
+            <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
             <Setter Property="UseLayoutRounding" Value="True"/>
             <Setter Property="Foreground" Value="{DynamicResource Text}"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="MinWidth" Value="184"/>
             <Setter Property="Template">
                 <Setter.Value><ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="9" Padding="5">
+                    <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="{StaticResource PanelCorner}" Padding="5">
                         <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                     </Border>
                 </ControlTemplate></Setter.Value>
@@ -115,16 +116,16 @@
                         </StackPanel>
                     </Button>
                     <Button x:Name="SettingsButton" Click="Configure" Style="{StaticResource IconButton}" ToolTip="生成设置" Content="{StaticResource Icon.Settings}" Margin="4,0,12,0"/>
-                    <Border x:Name="GenerateGroup" Height="35" Background="{DynamicResource Brand}" CornerRadius="7" BorderBrush="{DynamicResource Brand}" BorderThickness="1">
+                    <Border x:Name="GenerateGroup" Height="35" Background="{DynamicResource Brand}" CornerRadius="{StaticResource ControlCorner}" BorderBrush="{DynamicResource Brand}" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" TextElement.Foreground="White">
-                            <Button x:Name="GenerateButton" Click="Generate" Style="{StaticResource Flat}" Foreground="{Binding Foreground,ElementName=ModeButton}" Padding="12,0,10,0" MinHeight="30" ToolTipService.ShowOnDisabled="True" ToolTip="生成并自动复用可用片段">
+                            <Button x:Name="GenerateButton" FocusVisualStyle="{StaticResource ActionFocus}" Click="Generate" Style="{StaticResource Flat}" Foreground="{Binding Foreground,ElementName=ModeButton}" Padding="12,0,10,0" MinHeight="30" ToolTipService.ShowOnDisabled="True" ToolTip="生成并自动复用可用片段">
                                 <StackPanel Orientation="Horizontal">
                                     <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Spark}" FontSize="18"/>
                                     <TextBlock x:Name="GenerateLabel" Text="生成成片" Margin="7,0,0,0"/>
                                 </StackPanel>
                             </Button>
                             <Border Width="1" Background="{Binding Foreground,ElementName=ModeButton}" Opacity="0.26" Height="17" VerticalAlignment="Center"/>
-                            <Button x:Name="ModeButton" Style="{StaticResource IconButton}" Foreground="White" Content="{StaticResource Icon.Down}" Width="30" FontSize="16" ToolTip="选择生成范围" Click="ShowMenu">
+                            <Button x:Name="ModeButton" FocusVisualStyle="{StaticResource ActionFocus}" Style="{StaticResource IconButton}" Foreground="White" Content="{StaticResource Icon.Down}" Width="30" FontSize="16" ToolTip="选择生成范围" Click="ShowMenu">
                                 <Button.ContextMenu>
                                     <ContextMenu>
                                         <MenuItem Header="先校对译稿" Icon="{StaticResource Icon.Captions}" Click="TranslateOnly"/>
@@ -135,7 +136,7 @@
                             </Button>
                         </StackPanel>
                     </Border>
-                    <Button x:Name="ExportButton" Click="Export" Height="35" Margin="9,0,5,0" ToolTip="校验并导出成片与字幕   Ctrl+E" AutomationProperties.Name="导出成片">
+                    <Button x:Name="ExportButton" Click="Export" ToolTipService.ShowOnDisabled="True" Height="35" Margin="9,0,5,0" ToolTip="校验并导出成片与字幕   Ctrl+E" AutomationProperties.Name="导出成片">
                         <StackPanel Orientation="Horizontal">
                             <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Export}"/>
                             <TextBlock Text="导出" Margin="7,0,0,0"/>
@@ -193,6 +194,7 @@
                         </StackPanel>
                     </Button>
                     <DockPanel Grid.Row="1" Margin="7,12,2,8">
+                        <Button x:Name="CloseLibrary" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Click="ToggleLibrary" ToolTip="返回校对   Esc" Content="{StaticResource Icon.Close}" Visibility="Collapsed"/>
                         <Button x:Name="AttachButton" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Folder}" Click="Attach" DockPanel.Dock="Right" ToolTip="打开已有的工作站任务目录"/>
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="任务库" Foreground="{DynamicResource Sub}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -214,14 +216,14 @@
                             <DataTemplate>
                                 <Grid Margin="8,11" ToolTip="{Binding Input}">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                    <Border Height="38" Background="#0A0E15" CornerRadius="5" VerticalAlignment="Center">
+                                    <Border Height="38" Background="{StaticResource ScreenBlack}" CornerRadius="5" VerticalAlignment="Center">
                                         <Grid ClipToBounds="True">
                                             <ContentControl Content="{StaticResource Icon.Captions}" Style="{StaticResource Glyph}" Foreground="{DynamicResource Muted}"/>
                                             <Image Source="{Binding Poster}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                                         </Grid>
                                     </Border>
                                     <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontSize="13" LineHeight="19" MaxHeight="40" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" FontWeight="Medium"/>
+                                        <TextBlock Text="{Binding Name}" FontSize="13" LineHeight="19" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" FontWeight="Medium"/>
                                         <WrapPanel Margin="0,5,0,0">
                                             <TextBlock Text="{Binding Status}" FontSize="12" Margin="0,0,8,0">
                                                 <TextBlock.Style>
@@ -272,7 +274,7 @@
                         <ColumnDefinition x:Name="SplitGap" Width="6"/>
                         <ColumnDefinition x:Name="PreviewWidth" Width="1.1*" MinWidth="385"/>
                     </Grid.ColumnDefinitions>
-                    <Border x:Name="Transcript" CornerRadius="9" Padding="0,0,0,6" PreviewMouseWheel="ZoomReading" Background="{DynamicResource Panel}">
+                    <Border x:Name="Transcript" CornerRadius="{StaticResource PanelCorner}" Padding="0,0,0,6" PreviewMouseWheel="ZoomReading" Background="{DynamicResource Panel}">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
                             <Border x:Name="TranscriptHeader" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1" Padding="20,14,17,0">
@@ -288,13 +290,13 @@
                                         </StackPanel>
                                         <Grid x:Name="FindBox" Margin="18,0,0,0">
                                             <TextBox x:Name="Find" VerticalAlignment="Center" Height="32" FontSize="13" Padding="33,3,9,3" BorderBrush="Transparent"
-                                                TextChanged="SearchChanged" AutomationProperties.Name="查找双语、读稿、回听或句号" ToolTip="输入文字或 #句号，按 Enter 跳转，Shift+Enter 返回"/>
+                                                TextChanged="SearchChanged" AutomationProperties.Name="查找双语、读稿、回听或句子序号" ToolTip="输入文字或 #序号，按 Enter 跳转，Shift+Enter 返回"/>
                                             <ContentControl Content="{StaticResource Icon.Find}" Style="{StaticResource Glyph}" Margin="10,0,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource Muted}"/>
                                             <DockPanel x:Name="FindHint" Margin="34,0,7,0" IsHitTestVisible="False">
                                                 <Border DockPanel.Dock="Right" CornerRadius="4" Background="{DynamicResource Key}" VerticalAlignment="Center">
-                                                    <TextBlock Text="Ctrl F" Style="{StaticResource Keycap}"/>
+                                                    <TextBlock Text="Ctrl+F" Style="{StaticResource Keycap}"/>
                                                 </Border>
-                                                <TextBlock Text="查找" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="FindPlaceholder" Text="查找" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                                             </DockPanel>
                                         </Grid>
                                     </DockPanel>
@@ -355,6 +357,7 @@
                                 </Grid>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Accent}"/></Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Focus}"/></Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
                         </GridSplitter.Template>
@@ -365,16 +368,25 @@
                             <RowDefinition Height="1"/>
                             <RowDefinition x:Name="InspectorHeight" Height="268" MinHeight="160"/>
                         </Grid.RowDefinitions>
-                        <Border x:Name="VideoPanel" Background="#18181C">
+                        <Border x:Name="VideoPanel" Background="{StaticResource Player}">
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="50"/></Grid.RowDefinitions>
-                                <Grid Grid.Row="0" Background="#09090B" ClipToBounds="True" x:Name="Screen" >
-                                    <TextBlock Text="" x:Name="PlayerInfo" Foreground="#C3C4D0" Style="{StaticResource Small}" HorizontalAlignment="Center" TextWrapping="Wrap" Margin="16"/>
+                                <Grid Grid.Row="0" Background="{StaticResource ScreenBlack}" ClipToBounds="True" x:Name="Screen" >
+                                    <TextBlock Text="" x:Name="PlayerInfo" Foreground="{StaticResource PlayerSub}" Style="{StaticResource Small}" HorizontalAlignment="Center" TextWrapping="Wrap" Margin="16"/>
                                     <Image x:Name="PreviewPoster" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                                     <Border x:Name="PreviewLoading" Background="#DE191A20" CornerRadius="5" HorizontalAlignment="Center" VerticalAlignment="Center"
                                             Padding="14,7">
-                                        <TextBlock Foreground="#F4F5FA" FontSize="13" Text="正在载入预览…" AutomationProperties.LiveSetting="Polite"/>
+                                        <TextBlock Foreground="{StaticResource PlayerText}" FontSize="13" Text="正在载入预览…" AutomationProperties.LiveSetting="Polite"/>
                                     </Border>
+                                    <Button x:Name="StartPreview" Visibility="Collapsed" Style="{StaticResource Flat}"
+                                            Background="{StaticResource PlayerRaised}" Foreground="{StaticResource PlayerText}"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14,8"
+                                            AutomationProperties.Name="从头播放原片" Click="PlayPause">
+                                        <StackPanel Orientation="Horizontal">
+                                            <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Play}" FontSize="14" Margin="0,0,8,0"/>
+                                            <TextBlock Text="从头播放原片"/>
+                                        </StackPanel>
+                                    </Button>
                                     <vlc:VideoView x:Name="Video" Focusable="False" AutomationProperties.Name="课程画面"/>
                                 </Grid>
                                 <Grid Grid.Row="1" x:Name="LiveCaptions" Visibility="Collapsed" Margin="20,6" PreviewMouseWheel="ZoomReading">
@@ -382,11 +394,11 @@
                                     <TextBlock x:Name="LiveChinese" Foreground="White" VerticalAlignment="Bottom" TextAlignment="Center" FontWeight="Medium"
                                         LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                         ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                                    <TextBlock x:Name="LiveEnglish" Grid.Row="1" Foreground="#D3D3DC" VerticalAlignment="Top" TextAlignment="Center"
+                                    <TextBlock x:Name="LiveEnglish" Grid.Row="1" Foreground="{StaticResource PlayerSub}" VerticalAlignment="Top" TextAlignment="Center"
                                         LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                         ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </Grid>
-                                <Grid Grid.Row="2" Background="#1A1A1F">
+                                <Grid Grid.Row="2" Background="{StaticResource Player}">
                                     <Slider x:Name="SeekBar" Minimum="0" Maximum="1" Style="{StaticResource Seek}" VerticalAlignment="Top"
                                         AutomationProperties.Name="视频进度" SmallChange="1000" LargeChange="10000" ValueChanged="Scrub"
                                         PreviewMouseLeftButtonDown="StartScrub" PreviewMouseMove="MoveScrub" PreviewMouseLeftButtonUp="EndScrub" LostMouseCapture="LostScrub"/>
@@ -396,14 +408,14 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBox x:Name="JumpTime" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"
                                             FontFamily="{StaticResource Mono}" FontSize="13" Width="132" Height="30" MinHeight="30"
-                                            Background="#27282E" Foreground="#FAFAFF" Padding="8,2"
+                                            Background="{StaticResource PlayerRaised}" Foreground="{StaticResource PlayerText}" Padding="8,2"
                                             AutomationProperties.Name="跳到时间" LostKeyboardFocus="EndJump">
                                             <TextBox.ToolTip>
                                                 <ToolTip x:Name="JumpHint" PlacementTarget="{Binding ElementName=JumpTime}" Placement="Top"/>
                                             </TextBox.ToolTip>
                                         </TextBox>
                                         <StackPanel x:Name="PositionGroup" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border x:Name="AudioChoice" CornerRadius="7" Background="#0F0F13" Padding="2" VerticalAlignment="Center">
+                                            <Border x:Name="AudioChoice" CornerRadius="{StaticResource ControlCorner}" Background="{StaticResource PlayerTray}" Padding="2" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal">
                                                     <RadioButton x:Name="Original" Content="原片" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" IsChecked="True" ToolTip="切换至原片，保留播放位置"/>
                                                     <RadioButton x:Name="Dubbed" Content="配音" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" ToolTip="切换至配音，保留播放位置"/>
@@ -411,13 +423,13 @@
                                             </Border>
                                             <StackPanel x:Name="ClockGroup" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button x:Name="JumpButton" Click="StartJump" Style="{StaticResource Quiet}" Padding="3,0" MinHeight="18" Foreground="#FAFAFF"
+                                                    <Button x:Name="JumpButton" Click="StartJump" Style="{StaticResource Quiet}" Padding="3,0" MinHeight="18" Foreground="{StaticResource PlayerText}"
                                                         ToolTip="跳到指定时间   Ctrl+G" AutomationProperties.Name="跳到时间">
                                                         <TextBlock x:Name="PlayTime" FontFamily="{StaticResource Mono}" FontWeight="Normal" FontSize="13" Text="00:00.000"/>
                                                     </Button>
-                                                    <TextBlock x:Name="TotalTime" FontFamily="{StaticResource Mono}" Foreground="#B7B6C2" FontSize="12" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                                                    <TextBlock x:Name="TotalTime" FontFamily="{StaticResource Mono}" Foreground="{StaticResource PlayerSub}" FontSize="12" VerticalAlignment="Center" Margin="2,0,0,0"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="PreviewInfo" Style="{StaticResource Small}" Foreground="#C2C1CB" FontSize="12" Margin="10,0,0,0"
+                                                <TextBlock x:Name="PreviewInfo" Style="{StaticResource Small}" Foreground="{StaticResource PlayerAccent}" FontSize="12" Margin="10,0,0,0"
                                                            ToolTip="画面对应的字幕序号。连听、编辑或浏览其他位置时，校对对象保持不变。"/>
                                             </StackPanel>
                                         </StackPanel>
@@ -428,9 +440,9 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                                             <Button x:Name="LoopButton" Style="{StaticResource Transport}" Click="Loop" Content="{StaticResource Icon.Repeat}" ToolTip="循环当前句   L"/>
-                                            <Button x:Name="RateButton" Style="{StaticResource Quiet}" Foreground="#ECEBF2" Width="42" Padding="1,0" Content="1.0×" FontSize="13" ToolTip="切换预览速度" Click="Rate"/>
+                                            <Button x:Name="RateButton" Style="{StaticResource Quiet}" Foreground="{StaticResource PlayerText}" Width="42" Padding="1,0" Content="1.0×" FontSize="13" ToolTip="切换预览速度" Click="Rate"/>
                                             <Button x:Name="MuteButton" Content="{StaticResource Icon.Speaker}" Click="Mute" Style="{StaticResource Transport}" ToolTip="静音或恢复音量"/>
-                                            <Slider x:Name="Sound" Width="60" Foreground="#E1E0EA" Background="#61616A" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
+                                            <Slider x:Name="Sound" Width="60" Foreground="{StaticResource PlayerSub}" Background="{StaticResource PlayerTrack}" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
                                             <Button x:Name="ExpandButton" Style="{StaticResource Transport}" Click="ExpandPreview" Content="{StaticResource Icon.Expand}" ToolTip="放大预览   F11"/>
                                         </StackPanel>
                                     </Grid>
@@ -448,6 +460,7 @@
                                     </Grid>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Accent}"/></Trigger>
+                                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource Focus}"/></Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </GridSplitter.Template>
@@ -461,15 +474,16 @@
                                             <Button x:Name="UndoEdit" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Undo}" FontSize="16" ToolTip="撤销修改   Ctrl+Z" Click="Undo"/>
                                             <Button x:Name="RedoEdit" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Redo}" FontSize="16" ToolTip="重做修改   Ctrl+Y" Click="Redo"/>
                                             <Border Width="1" Background="{DynamicResource Divider}" Height="14" VerticalAlignment="Center" Margin="4,0"/>
-                                            <Button x:Name="MarkButton" Click="Mark" Style="{StaticResource Quiet}" FontSize="13" Foreground="{DynamicResource Accent}" ToolTip="核对并跳到下一句   Ctrl+Enter">
+                                            <Button x:Name="MarkButton" AutomationProperties.Name="{Binding Text, ElementName=MarkText}" Click="Mark" Style="{StaticResource Quiet}" FontSize="13" Padding="10,3" ToolTip="核对并跳到下一句   Ctrl+Enter">
                                                 <StackPanel Orientation="Horizontal">
                                                     <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Check}" FontSize="16"/>
                                                     <TextBlock x:Name="MarkText" Text="核对并继续" Margin="5,0,0,0"/>
+                                                    <TextBlock x:Name="MarkKey" Text="Ctrl+Enter" Style="{StaticResource Keycap}" Foreground="{DynamicResource Accent}" Margin="5,0,0,0" Padding="3,0,0,0"/>
                                                 </StackPanel>
                                             </Button>
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock x:Name="EditNumber" FontFamily="{StaticResource Mono}" FontSize="14" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="1,0,16,4"/>
+                                            <TextBlock x:Name="EditNumber" FontFamily="{StaticResource Mono}" FontSize="13" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                             <RadioButton x:Name="TextTab" GroupName="editor" Content="编辑译文" Style="{StaticResource Choice}" IsChecked="True" Checked="EditTabChanged"/>
                                             <RadioButton x:Name="VoiceTab" GroupName="editor" Content="读稿与回听" Style="{StaticResource Choice}" Margin="0" Checked="EditTabChanged"/>
                                         </StackPanel>
@@ -489,12 +503,12 @@
                                         </Button>
                                         <DockPanel Grid.Row="1" x:Name="OriginalRow" Margin="1,0,0,5">
                                             <Button x:Name="EnglishEdit" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="修订对应的英文原稿" Click="EditEnglish" VerticalAlignment="Top"/>
-                                            <TextBlock Style="{StaticResource Small}" FontWeight="SemiBold" Text="EN" VerticalAlignment="Top" Width="30" Margin="0,4,0,0"/>
+                                            <TextBlock Style="{StaticResource Small}" FontWeight="SemiBold" Text="原文" VerticalAlignment="Top" Width="40" Margin="0,5,0,0"/>
                                             <TextBlock x:Name="EnglishText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" Margin="0,3,5,0"/>
                                         </DockPanel>
                                         <DockPanel Grid.Row="2">
-                                            <TextBlock Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Text="ZH" Width="31" VerticalAlignment="Top" Margin="0,9,0,0"/>
-                                            <TextBox x:Name="Chinese" FontWeight="Medium" BorderBrush="Transparent" TextWrapping="Wrap" AcceptsReturn="False" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="10,5" TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
+                                            <TextBlock Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Text="译文" Width="41" VerticalAlignment="Top" Margin="0,9,0,0"/>
+                                            <TextBox x:Name="Chinese" FontWeight="Normal" TextWrapping="Wrap" AcceptsReturn="False" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="10,5" TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
                                         </DockPanel>
                                         <StackPanel Grid.Row="3" x:Name="TimeRow" Orientation="Horizontal" Margin="31,6,0,1" VerticalAlignment="Center">
                                             <Button Content="{StaticResource Icon.In}" x:Name="InButton" Style="{StaticResource ActionIcon}" ToolTip="将播放头设为本句起点   I" Click="SetIn"/>
@@ -511,24 +525,32 @@
                                             <TextBlock x:Name="EvidenceText" TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Amber}" FontSize="13" Margin="0,0,0,6"/>
                                             <DockPanel Margin="0,2,0,6">
                                                 <Button x:Name="ReadingButton" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="只改本句读法，保留画面字幕   Ctrl+R" Click="EditSpoken" VerticalAlignment="Top"/>
-                                                <TextBlock x:Name="ReadTitle" Text="读稿" Style="{StaticResource Small}" Width="46" Foreground="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                                                <TextBlock x:Name="ReadTitle" Text="读稿" Style="{StaticResource Small}" Width="72" Foreground="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,3,0,0"/>
                                                 <TextBlock x:Name="Spoken" TextWrapping="Wrap"/>
                                             </DockPanel>
                                             <DockPanel>
-                                                <TextBlock Text="回听" Style="{StaticResource Small}" Width="46" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                                                <TextBlock Text="回听转写" Style="{StaticResource Small}" Width="72" VerticalAlignment="Top" Margin="0,3,0,0"/>
                                                 <TextBlock x:Name="Heard" TextWrapping="Wrap" Foreground="{DynamicResource Sub}"/>
                                             </DockPanel>
-                                            <TextBlock x:Name="EditSummary" Style="{StaticResource Small}" Margin="46,8,0,4"/>
+                                            <TextBlock x:Name="EditSummary" Style="{StaticResource Small}" Margin="72,8,0,4"/>
                                         </StackPanel>
                                     </ScrollViewer>
                                     <DockPanel Grid.Row="2" Margin="0,5,0,0">
                                         <CheckBox x:Name="Context" Content="连听上下句" FontSize="13" VerticalAlignment="Center" DockPanel.Dock="Right" ToolTip="按原时间顺序连听相邻片段，遇长停顿结束"/>
                                         <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="PlaySource" Click="PlayOriginal" Padding="12,4" MinHeight="32" ToolTip="听本句原声   Ctrl+1">
-                                                <StackPanel Orientation="Horizontal"><ContentControl Style="{StaticResource Glyph}" FontSize="16" Content="{StaticResource Icon.Headphones}" Margin="0,0,6,0"/><TextBlock Text="听原声"/></StackPanel>
+                                            <Button x:Name="PlaySource" Click="PlayOriginal" AutomationProperties.Name="听本句原声" AutomationProperties.AcceleratorKey="Ctrl+1" Padding="12,4" MinHeight="32" ToolTip="听本句原声   Ctrl+1">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ContentControl Style="{StaticResource Glyph}" FontSize="16" Content="{StaticResource Icon.Headphones}" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="听原声"/>
+                                                    <TextBlock x:Name="SourceKey" Text="Ctrl+1" Style="{StaticResource Keycap}" Margin="7,0,0,0" Padding="3,0,0,0"/>
+                                                </StackPanel>
                                             </Button>
-                                            <Button x:Name="PlayDub" Click="PlayChinese" Padding="12,4" MinHeight="32" Margin="8,0,0,0" ToolTip="听本句配音   Ctrl+2">
-                                                <StackPanel Orientation="Horizontal"><ContentControl Style="{StaticResource Glyph}" FontSize="16" Content="{StaticResource Icon.Mic}" Margin="0,0,6,0"/><TextBlock Text="听配音"/></StackPanel>
+                                            <Button x:Name="PlayDub" Click="PlayChinese" AutomationProperties.Name="听本句配音" AutomationProperties.AcceleratorKey="Ctrl+2" ToolTipService.ShowOnDisabled="True" Padding="12,4" MinHeight="32" Margin="8,0,0,0" ToolTip="听本句配音   Ctrl+2">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ContentControl Style="{StaticResource Glyph}" FontSize="16" Content="{StaticResource Icon.Mic}" Margin="0,0,6,0"/>
+                                                    <TextBlock Text="听配音"/>
+                                                    <TextBlock x:Name="DubKey" Text="Ctrl+2" Style="{StaticResource Keycap}" Margin="7,0,0,0" Padding="3,0,0,0"/>
+                                                </StackPanel>
                                             </Button>
                                         </StackPanel>
                                     </DockPanel>
@@ -556,7 +578,7 @@
                             </StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ContentControl Style="{StaticResource Glyph}" Foreground="{DynamicResource Accent}" Content="{StaticResource Icon.Wave}" FontSize="18" Margin="0,0,7,0"/>
-                                <TextBlock Text="时间轴" FontWeight="Medium" FontSize="13" VerticalAlignment="Center" Margin="0,0,15,0"/>
+                                <TextBlock Text="时间轴" ToolTip="滚轮缩放，Shift + 滚轮横移，拖动两端调整时间" FontWeight="Medium" FontSize="13" VerticalAlignment="Center" Margin="0,0,15,0"/>
                                 <Rectangle Height="2" Width="12" Fill="{DynamicResource Wave}"/>
                                 <TextBlock Text="人声" Margin="6,0,15,0" Style="{StaticResource Small}"/>
                                 <Ellipse Width="6" Height="6" Fill="{DynamicResource Accent}"/>
@@ -565,7 +587,7 @@
                                 <TextBlock Text="待复核" Margin="6,0,15,0" Style="{StaticResource Small}"/>
                             </StackPanel>
                         </DockPanel>
-                        <local:Timeline Grid.Row="1" Margin="0,1,0,0" ToolTip="拖动边界调整时间，滚轮缩放，Shift + 滚轮横移" ToolTipService.InitialShowDelay="1600" x:Name="Track" AutomationProperties.Name="人声波形与字幕时间轴" AutomationProperties.HelpText="方向键左右定位，Shift 加方向键移动一秒，I 和 O 设置起止时间"/>
+                        <local:Timeline Grid.Row="1" Margin="0,1,0,0" x:Name="Track" AutomationProperties.Name="人声波形与字幕时间轴" AutomationProperties.HelpText="拖动边界调整时间，滚轮缩放，Shift 加滚轮横移。方向键左右定位，Shift 加方向键移动一秒，I 和 O 设置起止时间"/>
                     </Grid>
                 </Border>
             </Grid>
@@ -597,7 +619,7 @@
                 </StackPanel>
             </Grid>
             <Border x:Name="DropHint" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Top" Panel.ZIndex="5" Visibility="Collapsed" IsHitTestVisible="False"
-                Margin="12" Background="{DynamicResource Selection}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="7" Padding="18,10">
+                Margin="12" Background="{DynamicResource Selection}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="{StaticResource ControlCorner}" Padding="18,10">
                 <StackPanel Orientation="Horizontal">
                     <ContentControl Style="{StaticResource Glyph}" Foreground="{DynamicResource Accent}" Content="{StaticResource Icon.Plus}" Margin="0,0,8,0"/>
                     <TextBlock Text="松开鼠标，导入本地视频" FontWeight="Medium" Foreground="{DynamicResource Accent}"/>

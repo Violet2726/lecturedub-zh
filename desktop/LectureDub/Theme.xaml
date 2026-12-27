@@ -6,12 +6,35 @@
     <FontFamily x:Key="StudioFont">./Fonts/#Inter, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
     <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
     <FontFamily x:Key="Symbol">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <!-- Video controls stay on a neutral dark surface in both appearances. -->
+    <SolidColorBrush x:Key="ScreenBlack" Color="#090A0E"/>
+    <SolidColorBrush x:Key="Player" Color="#161820"/>
+    <SolidColorBrush x:Key="PlayerTray" Color="#0D0F16"/>
+    <SolidColorBrush x:Key="PlayerRaised" Color="#2D3140"/>
+    <SolidColorBrush x:Key="PlayerActive" Color="#464665"/>
+    <SolidColorBrush x:Key="PlayerText" Color="#F2F3FA"/>
+    <SolidColorBrush x:Key="PlayerSub" Color="#C4C8D7"/>
+    <SolidColorBrush x:Key="PlayerAccent" Color="#BCBAFF"/>
+    <SolidColorBrush x:Key="PlayerTrack" Color="#555B6C"/>
+    <CornerRadius x:Key="ControlCorner">6</CornerRadius>
+    <CornerRadius x:Key="PanelCorner">9</CornerRadius>
+    <Style x:Key="ActionFocus" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border BorderBrush="{DynamicResource Focus}" BorderThickness="2" Margin="-3" CornerRadius="8"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="WindowStyle" TargetType="Window">
         <Setter Property="Background" Value="{DynamicResource Background}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
     </Style>
@@ -45,11 +68,11 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Edge" CornerRadius="7" BorderBrush="{TemplateBinding BorderBrush}"
+                    <Border x:Name="Edge" CornerRadius="{StaticResource ControlCorner}" BorderBrush="{TemplateBinding BorderBrush}"
                         Background="{TemplateBinding Background}" BorderThickness="{TemplateBinding BorderThickness}">
                         <Grid>
-                            <Border x:Name="Light" CornerRadius="6"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
+                            <Border x:Name="Light" CornerRadius="{StaticResource ControlCorner}"/>
+                            <ContentPresenter x:Name="Label" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                 HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Grid>
@@ -57,18 +80,28 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Light" Property="Background" Value="{StaticResource Hot}"/></Trigger>
                         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Light" Property="Background" Value="{StaticResource Press}"/></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
-                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Edge" Property="Opacity" Value="0.46"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Label" Property="Opacity" Value="0.52"/>
+                            <Setter TargetName="Light" Property="Background" Value="Transparent"/>
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
     </Style>
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Background" Value="{DynamicResource Text}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Text}"/>
-        <Setter Property="Foreground" Value="{DynamicResource Panel}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ActionFocus}"/>
+        <Setter Property="Background" Value="{DynamicResource Brand}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Brand}"/>
+        <Setter Property="Foreground" Value="White"/>
         <Setter Property="FontWeight" Value="Medium"/>
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Background" Value="{DynamicResource Raised}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
     <Style x:Key="Flat" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Background" Value="Transparent"/>
@@ -102,12 +135,12 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="TabEdge" Background="{TemplateBinding Background}" BorderThickness="1" CornerRadius="6"
+                    <Border x:Name="TabEdge" Background="{TemplateBinding Background}" BorderThickness="1" CornerRadius="{StaticResource ControlCorner}"
                         BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabEdge" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabEdge" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -130,17 +163,11 @@
         <Setter Property="Margin" Value="0,0,6,0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="MinHeight" Value="26"/>
-        <Style.Triggers>
-            <Trigger Property="IsChecked" Value="True">
-                <Setter Property="Background" Value="{DynamicResource Raised}"/>
-                <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-            </Trigger>
-        </Style.Triggers>
     </Style>
     <Style TargetType="TextBox">
         <Setter Property="Background" Value="{DynamicResource Field}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource InputEdge}"/>
         <Setter Property="SelectionBrush" Value="{DynamicResource ActiveLine}"/>
         <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
         <Setter Property="BorderThickness" Value="1"/>
@@ -150,7 +177,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Outline" CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}"
+                    <Border x:Name="Outline" CornerRadius="{StaticResource ControlCorner}" BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}" Background="{TemplateBinding Background}">
                         <Grid>
                             <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}" Foreground="{DynamicResource Muted}" Visibility="Collapsed" Margin="10,0"
@@ -161,8 +188,10 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="Text" Value=""><Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/></Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Muted}"/></Trigger>
-                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
-                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource Disabled}"/>
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -204,7 +233,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Row" Background="Transparent" CornerRadius="7" BorderBrush="Transparent" BorderThickness="1">
+                    <Border x:Name="Row" Background="Transparent" CornerRadius="{StaticResource ControlCorner}" BorderBrush="Transparent" BorderThickness="1">
                         <ContentPresenter />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -214,7 +243,7 @@
                             <Setter TargetName="Row" Property="BorderBrush" Value="Transparent"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Focus}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -252,13 +281,27 @@
         </Setter>
     </Style>
     <Style TargetType="ToolTip">
+        <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
+        <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
         <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
         <Setter Property="Background" Value="{DynamicResource Panel}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
         <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Padding" Value="9,6"/>
+        <Setter Property="Padding" Value="10,7"/>
+        <Setter Property="MaxWidth" Value="480"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="{StaticResource ControlCorner}">
+                        <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap" LineHeight="20"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style x:Key="ActionIcon" TargetType="Button" BasedOn="{StaticResource IconButton}">
         <Setter Property="Width" Value="28"/>
@@ -287,10 +330,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid Background="Transparent">
-                        <Border x:Name="Line" Margin="7,1,0,1" CornerRadius="6"/>
+                        <Border x:Name="Line" Margin="7,1,0,1" CornerRadius="{StaticResource ControlCorner}"/>
                         <ContentPresenter/>
-                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="7,14,0,14" CornerRadius="1.5"/>
-                        <Border x:Name="Focus" Margin="7,1,0,1" CornerRadius="6" BorderThickness="1" IsHitTestVisible="False"/>
+                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="7,10,0,10" CornerRadius="1.5"/>
+                        <Border x:Name="Focus" Margin="7,1,0,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Line" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
@@ -302,7 +345,7 @@
                             <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Accent}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource Focus}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -333,7 +376,7 @@
                             <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                             <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
                         </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -374,7 +417,7 @@
                         </Track>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -382,14 +425,14 @@
         </Setter>
     </Style>
     <Style x:Key="Transport" TargetType="Button" BasedOn="{StaticResource IconButton}">
-        <Setter Property="Foreground" Value="#ECEBF2"/>
+        <Setter Property="Foreground" Value="{StaticResource PlayerText}"/>
         <Setter Property="Width" Value="31"/>
     </Style>
     <Style x:Key="Play" TargetType="Button" BasedOn="{StaticResource Transport}">
         <Setter Property="ContentTemplate" Value="{StaticResource SolidIcon}"/>
         <Setter Property="Width" Value="36"/>
         <Setter Property="Height" Value="36"/>
-        <Setter Property="Foreground" Value="#141418"/>
+        <Setter Property="Foreground" Value="{StaticResource Player}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -400,7 +443,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlayDisc" Property="Fill" Value="#D5CFFF"/></Trigger>
                         <Trigger Property="IsPressed" Value="True"><Setter TargetName="PlayDisc" Property="Fill" Value="#BFBAF8"/></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PlayDisc" Property="Stroke" Value="#9686FF"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PlayDisc" Property="Stroke" Value="{StaticResource PlayerAccent}"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -409,7 +452,7 @@
     <Style x:Key="AudioSegment" TargetType="RadioButton">
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="Foreground" Value="#CBCCD7"/>
+        <Setter Property="Foreground" Value="{StaticResource PlayerSub}"/>
         <Setter Property="Padding" Value="10,4"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Template">
@@ -420,9 +463,9 @@
                         <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Segment" Property="Background" Value="#37373F"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Segment" Property="Background" Value="{StaticResource PlayerRaised}"/></Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Segment" Property="Background" Value="#47474F"/>
+                            <Setter TargetName="Segment" Property="Background" Value="{StaticResource PlayerActive}"/>
                             <Setter Property="Foreground" Value="White"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Segment" Property="BorderBrush" Value="White"/></Trigger>
@@ -443,7 +486,7 @@
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Focusable="False">
                                     <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
-                                        <Border Height="3" Background="#9FACF8"/>
+                                        <Border Height="3" Background="{StaticResource PlayerAccent}"/>
                                     </ControlTemplate></RepeatButton.Template>
                                 </RepeatButton>
                             </Track.DecreaseRepeatButton>
@@ -457,7 +500,7 @@
                             <Track.IncreaseRepeatButton>
                                 <RepeatButton Focusable="False">
                                     <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
-                                        <Border Height="3" Background="#505056"/>
+                                        <Border Height="3" Background="{StaticResource PlayerTrack}"/>
                                     </ControlTemplate></RepeatButton.Template>
                                 </RepeatButton>
                             </Track.IncreaseRepeatButton>
@@ -465,7 +508,7 @@
                         <Border x:Name="FocusRing" IsHitTestVisible="False" BorderThickness="1"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="#B7BFFF"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{StaticResource PlayerAccent}"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
