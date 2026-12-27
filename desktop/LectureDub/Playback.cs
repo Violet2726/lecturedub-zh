@@ -15,7 +15,7 @@ internal sealed class Playback : IDisposable
     private readonly MediaPlayer player;
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly Stopwatch clock = new();
-    private string? file, voice;
+    private string? file;
     private int start, shift, length, pendingSeek, volume;
     private int? stop;
     private bool loading, startPlaying;
@@ -41,22 +41,20 @@ internal sealed class Playback : IDisposable
         timer.Tick += Tick;
     }
 
-    public void Show(string path, int ms, int duration, long videoShiftUs = 0, string? audio = null, int audioStreams = 1)
+    public void Show(string path, int ms, int duration, long videoShiftUs = 0)
     {
-        if (file == path && voice == audio && player.State is not VLCState.Ended and not VLCState.Error)
+        if (file == path && player.State is not VLCState.Ended and not VLCState.Error)
         {
             Seek(ms);
             return;
         }
         Close();
-        if (!Workspace.IsLocal(path) || !File.Exists(path) ||
-            (audio != null && (!Workspace.IsLocal(audio) || !File.Exists(audio))))
+        if (!Workspace.IsLocal(path) || !File.Exists(path))
         {
             Failed?.Invoke("媒体文件不可用，请核对原片位置或重新生成。");
             return;
         }
         file = path;
-        voice = audio;
         length = duration;
         shift = (int)Math.Round(videoShiftUs / 1000d);
         using var media = new Media(vlc, path, FromType.FromPath);
@@ -65,15 +63,6 @@ internal sealed class Playback : IDisposable
         media.AddOption(FormattableString.Invariant($":start-time={Math.Max(1, ms - shift) / 1000d:F3}"));
         media.AddOption(":start-paused");
         media.AddOption(":no-spu");
-        if (audio != null)
-        {
-            if (!media.AddSlave(MediaSlaveType.Audio, 4, new Uri(audio)))
-            {
-                Error("无法挂载中文人声，请检查配音预览。");
-                return;
-            }
-            media.AddOption($":audio-track={audioStreams}");
-        }
         loading = true;
         clock.Restart();
         Seek(ms);
@@ -91,7 +80,7 @@ internal sealed class Playback : IDisposable
     {
         timer.Stop();
         if (file != null) player.Stop();
-        file = voice = null;
+        file = null;
         loading = startPlaying = false;
         stop = null;
         SetPlaying(false);
@@ -117,11 +106,12 @@ internal sealed class Playback : IDisposable
         if (player.State == VLCState.Ended && !loading)
         {
             var path = file;
-            var audio = voice;
-            Show(path, from, length, shift * 1000L, audio);
+            Show(path, from, length, shift * 1000L);
         }
         start = from;
-        Seek(from);
+        // A resume is not another seek. Resetting a paused demuxer here also
+        // discards the decoded frames leading up to the selected sentence.
+        if (Position != from) Seek(from);
         stop = until;
         if (loading) startPlaying = true;
         else
@@ -135,8 +125,15 @@ internal sealed class Playback : IDisposable
     public void Pause()
     {
         startPlaying = false;
-        if (!loading && file != null && player.State == VLCState.Playing) player.SetPause(true);
+        if (!loading && file != null && player.State == VLCState.Playing)
+        {
+            player.SetPause(true);
+            long native = player.Time;
+            if (native >= 0 && native != lastNative)
+                Position = (int)Math.Clamp(native + shift, 0, length);
+        }
         SetPlaying(false);
+        Moved?.Invoke(Position);
     }
 
     public void SetVolume(int value)
@@ -170,16 +167,6 @@ internal sealed class Playback : IDisposable
                 return;
             }
             if (state != VLCState.Paused || player.VoutCount == 0) return;
-            if (voice != null)
-            {
-                var tracks = player.AudioTrackDescription.Where(t => t.Id >= 0).ToArray();
-                if (tracks.Length < 2) return;
-                if (player.AudioTrack != tracks[^1].Id && !player.SetAudioTrack(tracks[^1].Id))
-                {
-                    Error("无法选择中文配音轨，请检查人声文件。");
-                    return;
-                }
-            }
             loading = false;
             player.Volume = volume;
             player.SetRate(rate);
@@ -208,7 +195,7 @@ internal sealed class Playback : IDisposable
         Position = (int)Math.Clamp(native + shift + Math.Min(320, clock.ElapsedMilliseconds * rate), 0, length);
         if (stop is int end && Position >= end)
         {
-            if (Loop) { Play(start, end); return; }
+            if (Loop) { Seek(start); Play(start, end); return; }
             Pause();
             Position = end;
         }

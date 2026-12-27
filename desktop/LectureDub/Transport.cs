@@ -7,6 +7,42 @@ namespace LectureDub;
 
 public partial class MainWindow
 {
+    private bool expanded;
+
+    private void ExpandPreview(object sender, RoutedEventArgs e) => SetExpanded(!expanded);
+
+    private void SetExpanded(bool value)
+    {
+        if (expanded == value) return;
+        expanded = value;
+        Transcript.Visibility = TranscriptSplit.Visibility =
+            EditorPanel.Visibility = EditorSplit.Visibility = ShowIf(!expanded);
+        // Keep the same native video window and the user's splitter positions.
+        Grid.SetColumn(ViewingPane, expanded ? 0 : 2);
+        Grid.SetColumnSpan(ViewingPane, expanded ? 3 : 1);
+        Grid.SetRowSpan(VideoPanel, expanded ? 3 : 1);
+        ExpandButton.Content = expanded ? "\uE73F" : "\uE740";
+        ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";
+        ShowCaption(playback?.Position ?? 0);
+        if (expanded) Track.Focus();
+        else if (current != null)
+        {
+            Lines.Focus();
+            Lines.ScrollIntoView(current);
+        }
+    }
+
+    private void ShowCaption(int ms)
+    {
+        bool burned = Dubbed.IsChecked == true && document?.Stage == "mux" && active?.Options.Subtitles == "bilingual";
+        bool show = expanded && rows.Count > 0 && !burned;
+        LiveCaptions.Visibility = ShowIf(show);
+        if (!show) return;
+        int index = ReviewRow.At(rows,ms);
+        LiveChinese.Text = index >= 0 ? rows[index].Chinese : "";
+        LiveEnglish.Text = index >= 0 ? rows[index].English : "";
+    }
+
     private void ShowPreview(bool chinese, int position)
     {
         if (active == null || closing) return;
@@ -16,8 +52,8 @@ public partial class MainWindow
         Original.IsChecked = !chinese;
         changingAudio = false;
         bool mixed = chinese && document?.Stage == "mux";
-        string source = mixed ? System.IO.Path.Combine(active.Output, "dubbed.mp4") : active.Input;
-        string? voice = chinese && !mixed ? System.IO.Path.Combine(active.Output, ".cache", "mandarin.wav") : null;
+        string source = !chinese ? active.Input : mixed ? System.IO.Path.Combine(active.Output, "dubbed.mp4")
+            : System.IO.Path.Combine(active.Output, ".cache", "preview.mkv");
         PreviewInfo.Text = mixed ? "成片" : chinese ? "未混音" : "";
         try
         {
@@ -35,8 +71,7 @@ public partial class MainWindow
             }
             playback.Pause();
             Video.Visibility = Visibility.Visible;
-            playback.Show(source,position,active.Media.Duration,mixed ? 0 : active.Media.VideoShiftUs,
-                voice, active.Media.AudioStreams);
+            playback.Show(source,position,active.Media.Duration,chinese ? 0 : active.Media.VideoShiftUs);
         }
         catch (Exception ex)
         {
@@ -48,6 +83,7 @@ public partial class MainWindow
     private void TrackPosition(int ms)
     {
         PlayTime.Text = Format.Clock(ms, true);
+        if (expanded) ShowCaption(ms);
         if (!Track.IsMouseCaptured) Track.Move(ms);
         if (playback?.Playing != true || playback.Auditioning || binding || Chinese.IsKeyboardFocusWithin ||
             FromTime.IsKeyboardFocusWithin || ToTime.IsKeyboardFocusWithin) return;
@@ -142,16 +178,24 @@ public partial class MainWindow
         if (!initialized || busy || e.Handled) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
         bool edit = Keyboard.FocusedElement is TextBoxBase;
+        if (TimePending && (key == Key.F4 ||
+            Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down ||
+            Keyboard.Modifiers == ModifierKeys.Control && key is Key.Enter or Key.S or Key.R or Key.D1 or Key.D2))
+        {
+            if (!ReadTime()) { e.Handled = true; return; }
+        }
         if (key == Key.F1) Shortcuts(sender,e);
         else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender,e);
         else if (active == null) return;
+        else if (key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) SetExpanded(!expanded);
+        else if (expanded && key == Key.Escape) SetExpanded(false);
         else if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             switch (key)
             {
                 case Key.S when SaveButton.IsEnabled: Save(sender, e); break;
                 case Key.E when ExportButton.IsEnabled: Export(sender, e); break;
-                case Key.F: Find.Focus(); Find.SelectAll(); break;
+                case Key.F: SetExpanded(false); Find.Focus(); Find.SelectAll(); break;
                 case Key.Enter when Editable: Mark(sender,e); break;
                 case Key.R when Editable: EditSpoken(sender,e); break;
                 case Key.D1: Segment(false); break;
@@ -161,8 +205,12 @@ public partial class MainWindow
         }
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Up) Step(-1);
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Down) Step(1);
-        else if (key == Key.F4 && Keyboard.Modifiers == ModifierKeys.None) NextIssue(sender,e);
-        else if (key == Key.F2 && Editable) { Chinese.Focus(); Chinese.SelectAll(); }
+        else if (key == Key.F4 && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            SetExpanded(false);
+            NextIssue(sender,e);
+        }
+        else if (key == Key.F2 && Editable) { SetExpanded(false); Chinese.Focus(); Chinese.SelectAll(); }
         else if (key == Key.Escape)
         {
             playback?.Pause();

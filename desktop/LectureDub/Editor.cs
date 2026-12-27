@@ -18,6 +18,9 @@ public partial class MainWindow
     private int rateIndex = 1;
     private readonly float[] rates = [0.75f, 1f, 1.25f, 1.5f];
     private bool Dirty => rows.Any(row => row.Dirty);
+    private bool TimePending => current != null &&
+        (!Format.TryTime(FromTime.Text, out var from) || !Format.TryTime(ToTime.Text, out var to) ||
+         from != current.Value.Start || to != current.Value.End);
     private Cue[] DraftCues => rows.Select(row => row.Value).ToArray();
 
     private void Bind(Document? doc)
@@ -25,6 +28,8 @@ public partial class MainWindow
         binding = true;
         try
         {
+            // An unreadable draft must never be cleared by autosave on the next navigation.
+            var draft = active != null && doc != null ? workspace.GetDraft(active) : null;
             document = doc;
             current = null;
             rows = doc == null || active == null ? [] :
@@ -32,7 +37,6 @@ public partial class MainWindow
             if (active != null && doc != null)
             {
                 active.Revision = doc.Revision;
-                var draft = workspace.GetDraft(active);
                 if (draft != null)
                 {
                     if (draft.Revision == doc.Revision && draft.Cues.Length == rows.Count)
@@ -248,6 +252,13 @@ public partial class MainWindow
         draftTimer.Start();
     }
 
+    private void TimeModified(object sender, TextChangedEventArgs e)
+    {
+        if (binding || current == null) return;
+        SaveButton.IsEnabled = Editable && (Dirty || TimePending);
+        ExportButton.IsEnabled = CanExport && !busy;
+    }
+
     private void CommitTime(object sender, KeyboardFocusChangedEventArgs e) => ReadTime();
 
     private bool ReadTime()
@@ -303,8 +314,10 @@ public partial class MainWindow
 
     private async Task<bool> SaveChanges()
     {
-        if (active == null || document == null || !Dirty) return true;
-        if (!ReadTime() || !SaveDraft()) return false;
+        if (active == null || document == null) return true;
+        if (TimePending && !ReadTime()) return false;
+        if (!Dirty) return true;
+        if (!SaveDraft()) return false;
         if (ReviewRow.Invalid(rows, active.Media.Duration) is int i)
         {
             ShowAll();

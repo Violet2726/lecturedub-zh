@@ -180,10 +180,12 @@ def snapshot(job):
             if stop == "align":
                 report = read(job.run / "review.json", {})
                 audio = read(job.cache / "alignment.json", {}).get("file")
-                proof = read(job.run / "align.json", {}).get("preview")
+                result = read(job.run / "align.json", {})
+                preview = result.get("preview")
                 if (
                     report.get("lines")
-                    and proof == digest(report, audio)
+                    and result.get("proof") == digest(report, audio, preview)
+                    and valid(job.cache / "preview.mkv", preview)
                     and valid(job.cache / "mandarin.wav", audio)
                 ):
                     stage = "align"

@@ -53,7 +53,7 @@ public partial class MainWindow : Window
     private string Storage => preferences.Storage ?? workspace.DefaultStorage;
     private bool Editable => active is { IsBusy: false } && !busy && document != null;
     private bool CanHear => active?.State is "mux" or "align" && document?.Stage == active.State && !Dirty;
-    private bool CanExport => CanHear && active?.State == "mux" && document?.Stage == "mux";
+    private bool CanExport => CanHear && active?.State == "mux" && !TimePending;
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -150,7 +150,7 @@ public partial class MainWindow : Window
         Welcome.Visibility = ShowIf(active == null);
         ProjectArea.Visibility = ShowIf(active != null);
         if (active == null) return;
-        SaveButton.IsEnabled = Editable && Dirty;
+        SaveButton.IsEnabled = Editable && (Dirty || TimePending);
         ExportButton.IsEnabled = CanExport && !busy;
         GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning;
         ModeButton.IsEnabled = GenerateButton.IsEnabled && !active.IsBusy;
@@ -189,10 +189,11 @@ public partial class MainWindow : Window
     {
         if (active != null)
         {
-            if (!SaveDraft()) { Projects.SelectedItem = active; return; }
+            if (TimePending && !ReadTime() || !SaveDraft()) { Projects.SelectedItem = active; return; }
             active.Position = current?.Value.Start ?? playback?.Position ?? 0;
             workspace.Save(active);
         }
+        SetExpanded(false);
         playback?.Close();
         active = project;
         Projects.SelectedItem = project;
@@ -402,6 +403,7 @@ public partial class MainWindow : Window
     {
         if (!initialized || closing) return;
         if (busy) { e.Cancel = true; Status.Text = "当前操作完成后即可退出"; return; }
+        if (TimePending && !ReadTime()) { e.Cancel = true; return; }
         if (running != null)
         {
             e.Cancel = true;

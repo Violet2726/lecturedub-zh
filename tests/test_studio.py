@@ -49,7 +49,10 @@ class Studio(unittest.TestCase):
         write(job.cache / "mux.json", dict(file=record(job.mp4)))
         report = _draft(job)
         write(run / "review.json", report)
-        write(run / "align.json", dict(preview=digest(report, record(timeline))))
+        preview = job.cache / "preview.mkv"
+        preview.write_bytes(b"source picture and voice")
+        file = record(preview)
+        write(run / "align.json", dict(preview=file, proof=digest(report, record(timeline), file)))
         publish_review(job, "mux")
         write(run / "metrics.json", dict(status="complete"))
         self.doc = self.do("open")
@@ -145,6 +148,11 @@ class Studio(unittest.TestCase):
         for stop in ("translate", "align"):
             write(job.run / "config.json", {**job.cfg, "stop_after": stop})
             self.assertEqual(self.do("open")["stage"], stop)
+        preview = job.cache / "preview.mkv"
+        payload = preview.read_bytes()
+        preview.write_bytes(b"!" * len(payload))
+        self.assertEqual(self.do("open")["stage"], "edited")
+        preview.write_bytes(payload)
         before = read(job.run / "review.json")
         wrong = {**before, "lines": list(reversed(before["lines"]))}
         write(job.run / "review.json", wrong)

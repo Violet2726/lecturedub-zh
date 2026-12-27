@@ -215,7 +215,7 @@
                         <ColumnDefinition Width="12"/>
                         <ColumnDefinition Width="1*" MinWidth="354"/>
                     </Grid.ColumnDefinitions>
-                    <Border Style="{StaticResource Card}">
+                    <Border x:Name="Transcript" Style="{StaticResource Card}">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
                             <Border BorderBrush="{StaticResource Divider}" BorderThickness="0,0,0,1" Padding="13,12,13,10">
@@ -280,17 +280,19 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                    <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" ShowsPreview="True" AutomationProperties.Name="调整校对区和预览区宽度"/>
-                    <Grid Grid.Column="2">
+                    <GridSplitter x:Name="TranscriptSplit" Grid.Column="1" Width="10" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" ShowsPreview="True" AutomationProperties.Name="调整校对区和预览区宽度"/>
+                    <Grid x:Name="ViewingPane" Grid.Column="2">
                         <Grid.RowDefinitions><RowDefinition x:Name="PreviewHeight" Height="1.08*" MinHeight="154"/><RowDefinition Height="11"/>
                             <RowDefinition Height="1*" MinHeight="178"/></Grid.RowDefinitions>
-                        <Border Style="{StaticResource Card}">
+                        <Border x:Name="VideoPanel" Style="{StaticResource Card}">
                             <Grid>
-                                <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition/><RowDefinition Height="46"/></Grid.RowDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="46"/></Grid.RowDefinitions>
                                 <DockPanel Margin="12,0,12,0">
                                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                         <RadioButton x:Name="Original" Content="原片" Style="{StaticResource Tab}" GroupName="view" Checked="SwitchAudio" IsChecked="True" Padding="12,4"/>
                                         <RadioButton x:Name="Dubbed" Content="中文配音" Style="{StaticResource Tab}" GroupName="view" Checked="SwitchAudio" Padding="12,4"/>
+                                        <Button x:Name="ExpandButton" Style="{StaticResource IconButton}" Click="ExpandPreview"
+                                            Content="&#xE740;" Margin="3,0,-5,0" FontSize="14" ToolTip="放大预览   F11"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock Style="{StaticResource Glyph}" Text="&#xE714;" Foreground="{StaticResource Sub}" Margin="1,0,8,0"/>
@@ -302,7 +304,11 @@
                                     <TextBlock Text="" x:Name="PlayerInfo" Style="{StaticResource Small}" HorizontalAlignment="Center"/>
                                     <vlc:VideoView x:Name="Video" Focusable="False" AutomationProperties.Name="课程画面"/>
                                 </Grid>
-                                <DockPanel Grid.Row="2" Margin="8,0" VerticalAlignment="Center">
+                                <StackPanel Grid.Row="2" x:Name="LiveCaptions" Visibility="Collapsed" Margin="20,6">
+                                    <TextBlock x:Name="LiveChinese" MinHeight="25" TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" LineHeight="25" MaxHeight="51" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="LiveEnglish" MinHeight="21" TextAlignment="Center" Foreground="{StaticResource Sub}" TextWrapping="Wrap" FontSize="15" LineHeight="21" MaxHeight="43" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <DockPanel Grid.Row="3" Margin="8,0" VerticalAlignment="Center">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                         <Button x:Name="LoopButton" Style="{StaticResource IconButton}" Click="Loop" Content="&#xE8EE;" ToolTip="循环当前句   L"/>
                                         <Button x:Name="RateButton" Style="{StaticResource Flat}" Width="51" Padding="2,0" Content="1.0×" ToolTip="切换预览速度" Click="Rate"/>
@@ -319,8 +325,8 @@
                                 </DockPanel>
                             </Grid>
                         </Border>
-                        <GridSplitter Grid.Row="1" Height="9" VerticalAlignment="Center" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" ShowsPreview="True" AutomationProperties.Name="调整画面和编辑区高度"/>
-                        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="14,8,9,9">
+                        <GridSplitter x:Name="EditorSplit" Grid.Row="1" Height="9" VerticalAlignment="Center" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" ShowsPreview="True" AutomationProperties.Name="调整画面和编辑区高度"/>
+                        <Border x:Name="EditorPanel" Grid.Row="2" Style="{StaticResource Card}" Padding="14,8,9,9">
                             <Grid>
                                 <Grid x:Name="Inspector">
                                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -343,10 +349,10 @@
                                                     TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
                                             </DockPanel>
                                             <WrapPanel Margin="30,8,0,5" VerticalAlignment="Center">
-                                                <TextBox x:Name="FromTime" Width="103" FontFamily="{StaticResource Mono}" FontSize="13" HorizontalContentAlignment="Center"
+                                                <TextBox x:Name="FromTime" TextChanged="TimeModified" Width="103" FontFamily="{StaticResource Mono}" FontSize="13" HorizontalContentAlignment="Center"
                                                     Padding="4" ToolTip="起点时间，可用 ↑ ↓ 微调" AutomationProperties.Name="起点时间" PreviewKeyDown="Nudge" LostKeyboardFocus="CommitTime"/>
                                                 <TextBlock Text=" — " Style="{StaticResource Small}" Margin="4,0"/>
-                                                <TextBox x:Name="ToTime" Width="103" FontFamily="{StaticResource Mono}" FontSize="13" HorizontalContentAlignment="Center"
+                                                <TextBox x:Name="ToTime" TextChanged="TimeModified" Width="103" FontFamily="{StaticResource Mono}" FontSize="13" HorizontalContentAlignment="Center"
                                                     Padding="4" ToolTip="终点时间，可用 ↑ ↓ 微调" AutomationProperties.Name="终点时间" PreviewKeyDown="Nudge" LostKeyboardFocus="CommitTime"/>
                                                 <TextBlock x:Name="DurationText" Margin="10,0,0,0" Style="{StaticResource Small}"/>
                                                 <Button x:Name="UndoLine" Content="&#xE7A7;" Style="{StaticResource IconButton}" Margin="4,0,0,0" FontSize="14" ToolTip="还原本句未保存的修改" Click="Revert"/>
@@ -356,7 +362,7 @@
                                                 <TextBlock x:Name="EvidenceText" TextWrapping="Wrap" LineHeight="20" Foreground="{StaticResource Amber}" FontSize="13"/>
                                             </Border>
                                             <Grid Margin="0,7,0,3">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="50"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                                 <Button x:Name="ReadingButton" Style="{StaticResource Flat}" VerticalAlignment="Top"
                                                     HorizontalAlignment="Left" Margin="-5,-4,0,0" Height="27" MinHeight="27" Padding="4,0" Foreground="{StaticResource Accent}"

@@ -263,6 +263,34 @@ def _timeline(job, lines):
     return record(dest)
 
 
+def _preview(job):
+    """Put the source picture and fitted voice on one seekable clock without encoding."""
+    path = job.cache / "preview.mkv"
+    with atomic(path) as tmp:
+        ff(
+            *video_input(job.source, job.info),
+            "-i",
+            job.cache / "mandarin.wav",
+            "-map",
+            f"0:{job.info['video']}",
+            "-map",
+            "1:a:0",
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-c",
+            "copy",
+            "-avoid_negative_ts",
+            "disabled",
+            "-metadata:s:a:0",
+            "language=zho",
+            tmp,
+        )
+        job.ensure_current()
+    return record(path)
+
+
 def align(job: Job):
     items = read(job.run / "selected.json")
     zh = read_srt(job.zh, job.duration)
@@ -296,11 +324,15 @@ def align(job: Job):
     flags = [r["index"] for r in report if r["notes"]]
     metrics = dict(video_ms=job.duration, count=len(items), review=flags, lines=report)
     write(job.run / "review.json", metrics)
+    preview = None
+    if job.cfg.get("stop_after") == "align" and "studio_options" in job.cfg:
+        preview = _preview(job)
     return dict(
         summary=f"新对齐 {len(generated)}/{len(items)} 条，建议复核 {len(flags)} 条",
         generated=len(generated),
         generated_lines=generated,
-        preview=digest(metrics, last["file"]),
+        preview=preview,
+        proof=digest(metrics, last["file"], preview),
         shortened_pauses={
             r["index"]: r["pause_removed_ms"] for r in report if r["pause_removed_ms"]
         },

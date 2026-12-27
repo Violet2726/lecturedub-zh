@@ -72,6 +72,10 @@ static class Program
         workspace.StoreDraft(p,new Draft("revision",rows.Select(r => r.Value).ToArray()));
         var recovered = workspace.Load([]).Single();
         Require(recovered.State=="interrupted" && workspace.GetDraft(recovered)?.Cues[0].Text=="校订","crash recovery and draft persistence");
+        var broken = Path.Combine(workspace.Root,"Drafts",p.Id+".json");
+        File.WriteAllText(broken,"{\"cues\":null}");
+        try { workspace.GetDraft(recovered); throw new InvalidOperationException("invalid draft accepted"); }
+        catch (InvalidDataException) { Require(File.ReadAllText(broken)=="{\"cues\":null}","damaged draft preserved"); }
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
     }
 
@@ -101,6 +105,10 @@ static class Program
             {
                 Require(media.TakeSnapshot(0, file, 960, 0), "native picture requested");
                 await saved.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                // On hardware surfaces the snapshot is produced by the next presentation.
+                // Pause only once this picture is available.
+                player.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Wait(()=>media.State==VLCState.Paused, name+" paused");
             }
             finally { media.SnapshotTaken -= OnSnapshot; }
             using var input = File.OpenRead(file);
@@ -131,12 +139,22 @@ static class Program
         store.Settings = new Preferences(Volume:0);
         var project = new Project { Input=source, Output=Path.GetFullPath(job), Media=media, State="mux" };
         var doc = await engine.Open(project);
-        Require(doc.Stage=="mux" && doc.Lines.Length > 1 && doc.Waveform.Length > 0, "verified document over UTF-8 process pipes");
+        Require(doc.Stage is "mux" or "align" && doc.Lines.Length > 1 && doc.Waveform.Length > 0, "verified document over UTF-8 process pipes");
         project.Options = doc.Options;
+        project.State = doc.Stage;
         var win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
         win.Show();
         await Wait(()=>win.WelcomeButton.IsEnabled,"initial environment check returned");
         await Capture(win.Frame,output,"welcome");
+        var import = new ProjectDialog([source], null) { Owner=win, ShowActivated=false };
+        import.Show();
+        await Capture(import,output,"import");
+        import.Close();
+        var health = await engine.Request<Health>(new {op="health"});
+        var environment = new EnvironmentDialog(engine,store,health,store.DefaultStorage,true) {Owner=win, ShowActivated=false};
+        environment.Show();
+        await Capture(environment,output,"environment");
+        environment.Close();
         win.Close();
         store.Save(project);
         win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
@@ -157,26 +175,52 @@ static class Program
         await Task.Delay(550);
         Console.WriteLine($"Position {player.Time} ms at cue {cue.Start} ms, audio {player.AudioTrack}, viewport {win.Screen.ActualWidth:0} × {win.Screen.ActualHeight:0}.");
         Require(Math.Abs(player.Time-cue.Start)<160, "paused seek to matching sentence");
-        Require(win.Chinese.Text==doc.Lines[win.Lines.SelectedIndex].Chinese && win.ExportButton.IsEnabled,
+        var tracks = player.AudioTrackDescription.Where(t => t.Id >= 0).ToArray();
+        if (doc.Stage == "align")
+            Require(tracks.Length==1 && player.AudioTrack==tracks[0].Id, "preview uses the single fitted Mandarin track");
+        else
+            Require(tracks.Length>0 && player.AudioTrack==tracks[0].Id, "delivery preview uses the Mandarin audio track");
+        Require(win.Chinese.Text==doc.Lines[win.Lines.SelectedIndex].Chinese && win.Dubbed.IsEnabled &&
+            win.ExportButton.IsEnabled == (doc.Stage=="mux"),
             "selection and delivery follow the verified report");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(()=>player.State==VLCState.Playing && player.Time>cue.Start+260, "preview clock advances");
-        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Wait(()=>player.State==VLCState.Paused, "preview paused");
-        await Task.Delay(200);
         await Capture(win.Frame,output,"review",win);
         var container = win.Lines.ItemContainerGenerator.ContainerFromIndex(index) as ListBoxItem;
         Require(container != null && container.IsSelected &&
             container.TranslatePoint(new Point(),win.Lines).Y is double top && top > -2 && top < win.Lines.ActualHeight,
             "selected line visible in virtualized list");
         long position = player.Time;
+        Console.WriteLine($"Switching from {position} ms, cursor {win.PlayTime.Text}");
         win.Original.IsChecked = true;
-        await Wait(()=>player.State==VLCState.Paused && Math.Abs(player.Time-position)<550 && player.VoutCount>0,
-            "original and Mandarin preview share a timebase");
+        lastState = null;
+        await Wait(() =>
+        {
+            string state = $"{player.State}   vout={player.VoutCount}   {player.Time}   {win.Warning.Text}   {win.PlayerInfo.Text}";
+            if (state != lastState) Console.WriteLine(lastState = state);
+            if (win.PlayerInfo.Text.Length != 0) throw new InvalidOperationException(win.PlayerInfo.Text);
+            return player.State==VLCState.Paused && Math.Abs(player.Time-position)<550 && player.VoutCount>0;
+        }, "original and Mandarin preview share a timebase");
+        double small = win.Screen.ActualWidth;
+        win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        win.UpdateLayout();
+        Require(win.Screen.ActualWidth>small*1.5 && win.Video.MediaPlayer==player &&
+            win.LiveChinese.Text==cue.Chinese && win.LiveEnglish.Text==cue.English,
+            "expanded original keeps the decoder and shows both working captions");
+        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Wait(()=>player.State==VLCState.Playing && player.Time>position+250, "expanded playback");
+        await Capture(win.Frame,output,"focus",win);
+        win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        win.UpdateLayout();
+        Require(Math.Abs(win.Screen.ActualWidth-small)<1,"preview splitter restored");
         win.Find.Text="#2";
         Require(win.Lines.Items.Count==1 && win.EnglishText.Text==doc.Lines[1].English, "jump by original index");
         win.Find.Clear();
         win.Lines.SelectedIndex=1;
+        win.ToTime.Text = Format.Clock(doc.Lines[1].End - 10,true);
+        Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled, "pending time edit blocks delivery");
+        win.ToTime.Text = Format.Clock(doc.Lines[1].End,true);
+        Require(!win.SaveButton.IsEnabled, "unchanged time is clean");
         win.Chinese.Text += "。";
         Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled,"edited edition cannot expose old video");
         win.Width=1024;
@@ -185,9 +229,6 @@ static class Program
             "source seek after editing");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(()=>player.State==VLCState.Playing && player.Time>doc.Lines[1].Start+260, "source playback");
-        win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Wait(()=>player.State==VLCState.Paused,"source paused");
-        await Task.Delay(200);
         await Capture(win.Frame,output,"compact",win);
         win.Close();
         Require(store.GetDraft(project)?.Cues[1].Text==doc.Lines[1].Chinese+"。","draft retained without touching real SRT");

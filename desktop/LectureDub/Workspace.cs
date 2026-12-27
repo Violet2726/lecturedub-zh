@@ -165,7 +165,21 @@ internal sealed class Workspace(string directory)
 
     public void Save(Project project) => Write(ProjectPath(project), project);
     public void Forget(Project project) => File.Delete(ProjectPath(project));
-    public Draft? GetDraft(Project project) => Read<Draft>(DraftPath(project));
+    public Draft? GetDraft(Project project)
+    {
+        string file = DraftPath(project);
+        try
+        {
+            var draft = Read<Draft>(file);
+            if (draft != null && (draft.Revision == null || draft.Cues == null ||
+                draft.Cues.Any(cue => cue?.Text == null))) throw new InvalidDataException();
+            return draft;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            throw new InvalidDataException($"草稿无法读取，已保留原文件。请备份并检查后重新载入。{file}", ex);
+        }
+    }
     public void StoreDraft(Project project, Draft draft) => Write(DraftPath(project), draft);
     public void ClearDraft(Project project) => File.Delete(DraftPath(project));
 
