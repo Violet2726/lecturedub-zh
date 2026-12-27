@@ -34,7 +34,7 @@ internal static class Format
             !Num(parts[^2], out var m) || m >= 60 ||
             !Num(sec[0], out var s) || s >= 60 || sec.Length > 2) return false;
         int f = 0;
-        if (sec.Length == 2 && (sec[1].Length is 0 or > 3 || !Num(sec[1].PadRight(3,'0'), out f)))
+        if (sec.Length == 2 && (sec[1].Length is 0 or > 3 || !Num(sec[1].PadRight(3, '0'), out f)))
             return false;
         long total = ((h * 60L + m) * 60 + s) * 1000 + f;
         if (total > int.MaxValue) return false;

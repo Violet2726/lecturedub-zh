@@ -38,7 +38,7 @@ public partial class MainWindow
         bool show = expanded && rows.Count > 0 && !burned;
         LiveCaptions.Visibility = ShowIf(show);
         if (!show) return;
-        int index = ReviewRow.At(rows,ms);
+        int index = ReviewRow.At(rows, ms);
         LiveChinese.Text = index >= 0 ? rows[index].Chinese : "";
         LiveEnglish.Text = index >= 0 ? rows[index].English : "";
     }
@@ -72,12 +72,12 @@ public partial class MainWindow
             playback.Pause();
             PlayerInfo.Text = "";
             Video.Visibility = Visibility.Visible;
-            playback.Show(source,position,active.Media.Duration,chinese ? 0 : active.Media.VideoShiftUs);
+            playback.Show(source, position, active.Media.Duration, chinese ? 0 : active.Media.VideoShiftUs);
         }
         catch (Exception ex)
         {
             Video.Visibility = Visibility.Hidden;
-            Warn("预览无法启动。"+ex.Message);
+            Warn("预览无法启动。" + ex.Message);
         }
     }
 
@@ -96,11 +96,11 @@ public partial class MainWindow
     private void SeekTo(int ms)
     {
         if (playback == null) return;
-        int i = ReviewRow.At(rows,ms);
+        int i = ReviewRow.At(rows, ms);
         if (i >= 0)
         {
             if (view?.Contains(rows[i]) != true) ShowAll();
-            SelectRow(rows[i], follow:true);
+            SelectRow(rows[i], follow: true);
         }
         playback.Seek(ms);
     }
@@ -129,13 +129,13 @@ public partial class MainWindow
         int left = i, right = i;
         if (Context.IsChecked == true)
         {
-            if (i > 0 && row.Value.Start - rows[i-1].Value.End <= 1350) left--;
-            if (i+1 < rows.Count && rows[i+1].Value.Start - row.Value.End <= 1350) right++;
+            if (i > 0 && row.Value.Start - rows[i - 1].Value.End <= 1350) left--;
+            if (i + 1 < rows.Count && rows[i + 1].Value.Start - row.Value.End <= 1350) right++;
         }
         int from = rows[left].Value.Start;
         int to = Math.Max(rows[right].Value.End, chinese ? rows[right].Original.SpeechEnd ?? 0 : 0);
         if (Dubbed.IsChecked != chinese) ShowPreview(chinese, from);
-        playback.Play(from,to);
+        playback.Play(from, to);
     }
 
     private void PlayOriginal(object sender, RoutedEventArgs e) => Segment(false);
@@ -153,7 +153,7 @@ public partial class MainWindow
 
     private void Rate(object sender, RoutedEventArgs e)
     {
-        rateIndex = (rateIndex+1) % rates.Length;
+        rateIndex = (rateIndex + 1) % rates.Length;
         playback?.SetRate(rates[rateIndex]);
         RateButton.Content = $"{rates[rateIndex]:0.##}×";
     }
@@ -212,10 +212,10 @@ public partial class MainWindow
         {
             if (!ReadTime()) { e.Handled = true; return; }
         }
-        if (key == Key.F1) Shortcuts(sender,e);
-        else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender,e);
-        else if (key==Key.B && Keyboard.Modifiers==ModifierKeys.Control) ToggleLibrary(sender,e);
-        else if (overlayOpen && key==Key.Escape) DismissLibrary();
+        if (key == Key.F1) Shortcuts(sender, e);
+        else if (key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && Ready) Import(sender, e);
+        else if (key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) ToggleLibrary(sender, e);
+        else if (overlayOpen && key == Key.Escape) DismissLibrary();
         else if (active == null) return;
         else if (key == Key.F6 && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
             CycleFocus(Keyboard.Modifiers == ModifierKeys.Shift);
@@ -225,7 +225,7 @@ public partial class MainWindow
             SetExpanded(false);
             GoToMatch(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1);
         }
-        else if (key==Key.T && Keyboard.Modifiers==ModifierKeys.Control && WaveToggle.IsEnabled) ToggleWave(sender,e);
+        else if (key == Key.T && Keyboard.Modifiers == ModifierKeys.Control && WaveToggle.IsEnabled) ToggleWave(sender, e);
         else if (key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) SetExpanded(!expanded);
         else if (expanded && key == Key.Escape) SetExpanded(false);
         else if (Keyboard.Modifiers == ModifierKeys.Control)
@@ -237,8 +237,8 @@ public partial class MainWindow
                 case Key.Y when !edit || Chinese.IsKeyboardFocusWithin: HistoryStep(true); break;
                 case Key.E when ExportButton.IsEnabled: Export(sender, e); break;
                 case Key.F: SetExpanded(false); Find.Focus(); Find.SelectAll(); break;
-                case Key.Enter when Editable: Mark(sender,e); break;
-                case Key.R when Editable: EditSpoken(sender,e); break;
+                case Key.Enter when Editable: Mark(sender, e); break;
+                case Key.R when Editable: EditSpoken(sender, e); break;
                 case Key.D1: Segment(false); break;
                 case Key.D2: Segment(true); break;
                 default: return;
@@ -249,21 +249,21 @@ public partial class MainWindow
         else if (key == Key.F4 && Keyboard.Modifiers == ModifierKeys.None)
         {
             SetExpanded(false);
-            NextIssue(sender,e);
+            NextIssue(sender, e);
         }
-        else if (key == Key.F2 && Editable) { SetExpanded(false); TextTab.IsChecked=true; Chinese.Focus(); Chinese.SelectAll(); }
+        else if (key == Key.F2 && Editable) { SetExpanded(false); TextTab.IsChecked = true; Chinese.Focus(); Chinese.SelectAll(); }
         else if (key == Key.Escape)
         {
             playback?.Pause();
             if (Find.IsKeyboardFocusWithin) Find.Clear();
             Lines.Focus();
         }
-        else if (!edit && key == Key.Space && Keyboard.FocusedElement is not ButtonBase) PlayPause(sender,e);
-        else if (!edit && key == Key.L) Loop(sender,e);
+        else if (!edit && key == Key.Space && Keyboard.FocusedElement is not ButtonBase) PlayPause(sender, e);
+        else if (!edit && key == Key.L) Loop(sender, e);
         else if (!edit && key == Key.Z) Track.FocusSelection();
         else if (!edit && key is Key.I or Key.O && current != null && playback != null && Editable)
         {
-            SetAtPlayhead(key==Key.I);
+            SetAtPlayhead(key == Key.I);
         }
         else return;
         e.Handled = true;

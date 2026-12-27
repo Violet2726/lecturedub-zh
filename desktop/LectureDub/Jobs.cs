@@ -8,7 +8,7 @@ namespace LectureDub;
 
 public partial class MainWindow
 {
-    private readonly List<(Project Project,string State,string? Stop)> queue = [];
+    private readonly List<(Project Project, string State, string? Stop)> queue = [];
     private bool exitPending;
     private readonly Stopwatch elapsed = new();
     private CancellationTokenSource? stopSource, deliverySource;
@@ -24,15 +24,15 @@ public partial class MainWindow
     private async void Schedule(string? stop) => await Guard(async () =>
     {
         if (active is not { IsRunning: false } p || !Ready) return;
-        int waiting = queue.FindIndex(item=>item.Project==p);
+        int waiting = queue.FindIndex(item => item.Project == p);
         if (waiting >= 0)
         {
-            var previous=queue[waiting];
+            var previous = queue[waiting];
             queue.RemoveAt(waiting);
-            p.State=previous.State;
-            p.Stop=previous.Stop;
+            p.State = previous.State;
+            p.Stop = previous.Stop;
             workspace.Save(p);
-            if (document==null && File.Exists(Path.Combine(p.Output,"job.json"))) await SelectProject(p);
+            if (document == null && File.Exists(Path.Combine(p.Output, "job.json"))) await SelectProject(p);
             UpdateElapsed();
             Status.Text = "已取消排队，原任务状态已恢复";
             return;
@@ -50,8 +50,8 @@ public partial class MainWindow
         try { workspace.Save(project); }
         catch
         {
-            project.State=previous.State;
-            project.Stop=previous.Stop;
+            project.State = previous.State;
+            project.Stop = previous.Stop;
             throw;
         }
         queue.Add(previous);
@@ -96,7 +96,7 @@ public partial class MainWindow
         {
             var project = running = queue[0].Project;
             queue.RemoveAt(0);
-            project.Error=project.ErrorKind=null;
+            project.Error = project.ErrorKind = null;
             project.State = "running";
             RunName.Text = project.Name;
             RunName.ToolTip = project.Input;
@@ -120,7 +120,7 @@ public partial class MainWindow
                 }
                 workspace.Save(project);
                 UpdateControls();
-                var progress = new Progress<EngineEvent>(ev => ShowProgress(project,ev));
+                var progress = new Progress<EngineEvent>(ev => ShowProgress(project, ev));
                 var result = await engine.Run(project, progress, stopSource.Token);
                 if (closing) return;
                 project.State = result.Stage;
@@ -160,7 +160,7 @@ public partial class MainWindow
             catch (Exception ex) { Report(ex); }
             if (project.Error != null && active == project)
             {
-                Warn(project.Error,project.ErrorKind);
+                Warn(project.Error, project.ErrorKind);
                 Status.Text = project.State == "interrupted" ? "任务可继续" : "生成未完成。请查看任务详情。";
             }
             running = null;
@@ -187,8 +187,8 @@ public partial class MainWindow
 
     private void StopDelivery(object sender, RoutedEventArgs e)
     {
-        CancelDelivery.IsEnabled=false;
-        Status.Text="正在取消并清理本次未发布的副本…";
+        CancelDelivery.IsEnabled = false;
+        Status.Text = "正在取消并清理本次未发布的副本…";
         deliverySource?.Cancel();
     }
 
@@ -196,37 +196,41 @@ public partial class MainWindow
     {
         if (!CanExport || active == null || document == null) return;
         var p = active;
-        var dest = Dialogs.Delivery(this,p.Name,rows.Count(r => r.NeedsReview),p.LastExport);
+        var dest = Dialogs.Delivery(this, p.Name, rows.Count(r => r.NeedsReview), p.LastExport);
         if (dest == null) return;
-        using var cancel=new CancellationTokenSource();
-        deliverySource=cancel;
-        CancelDelivery.IsEnabled=true;
-        CancelDelivery.Visibility=Visibility.Visible;
+        using var cancel = new CancellationTokenSource();
+        deliverySource = cancel;
+        CancelDelivery.IsEnabled = true;
+        CancelDelivery.Visibility = Visibility.Visible;
         Status.Text = "正在校验成片、字幕及导出副本…";
         var progress = new Progress<EngineEvent>(ev =>
         {
-            if (deliverySource!=cancel || cancel.IsCancellationRequested) return;
-            Activity.IsIndeterminate=ev.Total<=0;
-            if (ev.Total>0) Activity.Value = 100d*ev.Current/ev.Total;
-            Status.Text=ev.Total>0 ? $"{ev.Label}    ·    已复制 {Activity.Value:0}%" : ev.Label;
+            if (deliverySource != cancel || cancel.IsCancellationRequested) return;
+            Activity.IsIndeterminate = ev.Total <= 0;
+            if (ev.Total > 0) Activity.Value = 100d * ev.Current / ev.Total;
+            Status.Text = ev.Total > 0 ? $"{ev.Label}    ·    已复制 {Activity.Value:0}%" : ev.Label;
         });
         try
         {
             await engine.Request<JsonElement>(new
             {
-                op = "deliver", p.Output, document.Revision, destination = dest.Value.Folder, voice = dest.Value.Voice
-            },progress,cancel.Token);
+                op = "deliver",
+                p.Output,
+                document.Revision,
+                destination = dest.Value.Folder,
+                voice = dest.Value.Voice
+            }, progress, cancel.Token);
         }
         finally
         {
-            deliverySource=null;
-            CancelDelivery.Visibility=Visibility.Collapsed;
+            deliverySource = null;
+            CancelDelivery.Visibility = Visibility.Collapsed;
         }
         p.LastExport = dest.Value.Folder;
         try { workspace.Save(p); }
         catch (Exception ex)
         {
-            Inform("文件已导出，任务库记录未更新",p.LastExport+"\n"+ex.Message);
+            Inform("文件已导出，任务库记录未更新", p.LastExport + "\n" + ex.Message);
             return;
         }
         Status.Text = "导出完成    " + p.LastExport;

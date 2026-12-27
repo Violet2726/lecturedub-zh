@@ -50,7 +50,8 @@ internal sealed class Project : Observable
     }
 
     private bool hasDraft;
-    [JsonIgnore] public bool HasDraft
+    [JsonIgnore]
+    public bool HasDraft
     {
         get => hasDraft;
         set
@@ -66,7 +67,8 @@ internal sealed class Project : Observable
     [JsonIgnore] public bool IsRunning => State is "running" or "stopping";
     [JsonIgnore] public bool IsBusy => IsRunning || State == "queued";
     [JsonIgnore] public string Duration => Format.Clock(Media.Duration);
-    [JsonIgnore] public string Status => State switch
+    [JsonIgnore]
+    public string Status => State switch
     {
         "queued" => "排队中",
         "running" => "生成中",
@@ -221,7 +223,7 @@ internal sealed class Workspace(string directory)
             {
                 var cue = draft.Cues[i];
                 string Stamp(int ms) => TimeSpan.FromMilliseconds(ms).ToString(@"hh\:mm\:ss\,fff");
-                text.WriteLine($"{i+1}\n{Stamp(cue.Start)} --> {Stamp(cue.End)}\n{cue.Text}\n");
+                text.WriteLine($"{i + 1}\n{Stamp(cue.Start)} --> {Stamp(cue.End)}\n{cue.Text}\n");
             }
         ClearDraft(project);
         return path;

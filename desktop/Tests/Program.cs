@@ -25,14 +25,14 @@ static partial class Program
             using var temp = new TestFolder();
             TestData(new Workspace(temp.Root));
             if (args.Length == 0) return 0;
-            if (args is ["--check-player",var playerRoot])
+            if (args is ["--check-player", var playerRoot])
             {
                 var folder = Path.GetFullPath(playerRoot);
-                Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH",null);
+                Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", null);
                 Core.Initialize(folder);
-                using var runtime = new LibVLC("--quiet","--no-metadata-network-access","--reset-plugins-cache");
-                var index = new FileInfo(Path.Combine(folder,"plugins","plugins.dat"));
-                Require(index.Exists && index.Length>0, $"indexed packaged LibVLC {runtime.Version}");
+                using var runtime = new LibVLC("--quiet", "--no-metadata-network-access", "--reset-plugins-cache");
+                var index = new FileInfo(Path.Combine(folder, "plugins", "plugins.dat"));
+                Require(index.Exists && index.Length > 0, $"indexed packaged LibVLC {runtime.Version}");
                 return 0;
             }
             if (args is ["--measure", var install, var root, var request])
@@ -46,14 +46,14 @@ static partial class Program
             {
                 Source = new Uri("pack://application:,,,/LectureDub;component/Theme.xaml")
             };
-            app.Startup += async (_,_) =>
+            app.Startup += async (_, _) =>
             {
                 try
                 {
-                    var store = new Workspace(Path.Combine(temp.Root,"preview"));
-                    if (workflow) await Workflow(store,args[0],args[1],args[2]);
-                    else if (bench) await Workbench(store,args[0],args[1],args[2]);
-                    else await TestReview(store,args[0],args[1],args[2]);
+                    var store = new Workspace(Path.Combine(temp.Root, "preview"));
+                    if (workflow) await Workflow(store, args[0], args[1], args[2]);
+                    else if (bench) await Workbench(store, args[0], args[1], args[2]);
+                    else await TestReview(store, args[0], args[1], args[2]);
                     app.Shutdown();
                 }
                 catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
@@ -71,47 +71,52 @@ static partial class Program
 
     private static void TestData(Workspace workspace)
     {
-        int[] times = [0,1,999,59999,60000,3599999,3600000,360834517];
-        Require(times.All(t => Format.TryTime(Format.Clock(t,true),out var got) && got==t), "millisecond round trips over an hour");
-        Require(new[] {"99:99","-2:03","00:08.0021","12::3","00:00."}.All(t => !Format.TryTime(t,out _)), "invalid time excluded");
-        var line = new Line(1,100,1300,"A","例子","例子。",[0],["核对"],[],new Listen("例子",false,false),
-            1.0,1250,1000,1000,0,"a",false);
-        ReviewRow[] rows = [new(line,true),new(line with { Index=2, Start=1500, End=3400, Identity="b" },false)];
-        Require(ReviewRow.At(rows,99)==-1 && ReviewRow.At(rows,100)==0 && ReviewRow.At(rows,1300)==-1 &&
-            ReviewRow.At(rows,1500)==1, "half-open timeline and silent gaps");
-        rows[0].Change(new Cue(100,1600,"校订"));
-        Require(ReviewRow.Invalid(rows,3400)==0 && rows[0].Dirty && !rows[0].Reviewed, "overlap and invalidated approval");
-        Require(rows[1].Matches("review","#2") && !rows[1].Matches("review","#1"),"search and filter");
+        int[] times = [0, 1, 999, 59999, 60000, 3599999, 3600000, 360834517];
+        Require(times.All(t => Format.TryTime(Format.Clock(t, true), out var got) && got == t), "millisecond round trips over an hour");
+        Require(new[] { "99:99", "-2:03", "00:08.0021", "12::3", "00:00." }.All(t => !Format.TryTime(t, out _)), "invalid time excluded");
+        var line = new Line(1, 100, 1300, "A", "例子", "例子。", [0], ["核对"], [], new Listen("例子", false, false),
+            1.0, 1250, 1000, 1000, 0, "a", false);
+        ReviewRow[] rows = [new(line, true), new(line with { Index = 2, Start = 1500, End = 3400, Identity = "b" }, false)];
+        Require(ReviewRow.At(rows, 99) == -1 && ReviewRow.At(rows, 100) == 0 && ReviewRow.At(rows, 1300) == -1 &&
+            ReviewRow.At(rows, 1500) == 1, "half-open timeline and silent gaps");
+        rows[0].Change(new Cue(100, 1600, "校订"));
+        Require(ReviewRow.Invalid(rows, 3400) == 0 && rows[0].Dirty && !rows[0].Reviewed, "overlap and invalidated approval");
+        Require(rows[1].Matches("review", "#2") && !rows[1].Matches("review", "#1"), "search and filter");
         var history = new EditHistory();
-        var a = new Cue(0,500,"一");
-        var b = a with { Text="一二" };
-        var c = b with { Text="一二三" };
-        history.Add(0,a,b,100);
-        history.Add(0,b,c,200);
-        history.Add(1,b,c);
-        Require(history.Step(false)==(1,b) && history.Step(false)==(0,a) && !history.CanUndo,
+        var a = new Cue(0, 500, "一");
+        var b = a with { Text = "一二" };
+        var c = b with { Text = "一二三" };
+        history.Add(0, a, b, 100);
+        history.Add(0, b, c, 200);
+        history.Add(1, b, c);
+        Require(history.Step(false) == (1, b) && history.Step(false) == (0, a) && !history.CanUndo,
             "undo crosses sentences and groups adjacent typing");
-        Require(history.Step(true)==(0,c),"redo restores the whole edit");
-        history.Add(1,b,a);
-        Require(!history.CanRedo,"a new change discards only the redo branch");
-        var clean = new ReviewRow(line,true);
-        ReviewRow[] span = [clean,rows[1]];
-        Require(Timeline.ClampBoundary(span,0,3400,false,1700)==1500 &&
-            Timeline.ClampBoundary(span,1,3400,true,200)==1300 &&
-            Timeline.ClampBoundary(span,1,3400,false,1200)==1501 &&
-            Timeline.ClampBoundary(span,0,3400,true,-300)==0,"cue handles respect neighbors and the media clock");
-        var p = new Project { Input=Path.Combine(workspace.Root,"课 & 1.mp4"), Output=Path.Combine(workspace.Root,"job"),
-            Media=new(6000,1280,720,"h264",null,0), State="running" };
+        Require(history.Step(true) == (0, c), "redo restores the whole edit");
+        history.Add(1, b, a);
+        Require(!history.CanRedo, "a new change discards only the redo branch");
+        var clean = new ReviewRow(line, true);
+        ReviewRow[] span = [clean, rows[1]];
+        Require(Timeline.ClampBoundary(span, 0, 3400, false, 1700) == 1500 &&
+            Timeline.ClampBoundary(span, 1, 3400, true, 200) == 1300 &&
+            Timeline.ClampBoundary(span, 1, 3400, false, 1200) == 1501 &&
+            Timeline.ClampBoundary(span, 0, 3400, true, -300) == 0, "cue handles respect neighbors and the media clock");
+        var p = new Project
+        {
+            Input = Path.Combine(workspace.Root, "课 & 1.mp4"),
+            Output = Path.Combine(workspace.Root, "job"),
+            Media = new(6000, 1280, 720, "h264", null, 0),
+            State = "running"
+        };
         workspace.Save(p);
         workspace.ClearDraft(p);
-        Require(!p.HasDraft && workspace.GetDraft(p)==null,"fresh workspace can close without a draft folder");
-        workspace.StoreDraft(p,new Draft("revision",rows.Select(r => r.Value).ToArray()));
+        Require(!p.HasDraft && workspace.GetDraft(p) == null, "fresh workspace can close without a draft folder");
+        workspace.StoreDraft(p, new Draft("revision", rows.Select(r => r.Value).ToArray()));
         var recovered = workspace.Load([]).Single();
-        Require(recovered.State=="interrupted" && workspace.GetDraft(recovered)?.Cues[0].Text=="校订","crash recovery and draft persistence");
-        var broken = Path.Combine(workspace.Root,"Drafts",p.Id+".json");
-        File.WriteAllText(broken,"{\"cues\":null}");
+        Require(recovered.State == "interrupted" && workspace.GetDraft(recovered)?.Cues[0].Text == "校订", "crash recovery and draft persistence");
+        var broken = Path.Combine(workspace.Root, "Drafts", p.Id + ".json");
+        File.WriteAllText(broken, "{\"cues\":null}");
         try { workspace.GetDraft(recovered); throw new InvalidOperationException("invalid draft accepted"); }
-        catch (InvalidDataException) { Require(File.ReadAllText(broken)=="{\"cues\":null}","damaged draft preserved"); }
+        catch (InvalidDataException) { Require(File.ReadAllText(broken) == "{\"cues\":null}", "damaged draft preserved"); }
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
     }
 
@@ -125,7 +130,7 @@ static partial class Program
     private static async Task Capture(FrameworkElement page, string output, string name, MainWindow? player = null)
     {
         page.UpdateLayout();
-        var frame = new RenderTargetBitmap((int)page.ActualWidth,(int)page.ActualHeight,96,96,PixelFormats.Pbgra32);
+        var frame = new RenderTargetBitmap((int)page.ActualWidth, (int)page.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         frame.Render(page);
         if (player != null)
         {
@@ -144,7 +149,7 @@ static partial class Program
                 // On hardware surfaces the snapshot is produced by the next presentation.
                 // Pause only once this picture is available.
                 player.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Wait(()=>media.State==VLCState.Paused, name+" paused");
+                await Wait(() => media.State == VLCState.Paused, name + " paused");
             }
             finally { media.SnapshotTaken -= OnSnapshot; }
             using var input = File.OpenRead(file);
@@ -162,70 +167,70 @@ static partial class Program
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(frame));
         Directory.CreateDirectory(output);
-        using var stream = File.Create(Path.Combine(output,name+".png"));
+        using var stream = File.Create(Path.Combine(output, name + ".png"));
         encoder.Save(stream);
     }
 
     private static async Task TestReview(Workspace store, string install, string job, string output)
     {
-        using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job,"job.json")));
+        using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job, "job.json")));
         var source = header.RootElement.GetProperty("input").GetString()!;
         var engine = new Engine(new Workspace(Workspace.Home), Path.GetFullPath(install));
-        var media = await engine.Request<MediaInfo>(new { op="probe", input=source });
-        store.Settings = new Preferences(Volume:0);
-        var project = new Project { Input=source, Output=Path.GetFullPath(job), Media=media, State="mux" };
+        var media = await engine.Request<MediaInfo>(new { op = "probe", input = source });
+        store.Settings = new Preferences(Volume: 0);
+        var project = new Project { Input = source, Output = Path.GetFullPath(job), Media = media, State = "mux" };
         var doc = await engine.Open(project);
         Require(doc.Stage is "mux" or "align" && doc.Lines.Length > 1 && doc.Waveform is { Length: > 0 }, "verified document over UTF-8 process pipes");
         project.Options = doc.Options;
         project.State = doc.Stage;
         // The engine package can report missing dependencies without any model or private Python packages.
-        var empty = new Engine(store,Path.GetFullPath(install));
-        var first = new MainWindow(store,empty) {ShowActivated=false,Width=840,Height=500};
+        var empty = new Engine(store, Path.GetFullPath(install));
+        var first = new MainWindow(store, empty) { ShowActivated = false, Width = 840, Height = 500 };
         first.Show();
-        await Wait(()=>first.WelcomeButton.IsEnabled,"first run without runtime");
-        Require(!first.ImportButton.IsEnabled && first.WelcomeButton.Content?.ToString()=="准备引擎",
+        await Wait(() => first.WelcomeButton.IsEnabled, "first run without runtime");
+        Require(!first.ImportButton.IsEnabled && first.WelcomeButton.Content?.ToString() == "准备引擎",
             "first use points to offline installation");
-        await Capture(first.Frame,output,"first-run");
-        _=first.Dispatcher.InvokeAsync(()=>Click(first.WelcomeButton));
-        var setup=await Panel("本地引擎与存储");
-        await Capture(setup,output,"prepare");
+        await Capture(first.Frame, output, "first-run");
+        _ = first.Dispatcher.InvokeAsync(() => Click(first.WelcomeButton));
+        var setup = await Panel("本地引擎与存储");
+        await Capture(setup, output, "prepare");
         setup.Close();
-        await Wait(()=>first.WelcomeButton.IsEnabled,"closed first-run environment");
+        await Wait(() => first.WelcomeButton.IsEnabled, "closed first-run environment");
         first.Close();
 
-        var win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
+        var win = new MainWindow(store, engine) { ShowActivated = false, Width = 1460, Height = 935 };
         win.Show();
-        await Wait(()=>win.WelcomeButton.IsEnabled,"initial environment check returned");
-        await Capture(win.Frame,output,"welcome");
-        var import = new ProjectDialog([source], media) { Owner=win, ShowActivated=false };
+        await Wait(() => win.WelcomeButton.IsEnabled, "initial environment check returned");
+        await Capture(win.Frame, output, "welcome");
+        var import = new ProjectDialog([source], media) { Owner = win, ShowActivated = false };
         import.Show();
-        await Capture(import,output,"import");
+        await Capture(import, output, "import");
         import.Close();
-        var health = await engine.Request<Health>(new {op="health"});
-        var environment = new EnvironmentDialog(engine,store,health,store.DefaultStorage,true) {Owner=win, ShowActivated=false};
+        var health = await engine.Request<Health>(new { op = "health" });
+        var environment = new EnvironmentDialog(engine, store, health, store.DefaultStorage, true) { Owner = win, ShowActivated = false };
         environment.Show();
-        await Capture(environment,output,"environment");
-        var verify = Controls<Button>(environment).Single(b=>b.Content?.ToString()=="完整校验");
+        await Capture(environment, output, "environment");
+        var verify = Controls<Button>(environment).Single(b => b.Content?.ToString() == "完整校验");
         var progress = Controls<ProgressBar>(environment).Single();
         Click(verify);
-        await Wait(()=>progress.IsVisible && !progress.IsIndeterminate, "model verification reports progress");
-        await Capture(environment,output,"checking");
-        Click(Controls<Button>(environment).Single(b=>b.Content?.ToString()=="取消校验"));
-        await Wait(()=>verify.IsEnabled,"verification cancellation released controls");
-        Require(environment.Verified == null,"cancelled verification does not claim integrity");
-        var timer=Stopwatch.StartNew();
+        await Wait(() => progress.IsVisible && !progress.IsIndeterminate, "model verification reports progress");
+        await Capture(environment, output, "checking");
+        Click(Controls<Button>(environment).Single(b => b.Content?.ToString() == "取消校验"));
+        await Wait(() => verify.IsEnabled, "verification cancellation released controls");
+        Require(environment.Verified == null, "cancelled verification does not claim integrity");
+        var timer = Stopwatch.StartNew();
         Click(verify);
-        await Wait(()=>verify.IsEnabled, "full model and runtime verification returned", 240);
-        Require(environment.Verified is { Missing.Length:0 },"full model and runtime integrity");
+        await Wait(() => verify.IsEnabled, "full model and runtime verification returned", 240);
+        Require(environment.Verified is { Missing.Length: 0 }, "full model and runtime integrity");
         Console.WriteLine($"verified_resources_ms  {timer.ElapsedMilliseconds}");
         environment.Close();
         win.Close();
         store.Save(project);
-        win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
+        win = new MainWindow(store, engine) { ShowActivated = false, Width = 1460, Height = 935 };
         win.Show();
-        await Wait(()=>win.Lines.Items.Count == doc.Lines.Length && win.Projects.IsEnabled, "full document loaded");
+        await Wait(() => win.Lines.Items.Count == doc.Lines.Length && win.Projects.IsEnabled, "full document loaded");
         int index = Math.Min(8, doc.Lines.Length - 1);
-        win.Lines.SelectedIndex=index;
+        win.Lines.SelectedIndex = index;
         var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Playback not initialized.");
         var cue = doc.Lines[index];
         string? lastState = null;
@@ -238,21 +243,21 @@ static partial class Program
         }, "native video paused");
         await Task.Delay(550);
         Console.WriteLine($"Position {player.Time} ms at cue {cue.Start} ms, audio {player.AudioTrack}, viewport {win.Screen.ActualWidth:0} × {win.Screen.ActualHeight:0}.");
-        Require(Math.Abs(player.Time-cue.Start)<160, "paused seek to matching sentence");
+        Require(Math.Abs(player.Time - cue.Start) < 160, "paused seek to matching sentence");
         var tracks = player.AudioTrackDescription.Where(t => t.Id >= 0).ToArray();
         if (doc.Stage == "align")
-            Require(tracks.Length==1 && player.AudioTrack==tracks[0].Id, "preview uses the single fitted Mandarin track");
+            Require(tracks.Length == 1 && player.AudioTrack == tracks[0].Id, "preview uses the single fitted Mandarin track");
         else
-            Require(tracks.Length>0 && player.AudioTrack==tracks[0].Id, "delivery preview uses the Mandarin audio track");
-        Require(win.Chinese.Text==doc.Lines[win.Lines.SelectedIndex].Chinese && win.Dubbed.IsEnabled &&
-            win.ExportButton.IsEnabled == (doc.Stage=="mux"),
+            Require(tracks.Length > 0 && player.AudioTrack == tracks[0].Id, "delivery preview uses the Mandarin audio track");
+        Require(win.Chinese.Text == doc.Lines[win.Lines.SelectedIndex].Chinese && win.Dubbed.IsEnabled &&
+            win.ExportButton.IsEnabled == (doc.Stage == "mux"),
             "selection and delivery follow the verified report");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Wait(()=>player.State==VLCState.Playing && player.Time>cue.Start+260, "preview clock advances");
-        await Capture(win.Frame,output,"review",win);
+        await Wait(() => player.State == VLCState.Playing && player.Time > cue.Start + 260, "preview clock advances");
+        await Capture(win.Frame, output, "review", win);
         var container = win.Lines.ItemContainerGenerator.ContainerFromIndex(index) as ListBoxItem;
         Require(container != null && container.IsSelected &&
-            container.TranslatePoint(new Point(),win.Lines).Y is double top && top > -2 && top < win.Lines.ActualHeight,
+            container.TranslatePoint(new Point(), win.Lines).Y is double top && top > -2 && top < win.Lines.ActualHeight,
             "selected line visible in virtualized list");
         long position = player.Time;
         Console.WriteLine($"Switching from {position} ms, cursor {win.PlayTime.Text}");
@@ -263,49 +268,49 @@ static partial class Program
             string state = $"{player.State}   vout={player.VoutCount}   {player.Time}   {win.Warning.Text}   {win.PlayerInfo.Text}";
             if (state != lastState) Console.WriteLine(lastState = state);
             if (win.PlayerInfo.Text.Length != 0) throw new InvalidOperationException(win.PlayerInfo.Text);
-            return player.State==VLCState.Paused && Math.Abs(player.Time-position)<550 && player.VoutCount>0;
+            return player.State == VLCState.Paused && Math.Abs(player.Time - position) < 550 && player.VoutCount > 0;
         }, "original and Mandarin preview share a timebase");
         double small = win.Screen.ActualWidth;
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         win.UpdateLayout();
-        Require(win.Screen.ActualWidth>small*1.5 && win.Video.MediaPlayer==player &&
-            win.LiveChinese.Text==cue.Chinese && win.LiveEnglish.Text==cue.English,
+        Require(win.Screen.ActualWidth > small * 1.5 && win.Video.MediaPlayer == player &&
+            win.LiveChinese.Text == cue.Chinese && win.LiveEnglish.Text == cue.English,
             "expanded original keeps the decoder and shows both working captions");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Wait(()=>player.State==VLCState.Playing && player.Time>position+250, "expanded playback");
-        await Capture(win.Frame,output,"focus",win);
+        await Wait(() => player.State == VLCState.Playing && player.Time > position + 250, "expanded playback");
+        await Capture(win.Frame, output, "focus", win);
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         win.UpdateLayout();
-        Require(Math.Abs(win.Screen.ActualWidth-small)<1,"preview splitter restored");
+        Require(Math.Abs(win.Screen.ActualWidth - small) < 1, "preview splitter restored");
         var beforeSearch = win.PlayTime.Text;
-        win.Find.Text="#2";
-        Require(win.Lines.Items.Count==doc.Lines.Length && win.PlayTime.Text==beforeSearch && win.FindCount.Text=="1 处",
+        win.Find.Text = "#2";
+        Require(win.Lines.Items.Count == doc.Lines.Length && win.PlayTime.Text == beforeSearch && win.FindCount.Text == "1 处",
             "typing a query keeps context");
         win.NextHit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Require(win.EnglishText.Text==doc.Lines[1].English && win.Lines.SelectedIndex==1,"jump by original index");
+        Require(win.EnglishText.Text == doc.Lines[1].English && win.Lines.SelectedIndex == 1, "jump by original index");
         win.Find.Clear();
-        win.Lines.SelectedIndex=1;
-        win.ToTime.Text = Format.Clock(doc.Lines[1].End - 10,true);
+        win.Lines.SelectedIndex = 1;
+        win.ToTime.Text = Format.Clock(doc.Lines[1].End - 10, true);
         Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled, "pending time edit blocks delivery");
-        win.ToTime.Text = Format.Clock(doc.Lines[1].End,true);
+        win.ToTime.Text = Format.Clock(doc.Lines[1].End, true);
         Require(!win.SaveButton.IsEnabled, "unchanged time is clean");
         win.Chinese.Text += "。";
-        Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled,"edited edition cannot expose old video");
-        win.Width=1024;
-        win.Height=680;
-        await Wait(()=>player.State==VLCState.Paused && Math.Abs(player.Time-doc.Lines[1].Start)<250,
+        Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled, "edited edition cannot expose old video");
+        win.Width = 1024;
+        win.Height = 680;
+        await Wait(() => player.State == VLCState.Paused && Math.Abs(player.Time - doc.Lines[1].Start) < 250,
             "source seek after editing");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Wait(()=>player.State==VLCState.Playing && player.Time>doc.Lines[1].Start+260, "source playback");
-        await Capture(win.Frame,output,"compact",win);
+        await Wait(() => player.State == VLCState.Playing && player.Time > doc.Lines[1].Start + 260, "source playback");
+        await Capture(win.Frame, output, "compact", win);
         win.Close();
-        Require(store.GetDraft(project)?.Cues[1].Text==doc.Lines[1].Chinese+"。","draft retained without touching real SRT");
-        var reopen = new MainWindow(store,engine) { ShowActivated=false, Width=1230,Height=820 };
+        Require(store.GetDraft(project)?.Cues[1].Text == doc.Lines[1].Chinese + "。", "draft retained without touching real SRT");
+        var reopen = new MainWindow(store, engine) { ShowActivated = false, Width = 1230, Height = 820 };
         reopen.Show();
-        await Wait(()=>reopen.Lines.Items.Count == doc.Lines.Length && reopen.SaveButton.IsEnabled,"draft restored on restart");
-        Require(reopen.Chinese.Text==doc.Lines[1].Chinese+"。","restored selection and text");
+        await Wait(() => reopen.Lines.Items.Count == doc.Lines.Length && reopen.SaveButton.IsEnabled, "draft restored on restart");
+        Require(reopen.Chinese.Text == doc.Lines[1].Chinese + "。", "restored selection and text");
         reopen.Close();
         var fresh = await engine.Open(project);
-        Require(fresh.Revision==doc.Revision,"real job unchanged during review test");
+        Require(fresh.Revision == doc.Revision, "real job unchanged during review test");
     }
 }

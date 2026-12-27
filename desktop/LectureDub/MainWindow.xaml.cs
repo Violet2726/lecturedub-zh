@@ -34,22 +34,22 @@ public partial class MainWindow : Window
         InitializeComponent();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
-        StateChanged += (_,_) =>
+        StateChanged += (_, _) =>
         {
             bool large = WindowState == WindowState.Maximized;
             Frame.Margin = new Thickness(large ? 7 : 0);
             MaxButton.Content = large ? "\uE923" : "\uE922";
         };
         Projects.ItemsSource = projects;
-        Transcript.SizeChanged += (_,_) => LayoutSearch();
-        ViewingPane.SizeChanged += (_,_) => UpdateViewingPane();
-        EditorPanel.SizeChanged += (_,_) => UpdateEvidence();
-        PreviewMouseDown += (_,_) =>
+        Transcript.SizeChanged += (_, _) => LayoutSearch();
+        ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
+        EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
+        PreviewMouseDown += (_, _) =>
         {
             if (overlayOpen && !RailPanel.IsMouseOver && !LibraryButton.IsMouseOver) DismissLibrary();
         };
-        draftTimer.Tick += (_,_) => SaveDraft();
-        elapsedTimer.Tick += (_,_) => UpdateElapsed();
+        draftTimer.Tick += (_, _) => SaveDraft();
+        elapsedTimer.Tick += (_, _) => UpdateElapsed();
         Track.Seek += SeekTo;
         Track.ScrubStarted += () => playback?.Pause();
         Track.SetBoundary += ApplyBoundary;
@@ -83,7 +83,7 @@ public partial class MainWindow : Window
             var first = projects.FirstOrDefault(p => p.Id == preferences.Last) ?? projects.FirstOrDefault();
             if (first == null) await RefreshHealth();
             else await Task.WhenAll(RefreshHealth(), SelectProject(first));
-            if (errors.Count > 0) Inform("部分记录未能打开", string.Join("\n",errors));
+            if (errors.Count > 0) Inform("部分记录未能打开", string.Join("\n", errors));
         });
     }
 
@@ -98,7 +98,7 @@ public partial class MainWindow : Window
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
             DeviceLabel.ToolTip = health.Device;
             WelcomeTitle.Text = Ready ? "从一段英文讲解开始" : "准备本地配音引擎";
-            WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。\n也可以先检查译稿，再生成配音。"  :
+            WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。\n也可以先检查译稿，再生成配音。" :
                 "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
             WelcomeButton.Content = Ready ? "选择视频    Ctrl+O" : "准备引擎";
             WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "资源准备期间，原片和稿件保留在本机";
@@ -122,16 +122,16 @@ public partial class MainWindow : Window
     {
         if (busy || closing) return;
         busy = true;
-        Activity.IsIndeterminate=true;
-        Activity.Visibility=Visibility.Visible;
+        Activity.IsIndeterminate = true;
+        Activity.Visibility = Visibility.Visible;
         UpdateControls();
         try { await action(); }
         catch (OperationCanceledException) { Status.Text = "已取消操作"; }
         catch (Exception ex) { Report(ex); }
         finally
         {
-            Activity.Visibility=Visibility.Collapsed;
-            busy=false;
+            Activity.Visibility = Visibility.Collapsed;
+            busy = false;
             UpdateControls();
         }
     }
@@ -140,12 +140,12 @@ public partial class MainWindow : Window
     {
         string message = ex switch
         {
-            EngineException { Kind: "gpu_memory" } => "显存不足，请关闭占用显卡的应用后继续。"+ex.Message,
+            EngineException { Kind: "gpu_memory" } => "显存不足，请关闭占用显卡的应用后继续。" + ex.Message,
             UnauthorizedAccessException => "没有写入权限，请选择可写的本地目录。" + ex.Message,
             _ => ex.Message
         };
         if (active == null) Inform("操作未完成", message);
-        else Warn(message,(ex as EngineException)?.Kind);
+        else Warn(message, (ex as EngineException)?.Kind);
         Status.Text = "操作未完成";
     }
 
@@ -195,7 +195,7 @@ public partial class MainWindow : Window
         Welcome.Visibility = ShowIf(active == null);
         ProjectArea.Visibility = ShowIf(active != null);
         if (active == null) return;
-        LastDelivery.IsEnabled = active.LastExport!=null;
+        LastDelivery.IsEnabled = active.LastExport != null;
         RecoveryButton.IsEnabled = !busy && !active.IsBusy;
         SaveButton.IsEnabled = Editable && (Dirty || TimePending);
         ExportButton.IsEnabled = CanExport && !busy;
@@ -219,7 +219,7 @@ public partial class MainWindow : Window
         };
         Dubbed.IsEnabled = CanHear;
         Dubbed.Content = document?.Stage == "align" ? "人声" : "配音";
-        Dubbed.ToolTip = CanHear ? (document?.Stage=="align" ? "预听未混音的中文人声" : "切换到中文成片")
+        Dubbed.ToolTip = CanHear ? (document?.Stage == "align" ? "预听未混音的中文人声" : "切换到中文成片")
             : "生成配音预览或成片后可用";
         GenerateButton.Style = (Style)FindResource(CanExport ? typeof(Button) : "Primary");
         ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
@@ -227,7 +227,7 @@ public partial class MainWindow : Window
         EmptyAction.IsEnabled = !busy && !active.IsBusy && Ready;
         ProjectStatus.Text = Dirty ? "校订中" : active.Status;
         ProjectStatus.Foreground = BrushAt(Dirty || active.State is "edited" or "interrupted" ? "Amber" :
-            active.IsBusy ? "Violet" : active.State=="failed" ? "Coral" : "Accent");
+            active.IsBusy ? "Violet" : active.State == "failed" ? "Coral" : "Accent");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         MetricsText.Text = document?.Seconds is double sec
@@ -287,7 +287,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) { Warn(ex.Message, (ex as EngineException)?.Kind); }
         }
-        if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error,project.ErrorKind);
+        if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error, project.ErrorKind);
         if (document == null)
         {
             workspace.Save(project);
@@ -325,7 +325,7 @@ public partial class MainWindow : Window
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
-        DropHint.Visibility=Visibility.Collapsed;
+        DropHint.Visibility = Visibility.Collapsed;
         if (!busy && Ready && e.Data.GetData(DataFormats.FileDrop) is string[] files)
             await AddFiles(files);
     }
@@ -333,16 +333,16 @@ public partial class MainWindow : Window
     internal Task AddFiles(string[] files) => Guard(async () =>
     {
         files = files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (files.Length==0) return;
-        MediaInfo? preview=null;
-        var prior=Status.Text;
-        if (files.Length==1)
+        if (files.Length == 0) return;
+        MediaInfo? preview = null;
+        var prior = Status.Text;
+        if (files.Length == 1)
         {
             if (!Workspace.IsLocal(files[0])) throw new InvalidDataException("请选择本机磁盘上的文件。");
-            Status.Text="正在读取素材信息和预览画面…";
-            preview = await engine.Request<MediaInfo>(new { op="probe", input=files[0] });
+            Status.Text = "正在读取素材信息和预览画面…";
+            preview = await engine.Request<MediaInfo>(new { op = "probe", input = files[0] });
         }
-        Status.Text=prior;
+        Status.Text = prior;
         var dialog = new ProjectDialog(files, preview) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         var added = new List<Project>();
@@ -384,12 +384,19 @@ public partial class MainWindow : Window
             ?? throw new InvalidDataException("目录里没有 job.json 记录。");
         if (!Workspace.IsLocal(info.Input)) throw new InvalidDataException("只支持本地 Windows 任务。其他片源请用导入功能。");
         var doc = await engine.Open(new Project { Input = info.Input, Output = folder, Media = info.Media });
-        var restored = new Project { Input = info.Input, Output = folder, Media = info.Media,
-            Options = doc.Options, State = doc.Stage, Revision = doc.Revision };
+        var restored = new Project
+        {
+            Input = info.Input,
+            Output = folder,
+            Media = info.Media,
+            Options = doc.Options,
+            State = doc.Stage,
+            Revision = doc.Revision
+        };
         workspace.Save(restored);
         projects.Insert(0, restored);
         LayoutRail();
-        await SelectProject(restored,doc);
+        await SelectProject(restored, doc);
     });
 
     private sealed record JobInfo(string Input, MediaInfo Media);
@@ -397,7 +404,7 @@ public partial class MainWindow : Window
     private async void Configure(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (active is not { IsBusy: false } p) return;
-        var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output,"job.json"))) { Owner = this };
+        var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output, "job.json"))) { Owner = this };
         if (edit.ShowDialog() != true || edit.Options == p.Options) return;
         var original = (p.Options, p.State);
         p.Options = edit.Options;
@@ -418,7 +425,7 @@ public partial class MainWindow : Window
         if (active != null) RevealFolder(active.Output);
     }
 
-    private void RevealDelivery(object sender,RoutedEventArgs e)
+    private void RevealDelivery(object sender, RoutedEventArgs e)
     {
         if (active?.LastExport is not { } folder || !Workspace.IsLocal(folder) || !Directory.Exists(folder))
         {
@@ -512,7 +519,7 @@ public partial class MainWindow : Window
         LayoutRail();
     }
 
-    private void ToggleWave(object sender,RoutedEventArgs e)
+    private void ToggleWave(object sender, RoutedEventArgs e)
     {
         showWave = WavePanel.Visibility != Visibility.Visible;
         LayoutWave();
@@ -520,8 +527,8 @@ public partial class MainWindow : Window
 
     private void LayoutWave()
     {
-        double free = ActualHeight - (RunCard.Visibility==Visibility.Visible ? 50 : 0)
-            - (Banner.Visibility==Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
+        double free = ActualHeight - (RunCard.Visibility == Visibility.Visible ? 50 : 0)
+            - (Banner.Visibility == Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
         // Keep enough space for the ruler, a usable waveform and the overview together.
         bool fits = free >= 556;
         bool visible = fits && (showWave ?? free >= 605);
@@ -538,7 +545,7 @@ public partial class MainWindow : Window
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (RailWidth == null || TimelineHeight == null || EnglishText == null) return;
-        if (!Narrow) overlayOpen=false;
+        if (!Narrow) overlayOpen = false;
         LayoutRail();
         bool slim = ActualHeight < 740;
         bool tight = ActualWidth < 940;
@@ -547,7 +554,7 @@ public partial class MainWindow : Window
         if (e.HeightChanged)
         {
             WelcomeArt.Height = ActualHeight < 590 ? 64 : 130;
-            PreviewHeight.Height = new GridLength(1,GridUnitType.Star);
+            PreviewHeight.Height = new GridLength(1, GridUnitType.Star);
             InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 178 : slim ? 215 :
                 ActualHeight < 875 ? 237 : 267);
             LayoutWave();
@@ -562,15 +569,15 @@ public partial class MainWindow : Window
 
     private void UpdateViewingPane()
     {
-        if (Sound==null || ViewingPane==null) return;
+        if (Sound == null || ViewingPane == null) return;
         double width = ViewingPane.ActualWidth;
-        Sound.Visibility = ShowIf(width>=540);
-        TotalTime.Visibility = ShowIf(width>=615);
-        PreviewInfo.Visibility = ShowIf(width>=720);
-        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width>=435);
-        InButton.Visibility = OutButton.Visibility = ShowIf(width>=430);
-        DurationText.Visibility = ShowIf(width>=393);
-        EditNumber.Visibility = ShowIf(width>=398);
+        Sound.Visibility = ShowIf(width >= 540);
+        TotalTime.Visibility = ShowIf(width >= 615);
+        PreviewInfo.Visibility = ShowIf(width >= 720);
+        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= 435);
+        InButton.Visibility = OutButton.Visibility = ShowIf(width >= 430);
+        DurationText.Visibility = ShowIf(width >= 393);
+        EditNumber.Visibility = ShowIf(width >= 398);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)
@@ -582,10 +589,10 @@ public partial class MainWindow : Window
         if (running != null)
         {
             e.Cancel = true;
-            if (exitPending || !Confirm("停止并退出","当前生成会停止，已完成的音频会保留。下次打开可继续本次任务。")) return;
+            if (exitPending || !Confirm("停止并退出", "当前生成会停止，已完成的音频会保留。下次打开可继续本次任务。")) return;
             if (!SaveDraft()) return;
             exitPending = true;
-            StopTask(this,new RoutedEventArgs());
+            StopTask(this, new RoutedEventArgs());
             Status.Text = "正在保留已完成的片段，随后退出…";
             return;
         }

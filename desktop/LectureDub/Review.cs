@@ -7,7 +7,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public string Number => Index.ToString("000");
     public string English => Original.English;
     public string Chinese => Value.Text;
-    public string Time => Value.Start < 3600000 ? Format.Clock(Value.Start,true)[..^1] : Format.Clock(Value.Start);
+    public string Time => Value.Start < 3600000 ? Format.Clock(Value.Start, true)[..^1] : Format.Clock(Value.Start);
     public string TimeRange => $"{Format.Clock(Value.Start, true)} – {Format.Clock(Value.End, true)}";
     public bool Reviewed { get; private set; } = marked;
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
@@ -15,13 +15,13 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
     public string Description => $"第{Index}句，{TimeRange}，{Badge}。{English} {Chinese}";
     public string? Query { get; private set; }
-    public bool SearchHit => Query!=null;
+    public bool SearchHit => Query != null;
     public void SetHit(string? value)
     {
-        if (Query==value) return;
-        bool wasHit=SearchHit;
-        Query=value;
-        Raise(wasHit==SearchHit ? nameof(Query) : nameof(SearchHit));
+        if (Query == value) return;
+        bool wasHit = SearchHit;
+        Query = value;
+        Raise(wasHit == SearchHit ? nameof(Query) : nameof(SearchHit));
     }
     public bool Modified => Original.Manual || Original.CustomSpoken || Dirty;
     public bool NeedsReview => Flagged && !Reviewed;
@@ -71,7 +71,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
         for (int i = 0; i < rows.Count; i++)
         {
             var cue = rows[i].Value;
-            if (cue.Start < end) return i > 0 && rows[i-1].Dirty && !rows[i].Dirty ? i-1 : i;
+            if (cue.Start < end) return i > 0 && rows[i - 1].Dirty && !rows[i].Dirty ? i - 1 : i;
             if (cue.End > duration || cue.End <= cue.Start ||
                 string.IsNullOrWhiteSpace(cue.Text) || cue.Text.Contains("-->") || cue.Text.AsSpan().ContainsAny('\r', '\n', '\0')) return i;
             end = cue.End;
@@ -124,7 +124,7 @@ internal sealed class EditHistory
         }
         if (before != after)
         {
-            edits.Add(new Change(index,before,after));
+            edits.Add(new Change(index, before, after));
             if (edits.Count > 150) edits.RemoveAt(0);
             position = edits.Count;
         }

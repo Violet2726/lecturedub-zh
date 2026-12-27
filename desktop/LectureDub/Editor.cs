@@ -123,7 +123,7 @@ public partial class MainWindow
     {
         if (current is not { } row) return;
         var line = row.Original;
-        DurationText.Text = $"{(row.Value.End - row.Value.Start)/1000.0:0.00} 秒";
+        DurationText.Text = $"{(row.Value.End - row.Value.Start) / 1000.0:0.00} 秒";
         UndoLine.IsEnabled = row.Dirty;
         MarkButton.Content = row.Reviewed ? "✓ 已核对" : "核对并继续";
         MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记" : "核对并跳到下一句   Ctrl+Enter";
@@ -137,8 +137,8 @@ public partial class MainWindow
             (string.IsNullOrWhiteSpace(e.Observed) ? "" : $"    译文 {e.Observed}"));
         var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
         EvidenceText.Text = row.Dirty ? "" : string.Join("\n", evidence.Concat(other));
-        EvidenceSummary.Text = line.Notes.FirstOrDefault() + (line.Notes.Length > 1 ? $"  +{line.Notes.Length-1}" : "");
-        EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length>0);
+        EvidenceSummary.Text = line.Notes.FirstOrDefault() + (line.Notes.Length > 1 ? $"  +{line.Notes.Length - 1}" : "");
+        EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length > 0);
         UpdateEvidence();
         ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定" : "读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
@@ -153,25 +153,25 @@ public partial class MainWindow
 
     private void UpdateEvidence()
     {
-        bool flagged=EvidenceText.Text.Length>0;
-        bool compact=EditorPanel.ActualHeight<252;
-        EvidenceBox.Visibility=ShowIf(TextTab.IsChecked==true && flagged && !compact);
-        VoiceTab.Content=flagged && compact ? "复核 · 读稿" : "读稿与回听";
-        VoiceTab.ToolTip=flagged ? EvidenceText.Text : "核对实际读法和回听结果";
-        VoiceTab.Foreground=BrushAt(flagged && compact ? "Amber" : VoiceTab.IsChecked==true ? "Accent" : "Sub");
+        bool flagged = EvidenceText.Text.Length > 0;
+        bool compact = EditorPanel.ActualHeight < 252;
+        EvidenceBox.Visibility = ShowIf(TextTab.IsChecked == true && flagged && !compact);
+        VoiceTab.Content = flagged && compact ? "复核 · 读稿" : "读稿与回听";
+        VoiceTab.ToolTip = flagged ? EvidenceText.Text : "核对实际读法和回听结果";
+        VoiceTab.Foreground = BrushAt(flagged && compact ? "Amber" : VoiceTab.IsChecked == true ? "Accent" : "Sub");
     }
 
     private void EditTabChanged(object sender, RoutedEventArgs e)
     {
-        if (VoicePanel==null) return;
-        bool text=TextTab.IsChecked==true;
-        TextPanel.Visibility=ShowIf(text);
-        VoicePanel.Visibility=ShowIf(!text);
+        if (VoicePanel == null) return;
+        bool text = TextTab.IsChecked == true;
+        TextPanel.Visibility = ShowIf(text);
+        VoicePanel.Visibility = ShowIf(!text);
         UpdateEvidence();
         EditScroll.ScrollToHome();
     }
 
-    private void ShowEvidence(object sender, RoutedEventArgs e) => VoiceTab.IsChecked=true;
+    private void ShowEvidence(object sender, RoutedEventArgs e) => VoiceTab.IsChecked = true;
 
     private void SelectLine(object sender, SelectionChangedEventArgs e)
     {
@@ -191,7 +191,7 @@ public partial class MainWindow
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
         DoneTab.ToolTip = $"{rows.Count(r => r.Reviewed)} / {rows.Count} 句已核对";
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
-        Find.IsEnabled=rows.Count>0;
+        Find.IsEnabled = rows.Count > 0;
         if (rows.Count == 0)
         {
             EmptyTitle.Text = active?.State switch
@@ -263,7 +263,7 @@ public partial class MainWindow
         hits.Clear();
         foreach (var row in rows)
         {
-            bool match = query.Length != 0 && row.Matches(filter,query);
+            bool match = query.Length != 0 && row.Matches(filter, query);
             row.SetHit(match ? query : null);
             if (match) hits.Add(row);
         }
@@ -275,7 +275,7 @@ public partial class MainWindow
     {
         if (FindCount == null || Find.Text.Length == 0) return;
         int i = current?.SearchHit == true ? hits.IndexOf(current) : -1;
-        FindCount.Text = i >= 0 ? $"{i+1} / {hits.Count}" : $"{hits.Count} 处";
+        FindCount.Text = i >= 0 ? $"{i + 1} / {hits.Count}" : $"{hits.Count} 处";
         FindCount.Foreground = BrushAt(hits.Count == 0 ? "Amber" : "Accent");
     }
 
@@ -314,7 +314,7 @@ public partial class MainWindow
     }
     private void EmptyClick(object sender, RoutedEventArgs e)
     {
-        if (rows.Count == 0) TranslateOnly(sender,e);
+        if (rows.Count == 0) TranslateOnly(sender, e);
         else ShowAll();
     }
 
@@ -340,13 +340,13 @@ public partial class MainWindow
     private void ChineseChanged(object sender, TextChangedEventArgs e)
     {
         if (binding || current == null) return;
-        ChangeCue(current.Value with { Text = Chinese.Text },typing:true);
+        ChangeCue(current.Value with { Text = Chinese.Text }, typing: true);
     }
 
-    private void ChangeCue(Cue cue, bool typing=false, bool record=true)
+    private void ChangeCue(Cue cue, bool typing = false, bool record = true)
     {
         if (active == null || current == null || current.Value == cue) return;
-        if (record) history.Add(current.Index-1,current.Value,cue,typing ? Environment.TickCount64 : null);
+        if (record) history.Add(current.Index - 1, current.Value, cue, typing ? Environment.TickCount64 : null);
         UpdateHistory();
         bool wasDirty = current.Dirty;
         bool timeChanged = current.Value.Start != cue.Start || current.Value.End != cue.End;
@@ -380,40 +380,40 @@ public partial class MainWindow
         bool wasTyping = Chinese.IsKeyboardFocusWithin && row == current;
         int caret = Chinese.CaretIndex;
         SelectRow(row);
-        ChangeCue(edit.Value,record:false);
+        ChangeCue(edit.Value, record: false);
         SetEditor(row);
-        if (wasTyping) Chinese.CaretIndex=Math.Min(caret,row.Chinese.Length);
+        if (wasTyping) Chinese.CaretIndex = Math.Min(caret, row.Chinese.Length);
         else playback?.Seek(row.Value.Start);
         UpdateHistory();
     }
 
-    private void Undo(object sender,RoutedEventArgs e) => HistoryStep(false);
-    private void Redo(object sender,RoutedEventArgs e) => HistoryStep(true);
+    private void Undo(object sender, RoutedEventArgs e) => HistoryStep(false);
+    private void Redo(object sender, RoutedEventArgs e) => HistoryStep(true);
 
-    private void ApplyBoundary(bool start,int ms)
+    private void ApplyBoundary(bool start, int ms)
     {
         if (!Editable || active == null || current == null) return;
-        int limit=Timeline.ClampBoundary(rows,current.Index-1,active.Media.Duration,start,ms);
-        var cue=current.Value;
-        ChangeCue(start ? cue with { Start=limit } : cue with { End=limit });
+        int limit = Timeline.ClampBoundary(rows, current.Index - 1, active.Media.Duration, start, ms);
+        var cue = current.Value;
+        ChangeCue(start ? cue with { Start = limit } : cue with { End = limit });
         SetTimeText(current);
-        playback?.Seek(start ? limit : Math.Max(cue.Start,limit-1));
+        playback?.Seek(start ? limit : Math.Max(cue.Start, limit - 1));
     }
 
-    private void SetIn(object sender,RoutedEventArgs e) => SetAtPlayhead(true);
-    private void SetOut(object sender,RoutedEventArgs e) => SetAtPlayhead(false);
+    private void SetIn(object sender, RoutedEventArgs e) => SetAtPlayhead(true);
+    private void SetOut(object sender, RoutedEventArgs e) => SetAtPlayhead(false);
 
     private void SetAtPlayhead(bool start)
     {
-        if (!Editable || current==null || active==null || playback==null) return;
-        int ms=playback.Position;
-        if (ms!=Timeline.ClampBoundary(rows,current.Index-1,active.Media.Duration,start,ms))
+        if (!Editable || current == null || active == null || playback == null) return;
+        int ms = playback.Position;
+        if (ms != Timeline.ClampBoundary(rows, current.Index - 1, active.Media.Duration, start, ms))
         {
             Warn("播放头超出当前句可调整的范围。不能与相邻句重叠。");
             return;
         }
         playback.Pause();
-        ApplyBoundary(start,ms);
+        ApplyBoundary(start, ms);
     }
 
     private void TimeModified(object sender, TextChangedEventArgs e)
@@ -429,8 +429,8 @@ public partial class MainWindow
     {
         if (current == null || binding || active == null) return true;
         int i = current.Index - 1;
-        int min = i > 0 ? rows[i-1].Value.End : 0;
-        int max = i+1 < rows.Count ? rows[i+1].Value.Start : active.Media.Duration;
+        int min = i > 0 ? rows[i - 1].Value.End : 0;
+        int max = i + 1 < rows.Count ? rows[i + 1].Value.Start : active.Media.Duration;
         if (!Format.TryTime(FromTime.Text, out var from) || !Format.TryTime(ToTime.Text, out var to)
             || from < min || to > max || from >= to)
         {
@@ -460,7 +460,7 @@ public partial class MainWindow
     {
         if (current == null) return;
         var line = current.Original;
-        ChangeCue(new Cue(line.Start,line.End,line.Chinese));
+        ChangeCue(new Cue(line.Start, line.End, line.Chinese));
         SetEditor(current);
         SaveDraft();
     }
@@ -494,7 +494,7 @@ public partial class MainWindow
         {
             ShowAll();
             SelectRow(rows[i]);
-            Warn($"第 {i+1} 句缺少文字、时间重叠或越界。请修正后再保存。");
+            Warn($"第 {i + 1} 句缺少文字、时间重叠或越界。请修正后再保存。");
             return false;
         }
         int count = rows.Count(r => r.Dirty);
@@ -537,7 +537,11 @@ public partial class MainWindow
         active.Position = current.Value.Start;
         var doc = await engine.Request<Document>(new
         {
-            op = "spoken", active.Output, document.Revision, current.Index, spoken = reading
+            op = "spoken",
+            active.Output,
+            document.Revision,
+            current.Index,
+            spoken = reading
         });
         active.State = active.Edition(doc);
         active.Error = active.ErrorKind = null;
@@ -563,7 +567,7 @@ public partial class MainWindow
             var next = view?.Cast<ReviewRow>().FirstOrDefault(r => r.Index > row.Index);
             if (next != null) SelectRow(next);
         }
-        if (filter is "marked" or "review") FilterChanged(sender,e);
+        if (filter is "marked" or "review") FilterChanged(sender, e);
         Status.Text = mark ? $"已核对第 {row.Index} 句" : $"已撤销第 {row.Index} 句的核对标记";
     });
 }
