@@ -115,7 +115,7 @@ static partial class Program
         Record("open_ms", watch.ElapsedMilliseconds);
         Require(doc.Lines.Length == total, "complete work document");
         Record("flags", doc.Lines.Count(line => line.Notes.Length > 0));
-        async Task Sample(string key, int count, Action<int> action)
+        async Task Sample(string key, int count, Action<int> action, Action? check = null)
         {
             var samples = new List<double>();
             var synchronous = new List<double>();
@@ -126,6 +126,7 @@ static partial class Program
                 synchronous.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
                 await Dispatcher.Yield(DispatcherPriority.ContextIdle);
                 samples.Add(Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2));
+                check?.Invoke();
             }
             samples.Sort();
             synchronous.Sort();
@@ -460,6 +461,29 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.WavePanel.IsVisible && win.RailPanel.IsVisible, "exit restores project and wave");
         Click(win.LibraryButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        // Exercise short scrolls separately from jumps across the whole lecture.
+        // Check realized coverage after each layout, including recycled variable-height rows.
+        var panel = Child<VirtualizingStackPanel>(win.Lines) ?? throw new InvalidOperationException("Missing virtualized list");
+        scroll.ScrollToVerticalOffset(0);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        int gaps = 0;
+        await Sample("step_scroll_ms", 48, i => scroll.ScrollToVerticalOffset((i + 1) * 72), () =>
+        {
+            if (scroll.ScrollableHeight <= 0) return;
+            var visible = panel.Children.OfType<ListBoxItem>().Where(item => item.IsVisible && item.ActualHeight > 0)
+                .Select(item => (Y: item.TranslatePoint(new Point(), win.Lines).Y, Height: item.ActualHeight))
+                .OrderBy(v => v.Y);
+            double bottom = 0;
+            foreach (var item in visible)
+            {
+                if (item.Y > bottom + 2) break;
+                bottom = Math.Max(bottom, item.Y + item.Height);
+            }
+            if (bottom < win.Lines.ActualHeight - 2) gaps++;
+        });
+        Require(gaps == 0, "realized rows cover the transcript after short scrolls");
+        Click(win.FollowButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double startWidth = win.Transcript.ActualWidth, startHeight = win.EditorPanel.ActualHeight;
         Press(win.TranscriptSplit, Key.Right);

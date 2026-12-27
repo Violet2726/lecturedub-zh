@@ -315,7 +315,7 @@
                                 </StackPanel>
                             </Border>
                             <ListBox x:Name="Lines" Grid.Row="1" Margin="0" ScrollViewer.ScrollChanged="TranscriptScrolled"
-                                VirtualizingPanel.CacheLength="0.25,0.25" SelectionChanged="SelectLine" MouseDoubleClick="ListenSelected" AutomationProperties.Name="双语字幕时间线">
+                                VirtualizingPanel.CacheLength="0" SelectionChanged="SelectLine" MouseDoubleClick="ListenSelected" AutomationProperties.Name="双语字幕时间线">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem" BasedOn="{StaticResource Sentence}">
                                         <EventSetter Event="RequestBringIntoView" Handler="BringSentenceIntoView"/>
