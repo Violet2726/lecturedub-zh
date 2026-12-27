@@ -12,11 +12,24 @@
 
 [WPF](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/overview/) 与 [.NET 10 LTS](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core) 负责窗口、键盘操作、任务库和草稿。播放使用 [LibVLCSharp](https://docs.videolan.me/libvlcsharp/docs/getting_started.html)。列表按需生成可见行，波形从已有的 16 kHz 音轨取平均绝对振幅，约每 20 ms 一点，总量上限 96 KiB。局部窗口和全片概览共用绝对时间，移动播放头时只更新游标。
 
+### 校对工作区
+
+- 参照 [Fluent 2 的间距与分组](https://fluent2.microsoft.design/layout)、[排版层级](https://fluent2.microsoft.design/typography)、[WPF Gallery 的窗口结构](https://github.com/microsoft/WPF-Samples/blob/main/Sample%20Applications/WPFGallery/MainWindow.xaml) 和 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery)。标题栏放全局命令，当前工作区突出生成或交付。依据[可用宽度切换导航](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/navigationview)，窄窗优先保留视频、双语稿和编辑区。图形以 XAML 绘制，控件使用系统 [Segoe Fluent Icons](https://learn.microsoft.com/en-us/windows/apps/design/style/segoe-fluent-icons-font) 和字体回退，无需分发额外的图标包。
+- 参考 [Premiere 的转录查找](https://helpx.adobe.com/ca/premiere/desktop/add-text-images/insert-captions/find-and-replace-text-in-transcription.html)。状态筛选决定列表内容，文本查找只定位和高亮。打字时保留原上下文和播放头，明确选择结果后再定位。保存使当前句退出筛选时返回全部字幕，后续校对仍作用于原句。
+- 对照 [Subtitle Edit 的波形操作](https://subtitleedit.github.io/subtitleedit/reference/mouse-controls.html) 和 [Audacity 的时段选择](https://manual.audacityteam.org/man/selection_toolbar.html)。局部波形、全片概览和可输入的毫秒时间码共用一个时钟。拖动期间只画临时边界，松手时检查相邻句。按照 [Windows 键盘可访问性](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/keyboard-accessibility)提供跨区域焦点和直接设点。保存工作稿保留原有录音波形，打开或生成任务时重新读取。
+- 使用 [WPF 的虚拟化与容器回收](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/advanced/optimizing-performance-controls)，由列表项处理选择、键盘和辅助功能，可见句单独排版绘制。引擎响应解析与目录读取移出 [UI 线程](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/advanced/threading-model)。遵循 [LibVLCSharp 的线程约束](https://github.com/videolan/libvlcsharp/blob/3.x/docs/best_practices.md)，播放器状态由窗口调度，暂停后不轮询。发布时用[播放器自身的索引机制](https://github.com/videolan/vlc/blob/3.0.x/bin/cachegen.c)登记随包插件，启动时不再逐个扫描所有动态库。
+
+### 任务、交付和升级
+
+发布时用随包解释器预编译控制器启动时加载的标准库和引擎模块。[基于源文件散列的字节码检查](https://docs.python.org/3.12/library/py_compile.html)不依赖安装后的文件时间。调试文件名相对安装根目录，运行时不写字节码。
+
 工作站用标准输入输出与私有 Python 进程传递 UTF-8 JSON。一次请求只运行一个控制进程。生成与命令行共用控制器、工作稿、缓存和质检逻辑。一个生成队列串行使用模型，不需要网络端口或常驻服务。停止时关闭输入管道，控制器记录中断并释放资源。[Windows 作业对象](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) 在窗口进程异常退出时回收其进程树。
 
 Windows 采用独立的 CUDA 运行目录。两个候选 llama-cpp-python 安装包在本机加载对应动态库时发生非法指令异常。工作站只提取 Python 绑定，使用对应的 [llama.cpp b12651](https://github.com/ggml-org/llama.cpp/releases/tag/b12651) 动态库按 CPU 能力加载后端。非 ASCII 模型目录在原生窄字符接口上可能打不开，私有解释器用[进程级 UTF-8 清单](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)统一路径编码，不改系统区域设置。
 
 任务库与每个任务的草稿单独原子写入。编辑版本包含片源、双语稿和独立读稿摘要。只有版本一致时才恢复草稿。特定读法以完整字幕和起止时间定位。校对标记还绑定读稿、实际录音、回听和调整证据。修改使旧预听失效，完成后按生成记录和文件摘要检查交付副本，最后一次性发布新文件夹。
+
+交付在目标盘的临时目录逐项核对副本，发布前还会检查工作稿版本。安装程序与编辑器共享单实例互斥量。按 [NSIS 的目录移动语义](https://nsis.sourceforge.io/Docs/Chapter4.html)将程序展开在同卷临时目录，再切换目录名。旧目录已移走而新目录不能就位时尝试回滚。清理仅访问发行清单内的路径，跳过目录联接和其他重解析点。模型、任务库和草稿存放在程序目录以外。
 
 ## 英文、数学和译文
 

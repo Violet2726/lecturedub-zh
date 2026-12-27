@@ -79,13 +79,52 @@ def enable_utf8(python):
     run(python, "-I", "-B", "-c", "import ctypes; assert ctypes.windll.kernel32.GetACP() == 65001")
 
 
+def index_python(payload):
+    """Precompile only modules loaded by the offline controller, using its own interpreter."""
+    run(
+        payload / "python/python.exe",
+        "-I",
+        "-B",
+        "-c",
+        """
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root / "engine"))
+from lecturedub_zh import studio, gpu, voxcpm
+
+loaded = {getattr(module, "__file__", None) for module in sys.modules.values()}
+import py_compile
+
+for filename in sorted(name for name in loaded if name and name.endswith(".py")):
+    source = Path(filename).resolve()
+    if source.is_relative_to(root):
+        py_compile.compile(str(source), dfile=str(source.relative_to(root)), doraise=True,
+                           invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+""",
+        payload,
+    )
+
+
 def removals(payload, path):
-    """Enumerate only installed files. Extra user files keep their containing directory."""
+    """Delete only package entries, never traverse a junction or an unknown folder."""
     with path.open("w", encoding="utf-8-sig") as output:
-        for item in sorted(payload.rglob("*"), key=lambda f: -len(f.parts)):
-            name = str(item.relative_to(payload)).replace("$", "$$")
-            command = "RMDir" if item.is_dir() else "Delete"
-            print(f'{command} "$INSTDIR\\{name}"', file=output)
+
+        def emit(folder, name):
+            print(f'!insertmacro IfPlainDirectory "{name}"', file=output)
+            for item in sorted(folder.iterdir()):
+                target = name + "\\" + item.name.replace("$", "$$")
+                if item.is_dir():
+                    emit(item, target)
+                else:
+                    print(f'Delete "{target}"', file=output)
+            if folder == payload:
+                print(f'Delete "{name}\\Uninstall.exe"', file=output)
+            print(f'RMDir "{name}"', file=output)
+            print("${EndIf}", file=output)
+
+        emit(payload, "$Tree")
 
 
 def build(output, cache):
@@ -113,6 +152,7 @@ def build(output, cache):
         ):
             raise SystemExit("Missing interpreter or media player in the published payload")
         enable_utf8(payload / "python/python.exe")
+        index_python(payload)
         # Index the exact DLLs that ship, using the same LibVLC API as playback.
         run(
             "dotnet",

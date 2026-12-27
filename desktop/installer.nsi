@@ -1,6 +1,10 @@
 Unicode True
 RequestExecutionLevel user
 SetCompressor zlib
+AllowSkipFiles off
+Var Tree
+Var Stage
+Var Previous
 !include MUI2.nsh
 !include LogicLib.nsh
 !include x64.nsh
@@ -21,7 +25,7 @@ ShowInstDetails nevershow
 !define MUI_ICON "LectureDub\LectureDub.ico"
 !define MUI_UNICON "LectureDub\LectureDub.ico"
 !define MUI_WELCOMEPAGE_TITLE "安装 LectureDub ZH"
-!define MUI_WELCOMEPAGE_TEXT "在此电脑上翻译视频、生成中文配音、校对双语字幕。$\r$\n$\r$\n工作站将安装到当前用户目录。首次使用时请在应用中导入离线资源包，或主动选择联网准备。安装过程不会上传媒体。"
+!define MUI_WELCOMEPAGE_TEXT "在此电脑上翻译视频、生成中文配音、校对双语字幕。$\r$\n$\r$\n工作站将安装到当前用户目录。升级将保留已有的模型、任务与草稿。首次使用时请在应用内导入离线资源包，或主动选择联网准备。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\LectureDub.exe"
@@ -30,6 +34,25 @@ ShowInstDetails nevershow
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+; Reuse the editor's single-instance gate while changing its files.
+!macro LockStudio
+    System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\LectureDubZH.Studio") p.r8 ?e'
+    Pop $0
+    ${If} $8 P= 0
+    ${OrIf} $0 = 183
+        MessageBox MB_OK|MB_ICONEXCLAMATION "应用或安装程序正在运行，请关闭后重试。" /SD IDOK
+        Abort
+    ${EndIf}
+!macroend
+
+; Directory bit set, reparse bit clear. Invalid attributes also fail this check.
+!macro IfPlainDirectory path
+    StrCpy $1 "${path}"
+    System::Call 'kernel32::GetFileAttributesW(w r1) i.r0'
+    IntOp $0 $0 & 0x410
+    ${If} $0 = 0x10
+!macroend
 
 !macro CheckRunning
     System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\LectureDubZH.Studio") p.r0'
@@ -48,7 +71,9 @@ Function .onInit
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\LectureDub-ZH"
     !insertmacro CheckRunning
     IfFileExists "$INSTDIR\*.*" 0 ready
-    IfFileExists "$INSTDIR\Uninstall.exe" ready 0
+    !insertmacro IfPlainDirectory "$INSTDIR"
+        IfFileExists "$INSTDIR\Uninstall.exe" ready 0
+    ${EndIf}
     MessageBox MB_OK|MB_ICONSTOP "目标目录已有其他文件，已停止安装。" /SD IDOK
     Abort
     ready:
@@ -61,12 +86,61 @@ Function un.onInit
     valid:
 FunctionEnd
 
+Function CleanTree
+    !include "${REMOVE_LIST}"
+FunctionEnd
+
 Section "LectureDub ZH"
     SetShellVarContext current
-    SetOutPath "$INSTDIR"
-    SetOverwrite on
+    !insertmacro LockStudio
+    ; Extract on the destination volume. Until the switch the old app stays intact.
+    SetOutPath "$LOCALAPPDATA\Programs"
+    System::Call 'kernel32::GetCurrentProcessId() i.r0'
+    StrCpy $Stage "$INSTDIR.setup.$0"
+    StrCpy $Previous "$INSTDIR.previous.$0"
+    System::Call 'kernel32::CreateDirectoryW(w "$Stage", p 0) i.r0'
+    ${If} $0 = 0
+        MessageBox MB_OK|MB_ICONSTOP "无法创建临时安装目录。请检查权限和磁盘空间。" /SD IDOK
+        Abort
+    ${EndIf}
+    ClearErrors
+    SetOutPath "$Stage"
+    SetDateSave on
     File /r "${SOURCE}\*.*"
-    WriteUninstaller "$INSTDIR\Uninstall.exe"
+    WriteUninstaller "$Stage\Uninstall.exe"
+    SetOutPath "$LOCALAPPDATA\Programs"
+    IfErrors failed
+    IfFileExists "$INSTDIR\*.*" 0 fresh
+    !insertmacro IfPlainDirectory "$INSTDIR"
+        IfFileExists "$INSTDIR\Uninstall.exe" 0 failed
+        Rename "$INSTDIR" "$Previous"
+        IfErrors failed
+        Rename "$Stage" "$INSTDIR"
+        IfErrors rollback
+        StrCpy $Tree "$Previous"
+        Call CleanTree
+        IfFileExists "$Previous\*.*" 0 installed
+        MessageBox MB_OK|MB_ICONINFORMATION "已保留旧目录中的其他文件。$\r$\n$Previous" /SD IDOK
+        Goto installed
+    ${EndIf}
+    Goto failed
+
+    fresh:
+        Rename "$Stage" "$INSTDIR"
+        IfErrors failed installed
+    rollback:
+        Rename "$Previous" "$INSTDIR"
+        IfErrors 0 failed
+        MessageBox MB_OK|MB_ICONSTOP "未能切换版本。旧程序保留在以下目录，请关闭占用文件的程序后将其改回原名。$\r$\n$Previous" /SD IDOK
+        Abort
+    failed:
+        StrCpy $Tree "$Stage"
+        Call CleanTree
+        MessageBox MB_OK|MB_ICONSTOP "安装未完成。原程序和任务已保留，请检查磁盘空间并关闭占用文件的程序后重试。" /SD IDOK
+        Abort
+    installed:
+    ClearErrors
+    SetOutPath "$INSTDIR"
     CreateShortcut "$SMPROGRAMS\LectureDub ZH.lnk" "$INSTDIR\LectureDub.exe"
     WriteRegStr HKCU "${APPKEY}" "DisplayName" "LectureDub ZH"
     WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\LectureDub.exe"
@@ -76,13 +150,15 @@ Section "LectureDub ZH"
     WriteRegStr HKCU "${APPKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
     WriteRegDWORD HKCU "${APPKEY}" "NoModify" 1
     WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
+    System::Call 'kernel32::CloseHandle(p r8)'
 SectionEnd
 
 Section "Uninstall"
     SetShellVarContext current
+    !insertmacro LockStudio
+    SetOutPath "$TEMP"
     Delete "$SMPROGRAMS\LectureDub ZH.lnk"
+    StrCpy $Tree "$INSTDIR"
     !include "${REMOVE_LIST}"
-    Delete "$INSTDIR\Uninstall.exe"
-    RMDir "$INSTDIR"
     DeleteRegKey HKCU "${APPKEY}"
 SectionEnd
