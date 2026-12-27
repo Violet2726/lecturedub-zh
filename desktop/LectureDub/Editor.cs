@@ -173,6 +173,18 @@ public partial class MainWindow
 
     private void ShowEvidence(object sender, RoutedEventArgs e) => VoiceTab.IsChecked = true;
 
+    private void KeepSelectionVisible()
+    {
+        // Wrapped rows change height with the pane. Correct a clipped edge without
+        // pulling users back from an independent scroll elsewhere in the transcript.
+        if (current == null || Lines.ItemContainerGenerator.ContainerFromItem(current) is not ListBoxItem item ||
+            !item.IsVisible || item.ActualHeight >= Lines.ActualHeight) return;
+        double top = item.TranslatePoint(new Point(), Lines).Y;
+        double bottom = top + item.ActualHeight;
+        if (bottom > 0 && top < Lines.ActualHeight && (top < -1 || bottom > Lines.ActualHeight + 1))
+            item.BringIntoView();
+    }
+
     private void SelectLine(object sender, SelectionChangedEventArgs e)
     {
         if (binding) return;

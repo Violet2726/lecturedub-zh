@@ -75,9 +75,9 @@ static partial class Program
         var translate = win.ModeButton.ContextMenu!.Items.OfType<MenuItem>().First();
         void RunDraft() => translate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         RunDraft();
+        await Capture(win.Frame, output, "processing");
         await Wait(() => p.State == "running" && win.StopButton.IsEnabled && Directory.Exists(Path.Combine(p.Output, "runs")),
             "draft generation started");
-        await Capture(win.Frame, output, "processing");
         Console.WriteLine("Stopping at " + win.RunStage.Text + " / " + p.State);
         Click(win.StopButton);
         await Wait(() => !p.IsBusy && win.GenerateButton.IsEnabled, "control returned after stopping");
@@ -147,10 +147,22 @@ static partial class Program
         var cancel = await Panel("导出成片");
         Field(cancel, "保存到").Text = store.Root;
         Field(cancel, "新建交付文件夹名称").Text = "已取消";
+        // Small deliveries can finish between two dispatcher polls. Subscribe before
+        // closing the modal and send the real command on the next dispatcher turn.
+        var visible = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnCancelVisible(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (win.CancelDelivery.IsVisible) visible.TrySetResult();
+        }
+        win.CancelDelivery.IsVisibleChanged += OnCancelVisible;
         Accept(cancel);
-        await Wait(() => win.CancelDelivery.IsVisible, "export can be interrupted");
+        await visible.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        win.CancelDelivery.IsVisibleChanged -= OnCancelVisible;
+        Require(win.CancelDelivery.IsEnabled && win.CancelDelivery.IsVisible, "export can be interrupted");
         Click(win.CancelDelivery);
         await Wait(() => win.ExportButton.IsEnabled && !win.CancelDelivery.IsVisible, "export returned control");
+        Require(win.Status.Text == "已取消操作" && ((Project)win.Projects.SelectedItem).LastExport == null,
+            "cancelled export reported and no delivery recorded");
         Require(!Directory.Exists(Path.Combine(store.Root, "已取消")) && !Directory.EnumerateDirectories(store.Root, ".lecturedub-*").Any(),
             "cancelled export leaves no published or staging folder");
         _ = win.Dispatcher.InvokeAsync(() => Click(win.ExportButton));

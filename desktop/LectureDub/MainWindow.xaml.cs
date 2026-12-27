@@ -42,6 +42,12 @@ public partial class MainWindow : Window
         };
         Projects.ItemsSource = projects;
         Transcript.SizeChanged += (_, _) => LayoutSearch();
+        Lines.SizeChanged += (_, _) =>
+        {
+            // Recycled rows can change the extent after the first Loaded pass.
+            if (current != null && !expanded)
+                Dispatcher.InvokeAsync(KeepSelectionVisible, DispatcherPriority.Background);
+        };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
         PreviewMouseDown += (_, _) =>

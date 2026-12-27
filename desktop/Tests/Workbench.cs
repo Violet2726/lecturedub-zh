@@ -124,7 +124,7 @@ static partial class Program
         {
             win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(() => player.State == VLCState.Playing && player.Time > target + 250, "AV clock advances");
-            await Capture(win.Frame, output, name, win);
+            await Capture(win.WindowState == WindowState.Maximized ? win : win.Frame, output, name, win);
         }
         await Picture("review");
         Require(win.Banner.Visibility != Visibility.Visible, "no false autosave warning after undo");
@@ -152,9 +152,23 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("search");
         win.Find.Clear();
+        void Position(string phase)
+        {
+            var activeRow = win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) as ListBoxItem;
+            Console.WriteLine($"{phase}   {win.Lines.ActualWidth:F1} x {win.Lines.ActualHeight:F1}   " +
+                $"selected={activeRow?.TranslatePoint(new Point(), win.Lines).Y:F1} h={activeRow?.ActualHeight:F1}  offset={scroll.VerticalOffset:F1}");
+        }
+        Position("before maximize");
         win.WindowState = WindowState.Maximized;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Position("layout complete");
         await Picture("maximized");
+        Position("maximized");
+        var selected = win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) as ListBoxItem;
+        Require(selected != null && (selected.ActualHeight > win.Lines.ActualHeight ||
+            selected.TranslatePoint(new Point(), win.Lines).Y is double y &&
+            y >= -1 && y + selected.ActualHeight <= win.Lines.ActualHeight + 1),
+            "selected line remains fully visible when maximizing");
         win.WindowState = WindowState.Normal;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
