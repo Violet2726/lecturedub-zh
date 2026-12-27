@@ -23,15 +23,22 @@ public partial class MainWindow
 
     private async void Schedule(string? stop) => await Guard(async () =>
     {
-        if (active is not { IsRunning: false } p || !Ready) return;
+        if (active is not { IsRunning: false, NeedsRecovery: false } p || !Ready) return;
         int waiting = queue.FindIndex(item => item.Project == p);
         if (waiting >= 0)
         {
             var previous = queue[waiting];
-            queue.RemoveAt(waiting);
+            string? goal = p.Stop;
             p.State = previous.State;
             p.Stop = previous.Stop;
-            workspace.Save(p);
+            try { workspace.Save(p); }
+            catch
+            {
+                p.State = "queued";
+                p.Stop = goal;
+                throw;
+            }
+            queue.RemoveAt(waiting);
             if (document == null && File.Exists(Path.Combine(p.Output, "job.json"))) await SelectProject(p);
             UpdateElapsed();
             Status.Text = "已取消排队，原任务状态已恢复";
@@ -256,7 +263,7 @@ public partial class MainWindow
         if (panel.Storage != Storage)
         {
             preferences = preferences with { Storage = panel.Storage };
-            workspace.Settings = preferences;
+            if (!unreadableSettings) workspace.Settings = preferences;
         }
         if (panel.Verified != null || health == null) await RefreshHealth(panel.Verified);
         if (Ready && active == null && projects.Count > 0) await SelectProject(projects[0]);

@@ -524,7 +524,7 @@ internal class Dialogs : Window
     {
         var d = new Dialogs("任务详情", "完成", 690, "Wave") { Owner = owner };
         d.MediaSummary([p.Input], p.Media, p.Status);
-        if (p.Error != null) d.ShowError(p.Error);
+        d.ShowError(p.OpenError ?? p.Error);
         if (doc is { Stages.Length: > 0 })
         {
             d.Section("上次运行");

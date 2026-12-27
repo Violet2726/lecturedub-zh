@@ -102,7 +102,7 @@ public partial class MainWindow : Window
         await Guard(async () =>
         {
             var errors = new List<string>();
-            if (unreadableSettings) errors.Add("设置无法读取。已恢复默认显示。");
+            if (unreadableSettings) errors.Add($"设置无法读取，已保留原文件。本次使用默认设置，偏好更改仅在本次运行生效。\n{Path.Combine(workspace.Root, "preferences.json")}");
             Sound.Value = Math.Clamp(preferences.Volume, 0, 100);
             var catalog = await Task.Run(() => workspace.Load(errors));
             foreach (var p in catalog) projects.Add(p);
@@ -131,13 +131,13 @@ public partial class MainWindow : Window
             EngineLabel.Text = Ready ? "本地引擎就绪" : "需要准备资源";
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
             DeviceLabel.ToolTip = health.Device;
-            WelcomeTitle.Text = Ready ? "将英文讲解译成中文" : "准备本地配音引擎";
-            WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。" :
-                "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
+            WelcomeTitle.Text = Ready ? "新建配音任务" : "准备本地配音引擎";
+            WelcomeInfo.Text = Ready ? "拖入英文视频，生成普通话配音和双语字幕。支持批量导入。" :
+                "首次使用可导入离线资源，也可以联网准备。\n完成后即可在本机翻译视频和生成配音。";
             WelcomeAction.Text = Ready ? "选择视频" : "准备引擎";
             WelcomeIcon.Content = FindResource(Ready ? "Icon.Plus" : "Icon.Settings");
             WelcomeButton.ToolTip = Ready ? "选择一个或多个视频   Ctrl+O" : "配置本机模型与推理环境";
-            WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "资源准备期间，原片和稿件保留在本机";
+            WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "首次安装建议预留 30 GB 可用空间";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
         }
@@ -196,6 +196,7 @@ public partial class MainWindow : Window
     {
         (string? label, RoutedEventHandler? action) = kind switch
         {
+            "draft" => ("打开草稿目录", (_, _) => RevealFolder(workspace.Drafts)),
             "conflict" or "cache" => ("重新载入", Reload),
             "dependency" or "device" or "gpu_memory" => ("检查引擎", EnvironmentMenu),
             "input" or "preview" when active != null && !File.Exists(active.Input) &&
@@ -225,13 +226,12 @@ public partial class MainWindow : Window
     {
         if (ImportButton == null) return;
         LayoutWave();
-        TaskCount.Text = projects.Count.ToString();
-        NoProjects.Visibility = ShowIf(projects.Count == 0);
+        UpdateLibrary();
         ImportButton.IsEnabled = NewButton.IsEnabled = !busy && Ready;
         AttachButton.IsEnabled = WelcomeOpen.IsEnabled = !busy;
         OpenJobFolder.IsEnabled = active != null && !busy;
         TaskButton.IsEnabled = !busy;
-        Projects.IsEnabled = !busy;
+        Projects.IsEnabled = TaskFind.IsEnabled = !busy;
         EngineButton.IsEnabled = WelcomeButton.IsEnabled = !busy && !checkingEngine;
         Welcome.Visibility = ShowIf(active == null);
         ProjectArea.Visibility = ProjectHeader.Visibility = HeaderActions.Visibility = DetailsButton.Visibility = ShowIf(active != null);
@@ -240,7 +240,8 @@ public partial class MainWindow : Window
         RecoveryButton.IsEnabled = !busy && !active.IsBusy;
         SaveButton.IsEnabled = Editable && (Dirty || TimePending);
         ExportButton.IsEnabled = CanExport && !busy;
-        GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning;
+        GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning && !active.NeedsRecovery;
+        GenerateButton.ToolTip = active.NeedsRecovery ? "先恢复工作稿，再生成" : "生成并自动复用可用片段";
         ModeButton.IsEnabled = GenerateButton.IsEnabled && !active.IsBusy;
         SettingsButton.IsEnabled = !busy && !active.IsBusy;
         JumpButton.IsEnabled = !busy;
@@ -248,7 +249,7 @@ public partial class MainWindow : Window
         Inspector.IsEnabled = Editable;
         Track.CanEdit = Editable && current != null;
         UpdateHistory();
-        GenerateLabel.Text = active.State switch
+        GenerateLabel.Text = active.NeedsRecovery ? "生成成片" : active.State switch
         {
             "queued" => "取消排队",
             "running" => "生成中",
@@ -263,7 +264,7 @@ public partial class MainWindow : Window
         Dubbed.Content = document?.Stage == "align" ? "人声" : "配音";
         Dubbed.ToolTip = CanHear ? (document?.Stage == "align" ? "预听未混音的中文人声" : "切换到中文成片")
             : "生成配音预览或成片后可用";
-        bool primary = !CanExport && Ready && !active.IsBusy;
+        bool primary = !CanExport && Ready && !active.IsBusy && !active.NeedsRecovery;
         GenerateGroup.Background = BrushAt(primary ? "Text" : "Raised");
         GenerateGroup.BorderBrush = BrushAt(primary ? "Text" : "Edge");
         ModeButton.Foreground = BrushAt(primary ? "Panel" : "Text");
@@ -271,12 +272,54 @@ public partial class MainWindow : Window
         PlayDub.IsEnabled = CanHear;
         EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
         ProjectStatus.Text = Dirty ? "校订中" : active.Status;
-        ProjectStatus.Foreground = BrushAt(Dirty || active.State is "edited" or "interrupted" ? "Amber" :
+        ProjectStatus.Foreground = BrushAt(active.NeedsRecovery ? "Coral" : Dirty || active.State is "edited" or "interrupted" ? "Amber" :
             active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : "Success");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         DetailsButton.ToolTip = document?.RunSummary ?? "查看任务详情和各阶段用时";
         RefreshCounts();
+    }
+
+    private void UpdateLibrary()
+    {
+        bool filtering = TaskFind.Text.Length > 0;
+        LibrarySearch.Visibility = ShowIf(projects.Count > 1 || filtering);
+        TaskHint.Visibility = ShowIf(!filtering);
+        ClearTaskFind.Visibility = ShowIf(filtering);
+        TaskCount.Text = filtering ? $"{Projects.Items.Count} / {projects.Count}" : projects.Count.ToString();
+        NoProjects.Visibility = ShowIf(Projects.Items.Count == 0);
+        NoProjects.Text = filtering ? "没有匹配的任务" : "拖入视频，或打开已有任务";
+    }
+
+    private void FindProject(object sender, TextChangedEventArgs e)
+    {
+        if (!initialized) return;
+        string query = TaskFind.Text.Trim();
+        // A search changes the library view only. Selection may disappear
+        // temporarily without closing the current document or its draft.
+        Projects.Items.Filter = query.Length == 0 ? null :
+            item => ((Project)item).Input.Contains(query, StringComparison.OrdinalIgnoreCase);
+        if (active != null && Projects.Items.Contains(active)) Projects.SelectedItem = active;
+        UpdateLibrary();
+    }
+
+    private void ClearProjectQuery(object sender, RoutedEventArgs e)
+    {
+        TaskFind.Clear();
+        TaskFind.Focus();
+    }
+
+    private void OpenFirstResult()
+    {
+        if (Projects.Items.Count == 0) return;
+        var first = (Project)Projects.Items[0];
+        if (first != active) Projects.SelectedItem = first;
+        else
+        {
+            DismissLibrary();
+            if (Lines.IsVisible && Lines.HasItems) Lines.Focus();
+            else PlayButton.Focus();
+        }
     }
 
     private async void ProjectSelected(object sender, SelectionChangedEventArgs e)
@@ -287,6 +330,7 @@ public partial class MainWindow : Window
 
     private async Task SelectProject(Project? project, Document? opened = null)
     {
+        TaskFind.Clear();
         if (active != null)
         {
             if (TimePending && !ReadTime() || !SaveDraft()) { Projects.SelectedItem = active; return; }
@@ -307,39 +351,53 @@ public partial class MainWindow : Window
             return;
         }
         project.LastOpened = DateTime.Now;
-        if (preferences.Last != project.Id)
-        {
-            preferences = preferences with { Last = project.Id };
-            workspace.Settings = preferences;
-        }
+        project.OpenError = null;
         TitleText.Text = project.Name;
         TitleText.ToolTip = project.Input;
         TotalTime.Text = "/ " + project.Duration;
         Find.Clear();
         AllTab.IsChecked = true;
-        if (!project.IsBusy && Directory.Exists(Path.Combine(project.Output, "runs")))
+        if (!project.IsBusy)
         {
-            Status.Text = "正在核对稿件与成片…";
             try
             {
-                var doc = opened ?? await engine.Open(project);
-                if (active != project) return;
-                if (project.State is not ("failed" or "interrupted") && !project.IsBusy)
-                    project.State = project.Edition(doc);
-                Bind(doc);
+                if (opened != null || Directory.Exists(Path.Combine(project.Output, "runs")))
+                {
+                    Status.Text = "正在核对稿件与成片…";
+                    var doc = opened ?? await engine.Open(project);
+                    if (active != project) return;
+                    if (project.State is not ("failed" or "interrupted")) project.State = project.Edition(doc);
+                    Bind(doc);
+                }
+                else if (project.Revision != null || project.HasDraft ||
+                    project.State is "translate" or "align" or "edited" or "mux")
+                    throw new IOException($"未找到任务的运行记录。请检查磁盘或还原工作目录。{project.Output}");
             }
-            catch (Exception ex) { Warn(ex.Message, (ex as EngineException)?.Kind); }
+            catch (Exception ex)
+            {
+                project.OpenError = ex.Message;
+                Bind(null);
+                if (project.HasDraft && ex is InvalidDataException)
+                    Warn("本地草稿无法读取，原文件未更改。可在草稿目录检查文件后重新载入。", "draft");
+                else Warn(project.OpenError, (ex as EngineException)?.Kind);
+            }
         }
-        if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error, project.ErrorKind);
+        if (!project.NeedsRecovery && !string.IsNullOrEmpty(project.Error)) Warn(project.Error, project.ErrorKind);
         if (document == null)
         {
             workspace.Save(project);
             ShowPreview(false, project.Position);
             RefreshCounts();
         }
-        Status.Text = project.IsBusy ? "任务执行期间，本项目暂时只读" :
+        Status.Text = project.NeedsRecovery ? "工作稿未载入，生成和交付已暂停" :
+            project.IsBusy ? "任务执行期间，本项目暂时只读" :
             document == null ? (project.State == "ready" ? "素材已导入，可选择生成方式" : "请检查上方提示或任务详情") :
             Dirty ? "已恢复未保存的本地草稿" : "本地工作稿已载入";
+        if (preferences.Last != project.Id)
+        {
+            preferences = preferences with { Last = project.Id };
+            if (!unreadableSettings) workspace.Settings = preferences;
+        }
     }
 
     private async void WelcomeClick(object sender, RoutedEventArgs e)
@@ -547,14 +605,16 @@ public partial class MainWindow : Window
         if (Narrow) overlayOpen = !overlayOpen;
         else preferences = preferences with { Library = RailPanel.Visibility != Visibility.Visible };
         LayoutRail();
+        if (TaskFind.IsVisible) { TaskFind.Focus(); TaskFind.SelectAll(); }
     }
 
     private void LayoutRail()
     {
         if (RailPanel == null) return;
         bool show = Narrow ? overlayOpen : preferences.Library ?? (ActualWidth >= 1370 && projects.Count > 1);
-        double width = ActualWidth >= 1530 ? 274 : 246;
+        double width = ActualWidth >= 1530 ? 286 : 258;
         RailPanel.Visibility = ShowIf(show);
+        if (!show && TaskFind.Text.Length > 0) TaskFind.Clear();
         RailPanel.Width = width;
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
         BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
@@ -643,7 +703,7 @@ public partial class MainWindow : Window
         SplitGap.Width = new GridLength(tight ? 1 : 6);
         if (e.HeightChanged)
         {
-            WelcomeArt.Height = ActualHeight < 610 ? 104 : ActualHeight < 730 ? 148 : 196;
+            WelcomeArt.Height = ActualHeight < 610 ? 82 : ActualHeight < 730 ? 115 : 154;
             LayoutWave();
         }
         ImportLabel.Visibility = ShowIf(ActualWidth >= 1140);
@@ -688,6 +748,7 @@ public partial class MainWindow : Window
             e.Cancel = true;
             if (exitPending || !Confirm("停止并退出", "当前生成会停止，已完成的音频会保留。下次打开可继续本次任务。")) return;
             if (!SaveDraft()) return;
+            if (running == null) { Dispatcher.InvokeAsync(Close); return; }
             exitPending = true;
             StopTask(this, new RoutedEventArgs());
             Status.Text = "正在保留已完成的片段，随后退出…";
@@ -701,7 +762,7 @@ public partial class MainWindow : Window
                 active.Position = current?.Value.Start ?? playback?.Position ?? 0;
                 workspace.Save(active);
             }
-            workspace.Settings = preferences with { Last = active?.Id, Volume = (int)Sound.Value };
+            if (!unreadableSettings) workspace.Settings = preferences with { Last = active?.Id, Volume = (int)Sound.Value };
         }
         catch (Exception ex) { Report(ex); e.Cancel = true; return; }
         closing = true;

@@ -122,6 +122,17 @@ static partial class Program
         File.WriteAllText(broken, "{\"cues\":null}");
         try { workspace.GetDraft(recovered); throw new InvalidOperationException("invalid draft accepted"); }
         catch (InvalidDataException) { Require(File.ReadAllText(broken) == "{\"cues\":null}", "damaged draft preserved"); }
+        workspace.StoreDraft(recovered, new Draft("fixed", [new Cue(0, 250, "")]));
+        try { workspace.PreserveInvalidDraft(recovered); throw new InvalidOperationException("repaired draft renamed"); }
+        catch (IOException) { Require(workspace.GetDraft(recovered)?.Revision == "fixed", "repaired draft remains active"); }
+        File.WriteAllText(broken, "{\"revision\":\"broken\",\"cues\":[{\"start\":40,\"end\":20,\"text\":\"t\"}]}");
+        try { workspace.GetDraft(recovered); throw new InvalidOperationException("inverted timing accepted"); }
+        catch (InvalidDataException) { Require(File.Exists(broken), "malformed timeline does not reach the player"); }
+        var entry = new Project { Input = p.Input, Output = p.Output, Media = p.Media with { Codec = null! } };
+        workspace.Save(entry);
+        var errors = new List<string>();
+        Require(workspace.Load(errors).Single().Id == p.Id && errors.Count == 1 &&
+            File.Exists(Path.Combine(workspace.Root, "Library", entry.Id + ".json")), "bad metadata isolated without deleting a job");
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
     }
 

@@ -46,10 +46,44 @@ static partial class Program
         Require(original.Stage == "mux", "a preexisting verified delivery");
         completed.Options = original.Options;
         store.Save(completed);
-        store.Settings = new Preferences(Volume: 0);
+        var alternatePath = Path.Combine(completed.Output, "dubbed.mp4");
+        var alternate = new Project
+        {
+            Input = alternatePath, Output = Path.Combine(store.Root, "alternate"),
+            Media = await engine.Request<MediaInfo>(new { op = "probe", input = alternatePath })
+        };
+        store.Save(alternate);
+        store.Settings = new Preferences(Last: completed.Id, Volume: 0);
         var win = new MainWindow(store, engine) { ShowActivated = false, Width = 1340, Height = 878 };
         win.Show();
         await Wait(() => win.ExportButton.IsEnabled && win.ImportButton.IsEnabled, "open before import");
+        Click(win.LibraryButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.TaskFind.IsVisible, "multi-project search visible");
+        string entryText = win.Chinese.Text;
+        var entryTime = win.PlayTime.Text;
+        win.TaskFind.Text = "no matching project";
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.NoProjects.IsVisible && win.Chinese.Text == entryText && win.PlayTime.Text == entryTime &&
+            win.ExportButton.IsEnabled, "empty library search does not unload the editor");
+        await Capture(win.RailPanel, output, "library-empty");
+        win.Chinese.Text = entryText + "（校订）";
+        win.TaskFind.Text = "DUBBED";
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Projects.Items.Count == 1 && win.Chinese.Text == entryText + "（校订）" && win.SaveButton.IsEnabled,
+            "library search preserves a pending edit");
+        Press(win.TaskFind, System.Windows.Input.Key.Enter);
+        await Wait(() => win.Projects.IsEnabled && win.TitleText.Text == alternate.Name &&
+            win.TaskFind.Text.Length == 0 && !win.ExportButton.IsEnabled, "explicit switch opens found task");
+        win.Projects.SelectedItem = win.Projects.Items.Cast<Project>().Single(item => item.Output == completed.Output);
+        await Wait(() => win.Projects.IsEnabled && win.Chinese.Text == entryText + "（校订）",
+            "returning to a filtered task restores its draft");
+        Click(win.UndoLine);
+        await Wait(() => win.ExportButton.IsEnabled && win.Chinese.Text == entryText, "verified project restored after lookup");
+        Click(win.PlayButton);
+        await Wait(() => win.Video.MediaPlayer?.State == LibVLCSharp.Shared.VLCState.Playing, "library playback");
+        await Capture(win, output, "library-tasks", win);
+        Click(win.LibraryButton);
         Task import = win.AddFiles([path]);
         var dialog = (ProjectDialog)await Panel("导入视频");
         var modes = Controls<RadioButton>(dialog).Where(r => r.GroupName == "mode").ToArray();
@@ -294,8 +328,31 @@ static partial class Program
             Require(Convert.ToHexStringLower(SHA256.HashData(stream)) == file.Value.GetString(), "verified " + file.Name);
         }
         await Wait(() => win.Projects.IsEnabled, "completed dialog released");
-        // Only the transient catalog entry changes. Leave the media itself untouched.
+        // Only the transient catalog and drafts change. Leave the media itself untouched.
         var catalogEntry = (Project)win.Projects.SelectedItem;
+        string badDraft = Path.Combine(store.Root, "Drafts", catalogEntry.Id + ".json");
+        const string draftContent = "{\"cues\":null}";
+        Directory.CreateDirectory(Path.GetDirectoryName(badDraft)!);
+        File.WriteAllText(badDraft, draftContent);
+        _ = win.Dispatcher.InvokeAsync(() => win.ReopenTask.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+        var broken = await Panel("草稿无法读取");
+        Require(Controls<Button>(broken).Single(b => b.IsDefault).Content?.ToString() == "取消",
+            "default preserves an unreadable draft");
+        await Capture(broken, output, "draft-question");
+        broken.Close();
+        await Wait(() => win.Projects.IsEnabled && win.Banner.IsVisible, "draft recovery cancelled");
+        Require(File.ReadAllText(badDraft) == draftContent && catalogEntry.NeedsRecovery &&
+            !win.ExportButton.IsEnabled && !win.GenerateButton.IsEnabled && !win.ModeButton.IsEnabled &&
+            catalogEntry.Status == win.ProjectStatus.Text && win.EmptyAction.Content?.ToString() == "重新载入",
+            "damaged draft preserved with no misleading generation commands");
+        await Capture(win, output, "draft-blocked");
+        _ = win.Dispatcher.InvokeAsync(() => Click(win.EmptyAction));
+        var recover = await Panel("草稿无法读取");
+        Click(Controls<Button>(recover).Single(b => b.Content?.ToString() == "备份并载入"));
+        await Wait(() => win.ExportButton.IsEnabled && win.Dubbed.IsEnabled, "saved edition available after backup");
+        var raw = Directory.GetFiles(Path.GetDirectoryName(badDraft)!, catalogEntry.Id + "-*.invalid.json").Single();
+        Require(File.ReadAllText(raw) == draftContent && !catalogEntry.NeedsRecovery && win.Lines.Items.Count == original.Lines.Length,
+            "original damaged bytes retained independently of recovered document");
         catalogEntry.Input = Path.Combine(store.Root, "moved.mp4");
         win.Original.IsChecked = true;
         Require(win.RecoveryButton.IsVisible && win.RecoveryButton.Content?.ToString() == "定位原片" &&

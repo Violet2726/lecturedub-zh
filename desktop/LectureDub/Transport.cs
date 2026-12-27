@@ -325,6 +325,21 @@ public partial class MainWindow
             }
             return;
         }
+        if (TaskFind.IsKeyboardFocusWithin && key is not (Key.F1 or Key.F6) &&
+            !(key is Key.B or Key.O && Keyboard.Modifiers == ModifierKeys.Control))
+        {
+            if (key == Key.Enter) OpenFirstResult();
+            else if (key == Key.Escape && TaskFind.Text.Length > 0) TaskFind.Clear();
+            else if (key == Key.Escape)
+            {
+                ToggleLibrary(sender, e);
+                LibraryButton.Focus();
+            }
+            else if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) TaskFind.SelectAll();
+            else return;
+            e.Handled = true;
+            return;
+        }
         if (key == Key.Escape && SeekBar.IsMouseCaptured)
         {
             bool resume = resumeScrub;

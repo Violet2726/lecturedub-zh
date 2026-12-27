@@ -3,48 +3,49 @@ using System.Windows.Media;
 
 namespace LectureDub;
 
-// Two line families cross at the same time origin. Static drawing, no idle timer.
+// A static pair of waveforms around the same mark used in the title bar.
 internal sealed class VoiceArt : FrameworkElement
 {
     protected override void OnRender(DrawingContext dc)
     {
-        double width = ActualWidth, height = ActualHeight;
-        if (width <= 0 || height <= 0) return;
-        var ink = new LinearGradientBrush
+        double w = ActualWidth, h = ActualHeight;
+        if (w < 90 || h < 20) return;
+        double side = Math.Min(w * .14, h * .56);
+        double middle = w / 2, baseline = h / 2;
+        var mark = (ImageSource)FindResource("Wordmark");
+        dc.DrawImage(mark, new Rect(middle - side / 2, baseline - side / 2, side, side));
+        double span = middle - side * .84;
+        double step = Math.Clamp(w / 120, 3.2, 5);
+        int count = (int)(span / step);
+        for (int channel = 0; channel <= 1; channel++)
         {
-            StartPoint = new Point(0, .5),
-            EndPoint = new Point(1, .5),
-            GradientStops =
+            var color = channel == 0 ? Color.FromRgb(110, 133, 237) : Color.FromRgb(134, 103, 241);
+            var ink = new LinearGradientBrush
             {
-                new(Color.FromArgb(0, 81, 140, 250), 0),
-                new(Color.FromRgb(94, 155, 255), .23),
-                new(Color.FromRgb(128, 98, 255), .48),
-                new(Color.FromRgb(178, 104, 250), .68),
-                new(Color.FromRgb(238, 141, 155), .81),
-                new(Color.FromArgb(0, 229, 126, 194), 1)
-            }
-        };
-        ink.Freeze();
-        for (int i = 0; i < 24; i++)
-        {
-            var path = new StreamGeometry();
-            double phase = i / 23d;
-            using (var g = path.Open())
-            {
-                for (int step = 0; step <= 300; step++)
+                StartPoint = new Point(channel, .5), EndPoint = new Point(1 - channel, .5),
+                GradientStops =
                 {
-                    double x = step / 300d, u = x - .5;
-                    double amp = Math.Exp(-16 * u * u);
-                    double wave = .66 * Math.Sin(17 * u - 2.1 * phase) + .34 * Math.Sin(39 * u + 3.4 * phase);
-                    double mix = Math.Cos(9 * u) * (.5 - phase);
-                    var point = new Point(width * x, height * (.5 + .46 * amp * (wave + .47 * mix)));
-                    if (step == 0) g.BeginFigure(point, false, false);
-                    else g.LineTo(point, true, true);
+                    new(Color.FromArgb(0, color.R, color.G, color.B), 0),
+                    new(Color.FromArgb(150, color.R, color.G, color.B), .4),
+                    new(color, 1)
+                }
+            };
+            var bars = new StreamGeometry();
+            using (var g = bars.Open())
+            {
+                for (int i = 0; i <= count; i++)
+                {
+                    double t = (double)i / count, x = step * i;
+                    if (channel == 1) x = w - x;
+                    double envelope = Math.Pow(Math.Sin(Math.PI * t), .8);
+                    double pulse = .54 + .24 * Math.Cos(t * 19 - channel * 3) + .22 * Math.Sin(t * 34 + channel);
+                    double level = .62 + .38 * Math.Sin(i * 2.21 + Math.Sin(i + channel) * 5);
+                    double amplitude = h * (.006 + .47 * envelope * pulse * level);
+                    g.BeginFigure(new Point(x, baseline - amplitude), false, false);
+                    g.LineTo(new Point(x, baseline + amplitude), true, false);
                 }
             }
-            dc.PushOpacity(.38 + .55 * Math.Pow(Math.Abs(2 * phase - 1), 2));
-            dc.DrawGeometry(null, new Pen(ink, 1.15), path);
-            dc.Pop();
+            dc.DrawGeometry(null, new Pen(ink, step * .59) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, bars);
         }
     }
 }

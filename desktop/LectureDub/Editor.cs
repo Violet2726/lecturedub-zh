@@ -25,13 +25,28 @@ public partial class MainWindow
          from != current.Value.Start || to != current.Value.End);
     private Cue[] DraftCues => rows.Select(row => row.Value).ToArray();
 
+    private Draft? ReadDraft(Project project)
+    {
+        try { return workspace.GetDraft(project); }
+        catch (InvalidDataException)
+        {
+            project.HasDraft = true;
+            if (!Dialogs.Notice(this, "草稿无法读取",
+                $"“{project.Name}”的本地草稿损坏。可将原文件完整保留为备份，打开上次保存的工作稿。取消将保持文件原状。",
+                "备份并载入")) throw;
+            string path = workspace.PreserveInvalidDraft(project);
+            Warn("已载入上次保存的工作稿。草稿原件已备份为 " + Path.GetFileName(path), "draft");
+            return null;
+        }
+    }
+
     private void Bind(Document? doc)
     {
         binding = true;
         try
         {
             // An unreadable draft must never be cleared by autosave on the next navigation.
-            var draft = active != null && doc != null ? workspace.GetDraft(active) : null;
+            var draft = active != null && doc != null ? ReadDraft(active) : null;
             draftPending = false;
             history.Clear();
             document = doc;
@@ -42,6 +57,7 @@ public partial class MainWindow
             if (active != null && doc != null)
             {
                 active.Revision = doc.Revision;
+                active.HasDraft = draft != null;
                 if (draft != null)
                 {
                     if (draft.Revision == doc.Revision && draft.Cues.Length == rows.Count)
@@ -52,7 +68,7 @@ public partial class MainWindow
                     else
                     {
                         string copy = workspace.ArchiveDraft(active, draft);
-                        Warn("外部稿件已变化。已将本地草稿另存，未覆盖任一版本。 " + copy);
+                        Warn("外部稿件已变化，草稿已另存为 " + Path.GetFileName(copy), "draft");
                     }
                 }
                 if (!string.IsNullOrEmpty(doc.Warning)) Warn(doc.Warning);
@@ -247,6 +263,20 @@ public partial class MainWindow
         DoneTab.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
         Find.IsEnabled = rows.Count > 0;
+        if (active?.NeedsRecovery == true)
+        {
+            PendingArt.Visibility = Visibility.Collapsed;
+            EmptyIcon.Visibility = Visibility.Visible;
+            EmptyIcon.Content = FindResource("Icon.Warn");
+            EmptyIcon.Foreground = BrushAt("Amber");
+            EmptyTitle.Text = "工作稿未载入";
+            EmptyInfo.Text = "请检查上方提示或任务详情。载入前不会更新成片。";
+            EmptyAction.Visibility = Visibility.Visible;
+            EmptyAction.Content = "重新载入";
+            return;
+        }
+        EmptyIcon.Content = FindResource("Icon.Captions");
+        EmptyIcon.Foreground = BrushAt("Muted");
         if (rows.Count == 0)
         {
             string goal = active?.Stop switch { "translate" => "双语稿", "align" => "配音预览", _ => "成片" };
@@ -269,8 +299,19 @@ public partial class MainWindow
         }
         else
         {
-            EmptyTitle.Text = "没有匹配的句子";
-            EmptyInfo.Text = "试试其他关键词或返回全部字幕。";
+            EmptyTitle.Text = filter switch
+            {
+                "review" => "没有待复核提示",
+                "marked" => "还没有核对标记",
+                "edited" => "还没有修改",
+                _ => "没有匹配的句子"
+            };
+            EmptyInfo.Text = filter switch
+            {
+                "review" => "可以返回全部字幕，继续抽查内容和时间。",
+                "marked" => "选中字幕，按 Ctrl + Enter 核对并继续。",
+                _ => "在双语校对区选择字幕后可编辑译文和时间。"
+            };
             EmptyAction.Visibility = Visibility.Visible;
             EmptyAction.Content = "显示全部";
         }
@@ -435,6 +476,7 @@ public partial class MainWindow
     private void EmptyClick(object sender, RoutedEventArgs e)
     {
         if (rows.Count != 0) ShowAll();
+        else if (active?.NeedsRecovery == true) Reload(sender, e);
         else if (!Ready) EnvironmentMenu(sender, e);
         else if (active?.State is "failed" or "interrupted") Generate(sender, e);
         else TranslateOnly(sender, e);

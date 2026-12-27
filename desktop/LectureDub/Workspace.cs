@@ -65,12 +65,27 @@ internal sealed class Project : Observable
         }
     }
 
+    // A failed open says nothing about the outcome of the last generation.
+    [JsonIgnore]
+    public string? OpenError
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            Raise();
+            Raise(nameof(NeedsRecovery));
+            Raise(nameof(Status));
+        }
+    }
+    [JsonIgnore] public bool NeedsRecovery => OpenError != null;
     [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(Input);
     [JsonIgnore] public bool IsRunning => State is "running" or "stopping";
     [JsonIgnore] public bool IsBusy => IsRunning || State == "queued";
     [JsonIgnore] public string Duration => Format.Clock(Media.Duration);
     [JsonIgnore]
-    public string Status => State switch
+    public string Status => NeedsRecovery ? "需恢复" : State switch
     {
         "queued" => "排队中",
         "running" => "生成中",
@@ -124,12 +139,19 @@ internal sealed class Workspace(string directory)
     public string Runtime => Path.Combine(Root, "Runtime");
     public string DefaultStorage => Path.Combine(Root, "Jobs");
     private string Catalog => Path.Combine(Root, "Library");
+    public string Drafts => Path.Combine(Root, "Drafts");
     private string ProjectPath(Project project) => Path.Combine(Catalog, project.Id + ".json");
-    private string DraftPath(Project project) => Path.Combine(Root, "Drafts", project.Id + ".json");
+    private string DraftPath(Project project) => Path.Combine(Drafts, project.Id + ".json");
 
     public Preferences Settings
     {
-        get => Read<Preferences>(Path.Combine(Root, "preferences.json")) ?? new();
+        get
+        {
+            var settings = Read<Preferences>(Path.Combine(Root, "preferences.json")) ?? new();
+            if (settings.Storage != null && (!IsLocal(settings.Storage) || Within(Runtime, settings.Storage)))
+                throw new InvalidDataException("新任务目录不可用");
+            return settings;
+        }
         set => Write(Path.Combine(Root, "preferences.json"), value);
     }
 
@@ -164,12 +186,14 @@ internal sealed class Workspace(string directory)
                 var project = Read<Project>(file);
                 if (project == null || !Guid.TryParseExact(project.Id, "N", out _) ||
                     !StringComparer.OrdinalIgnoreCase.Equals(ProjectPath(project), file) ||
-                    project.Media == null || project.Options == null || project.Checked == null ||
+                    project.Media is not { Duration: > 0, Width: > 0, Height: > 0 } || string.IsNullOrWhiteSpace(project.Media.Codec) ||
+                    project.Options == null || project.Checked == null ||
                     !IsLocal(project.Input) || !IsLocal(project.Output))
                     throw new InvalidDataException("任务记录无效");
                 if (project.IsBusy)
                 {
                     project.State = "interrupted";
+                    project.ErrorKind = null;
                     project.Error = "上次退出时任务尚未完成。继续后将复用已验证的片段。";
                     Save(project);
                 }
@@ -193,8 +217,20 @@ internal sealed class Workspace(string directory)
         try
         {
             var draft = Read<Draft>(file);
-            if (draft != null && (draft.Revision == null || draft.Cues == null ||
-                draft.Cues.Any(cue => cue?.Text == null))) throw new InvalidDataException();
+            if (draft == null) return null;
+            if (string.IsNullOrEmpty(draft.Revision) || draft.Cues == null || draft.Cues.Length == 0)
+                throw new InvalidDataException();
+            // Unfinished text is recoverable. Invalid time ordering breaks
+            // seeking and boundary edits even before a save is attempted.
+            int previousStart = -1, previousEnd = 0;
+            foreach (var cue in draft.Cues)
+            {
+                if (cue?.Text == null || cue.Start <= previousStart || cue.End <= previousEnd ||
+                    cue.End <= cue.Start || cue.End > project.Media.Duration)
+                    throw new InvalidDataException();
+                previousStart = cue.Start;
+                previousEnd = cue.End;
+            }
             return draft;
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException)
@@ -202,6 +238,20 @@ internal sealed class Workspace(string directory)
             throw new InvalidDataException($"草稿无法读取，已保留原文件。请备份并检查后重新载入。{file}", ex);
         }
     }
+    public string PreserveInvalidDraft(Project project)
+    {
+        // The file could have been repaired while the confirmation was open.
+        try { GetDraft(project); }
+        catch (InvalidDataException)
+        {
+            string path = Path.Combine(Drafts, $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.invalid.json");
+            File.Move(DraftPath(project), path);
+            project.HasDraft = false;
+            return path;
+        }
+        throw new IOException("草稿已变化，请重新载入。");
+    }
+
     public void StoreDraft(Project project, Draft draft)
     {
         Write(DraftPath(project), draft);
@@ -218,7 +268,7 @@ internal sealed class Workspace(string directory)
 
     public string ArchiveDraft(Project project, Draft draft)
     {
-        var path = Path.Combine(Root, "Drafts", $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.srt");
+        var path = Path.Combine(Drafts, $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.srt");
         using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
         using (var text = new StreamWriter(file))
             for (int i = 0; i < draft.Cues.Length; i++)
