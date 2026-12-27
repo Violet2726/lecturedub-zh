@@ -12,6 +12,8 @@ internal sealed class EnvironmentDialog : Dialogs
     private readonly Engine engine;
     private readonly Workspace workspace;
     private readonly TextBlock summary, message;
+    private readonly Button showMissing;
+    private readonly TextBox missing;
     private readonly ProgressBar progress = new() { IsIndeterminate = true, Margin = new Thickness(0, 12, 0, 10), Visibility = Visibility.Collapsed };
     private readonly StackPanel tools = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(-8, 8, 0, 0) };
     private bool processing;
@@ -23,7 +25,7 @@ internal sealed class EnvironmentDialog : Dialogs
     public Health? Verified { get; private set; }
 
     public EnvironmentDialog(Engine engine, Workspace workspace, Health? status, string storage, bool available)
-        : base("本地引擎与存储", "完成", 645)
+        : base("本地引擎与存储", "完成", 645, "Gear")
     {
         this.engine = engine;
         this.workspace = workspace;
@@ -41,10 +43,27 @@ internal sealed class EnvironmentDialog : Dialogs
                 Text("HTDemucs    ·    Whisper large-v2 INT8    ·    Hy-MT3 Q8    ·    VoxCPM2 Q8", "Muted", 13)
             }
         });
+        showMissing = ActionButton("查看缺失项", "Flat");
+        showMissing.Margin = new Thickness(0, 8, 0, 0);
+        showMissing.HorizontalAlignment = HorizontalAlignment.Left;
+        showMissing.Foreground = (Brush)FindResource("Amber");
+        missing = new TextBox
+        {
+            Visibility = Visibility.Collapsed, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            MaxHeight = 125, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontSize = 12
+        };
+        System.Windows.Automation.AutomationProperties.SetName(missing, "缺少的引擎资源");
+        showMissing.Click += (_, _) =>
+        {
+            missing.Visibility = missing.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            showMissing.Content = missing.Visibility == Visibility.Visible ? "收起缺失项" : "查看缺失项";
+        };
+        Body.Children.Add(showMissing);
+        Body.Children.Add(missing);
         ShowHealth(status);
         if (!available) message.Text = "正在生成，任务结束后可校验或修复引擎。";
         Section("引擎资源");
-        Add("离线导入时，选择含 models、windows 和 wheelhouse 的文件夹。", "Sub", 13);
+        Add("离线导入时，选择包含 models、windows、wheelhouse 和 .tools 的文件夹。", "Sub", 13);
         var drive = new DriveInfo(Path.GetPathRoot(workspace.Root)!);
         string free = "";
         try { free = $"    ·    {drive.Name} 可用 {drive.AvailableFreeSpace / 1073741824d:N1} GiB"; }
@@ -103,8 +122,8 @@ internal sealed class EnvironmentDialog : Dialogs
         };
         online.Click += async (_, _) =>
         {
-            if (MessageBox.Show(this, "将联网下载约 11 GB 的固定版本依赖与权重，校验后安装。本地课程或录音不会上传。\n已完整下载的资源将复用。",
-                "联网准备引擎", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            if (!Notice(this, "联网准备引擎", "将下载约 11 GB 的依赖与权重，校验后安装。已完整下载的资源会复用。\n\n本地课程和录音不会上传。",
+                "开始下载")) return;
             await PrepareAsync(Path.Combine(workspace.Root, "Resources"), true);
         };
         Closing += (_, e) => e.Cancel = processing;
@@ -112,6 +131,9 @@ internal sealed class EnvironmentDialog : Dialogs
 
     private void ShowHealth(Health? health)
     {
+        missing.Visibility = Visibility.Collapsed;
+        showMissing.Visibility = health is { Missing.Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        showMissing.Content = "查看缺失项";
         if (health == null) { message.Text = "尚未检测到引擎"; return; }
         string gpu = health.Device;
         if (health.FreeMib is long free) gpu += $"    ·    空闲 {free:N0} MiB";
@@ -119,8 +141,8 @@ internal sealed class EnvironmentDialog : Dialogs
         bool ready = health.Missing.Length == 0;
         message.Foreground = (Brush)FindResource(ready ? "Success" : "Amber");
         message.Text = ready ? "模型与运行库已就绪    ·    可离线生成" :
-            $"还需准备 {health.Missing.Length} 项资源    ·    悬停查看清单";
-        message.ToolTip = ready ? null : string.Join("\n", health.Missing);
+            $"还需准备 {health.Missing.Length} 项资源";
+        missing.Text = string.Join(Environment.NewLine, health.Missing);
     }
 
     private async Task PrepareAsync(string? source, bool online)
@@ -129,6 +151,9 @@ internal sealed class EnvironmentDialog : Dialogs
         processing = true;
         cancelled = false;
         stop.IsEnabled = true;
+        showMissing.IsEnabled = false;
+        missing.Visibility = Visibility.Collapsed;
+        showMissing.Content = "查看缺失项";
         stop.Content = "停止下载";
         Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = false;
         progress.IsIndeterminate = true;
@@ -206,7 +231,7 @@ internal sealed class EnvironmentDialog : Dialogs
             installer = null;
             verification = null;
             progress.Visibility = stop.Visibility = Visibility.Collapsed;
-            Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = true;
+            Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = showMissing.IsEnabled = true;
             processing = false;
         }
     }

@@ -205,6 +205,10 @@ static partial class Program
         _ = first.Dispatcher.InvokeAsync(() => Click(first.WelcomeButton));
         var setup = await Panel("本地引擎与存储");
         await Capture(setup, output, "prepare");
+        var missingList = Field(setup, "缺少的引擎资源");
+        Click(Controls<Button>(setup).Single(b => b.Content?.ToString() == "查看缺失项"));
+        await Wait(() => missingList.IsVisible && missingList.Text.Length > 0, "missing resources accessible without hover");
+        await Capture(setup, output, "missing");
         setup.Close();
         await Wait(() => first.WelcomeButton.IsEnabled, "closed first-run environment");
         first.Close();

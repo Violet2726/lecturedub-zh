@@ -37,7 +37,6 @@ public partial class MainWindow
     private void LayoutPreview()
     {
         bool hasLines = rows.Count != 0;
-        ReviewSizeButton.Visibility = ShowIf(hasLines && !expanded);
         Transcript.Visibility = ShowIf(!expanded);
         TranscriptHeader.Visibility = EmptyIcon.Visibility = AudioChoice.Visibility =
             LoopButton.Visibility = ShowIf(hasLines);

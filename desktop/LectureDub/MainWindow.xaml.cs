@@ -39,6 +39,7 @@ public partial class MainWindow : Window
             unreadableSettings = true;
         }
         Palette.Apply(preferences.Light);
+        App.ApplyFont(preferences.SystemFont);
         InitializeComponent();
         RestoreWidth();
         SetReadingSize(preferences.ReadingSize);
@@ -215,11 +216,10 @@ public partial class MainWindow : Window
     private void Recover(object sender, RoutedEventArgs e) => remedy?.Invoke(sender, e);
 
     private void Inform(string title, string body) =>
-        MessageBox.Show(this, body, title, MessageBoxButton.OK, MessageBoxImage.Information);
+        Dialogs.Notice(this, title, body);
 
     private bool Confirm(string title, string body) =>
-        MessageBox.Show(this, body, title, MessageBoxButton.OKCancel, MessageBoxImage.Question,
-            MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        Dialogs.Notice(this, title, body, title);
 
     private void UpdateControls()
     {
@@ -230,6 +230,7 @@ public partial class MainWindow : Window
         ImportButton.IsEnabled = NewButton.IsEnabled = !busy && Ready;
         AttachButton.IsEnabled = WelcomeOpen.IsEnabled = !busy;
         OpenJobFolder.IsEnabled = active != null && !busy;
+        TaskButton.IsEnabled = !busy;
         Projects.IsEnabled = !busy;
         EngineButton.IsEnabled = WelcomeButton.IsEnabled = !busy && !checkingEngine;
         Welcome.Visibility = ShowIf(active == null);
@@ -516,11 +517,19 @@ public partial class MainWindow : Window
         LayoutRail();
     });
 
+    private void UpdateTaskMenu(object sender, RoutedEventArgs e)
+    {
+        JobLocation.IsEnabled = active != null && Directory.Exists(active.Output);
+        ReopenTask.IsEnabled = RemoveTask.IsEnabled = active is { IsBusy: false };
+        LocateSource.IsEnabled = ReopenTask.IsEnabled && active != null && File.Exists(Path.Combine(active.Output, "job.json"));
+    }
+
     private void ShowMenu(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { ContextMenu: { } menu } button) return;
         menu.PlacementTarget = button;
         menu.Placement = button == ReviewSizeButton ? PlacementMode.Top : PlacementMode.Bottom;
+        menu.VerticalOffset = button == ReviewSizeButton ? -6 : 5;
         menu.IsOpen = true;
     }
 

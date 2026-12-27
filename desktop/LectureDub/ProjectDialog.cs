@@ -14,40 +14,20 @@ internal sealed class ProjectDialog : Dialogs
     public string? Stop { get; private set; }
 
     public ProjectDialog(string[] files, MediaInfo? media, Options? previous = null, bool fixedSource = false)
-        : base(previous == null ? "导入视频" : "生成设置", previous == null ? "创建任务" : "保存设置", 628)
+        : base(previous == null ? "导入视频" : "生成设置", previous == null ? "创建任务" : "保存设置", 628,
+            previous == null ? "Plus" : "Settings")
     {
         var initial = previous ?? new Options();
         bool many = files.Length > 1;
-        var source = new DockPanel();
-        if (Project.Thumbnail(media?.Poster) is { } thumbnail)
-        {
-            source.Children.Add(new Image
-            {
-                Source = thumbnail,
-                Width = 104,
-                Height = 60,
-                Stretch = Stretch.Uniform,
-                Margin = new Thickness(0, 0, 14, 0)
-            });
-        }
-        var summary = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var name = Text(many ? $"已选择 {files.Length} 个视频" : Path.GetFileName(files[0]), "Text", 15, true);
-        name.TextWrapping = TextWrapping.NoWrap;
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
-        name.ToolTip = many ? string.Join("\n", files.Take(8)) : files[0];
-        summary.Children.Add(name);
-        summary.Children.Add(Text(media == null ? "每个视频独立建任务，按选择顺序处理" :
-            $"{Format.Clock(media.Duration)}   ·   {media.Width} × {media.Height}   ·   {media.Codec.ToUpperInvariant()}   ·   {media.AudioStreams} 条音轨", "Muted", 12));
-        source.Children.Add(summary);
-        PanelFor(source);
+        MediaSummary(files, media);
 
         if (previous == null)
         {
-            Section("导入后");
+            Section("处理目标");
             var choices = new UniformGrid { Columns = 4 };
             Body.Children.Add(new Border
             {
-                Background = (Brush)FindResource("Panel"), CornerRadius = new CornerRadius(8),
+                Background = (Brush)FindResource("Field"), CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(4), Child = choices
             });
             var hint = Add("", "Muted", 13);
@@ -86,18 +66,23 @@ internal sealed class ProjectDialog : Dialogs
             Mode("Folder", "仅导入", "import", "创建任务", "加入任务库，稍后再生成。");
         }
 
+        Action? revealMore = null;
         Func<string?> Input(string label, string filter, string? original, string hint, bool required = false)
         {
-            var field = FileField(label, filter, original, hint);
+            var field = FileField(label, filter, original, hint, optional: !required);
             return () =>
             {
                 var path = PathValue(field);
                 if (path.Length == 0 && !required) return null;
                 if (!MatchesFilter(filter, path) || !Workspace.IsLocal(path) || !File.Exists(path))
                 {
+                    if (!field.IsVisible) revealMore?.Invoke();
                     field.Focus();
                     field.BringIntoView();
-                    throw new IOException($"{label}需要本地文件。请选择 {filter.Split('|')[1]}。");
+                    string formats = filter.Split('|')[1].Replace("*.", "").Replace(";", "、").ToUpperInvariant();
+                    throw new IOException(!MatchesFilter(filter, path)
+                        ? $"{label}支持 {formats} 文件。请选择相应格式的本地文件。"
+                        : $"找不到{label}。请检查文件位置，或重新选择。");
                 }
                 return Path.GetFullPath(path);
             };
@@ -126,12 +111,16 @@ internal sealed class ProjectDialog : Dialogs
         }
         var existing = Check("保留画面中已有的字幕，不再叠加双语字幕", initial.Subtitles == "existing");
         var keep = Check("另存一条可切换的英文原声音轨", initial.KeepOriginal);
-        MoreOptions("更多设置    ·    音色、术语、背景音", previous != null);
+        revealMore = MoreOptions("更多设置", "音色、术语与背景音", previous != null);
         var voice = Input("参考音色", "音频|*.wav;*.flac;*.m4a;*.mp3;*.aac;*.ogg", initial.Reference, "自动从原片选择清晰的人声");
         var terms = Input("术语表", "JSON 术语表|*.json", initial.Glossary, "可选，指定术语译法与读音");
         var dry = Check("纯干声素材，跳过人声分离并移除背景", initial.NoSeparate);
         dry.IsEnabled = !fixedSource;
-        if (fixedSource) dry.ToolTip = "分离方式与原音轨绑定，需要更改时请另建任务。";
+        if (fixedSource)
+        {
+            dry.ToolTip = "分离方式与原音轨绑定，需要更改时请另建任务。";
+            ToolTipService.SetShowOnDisabled(dry, true);
+        }
         var strip = new DockPanel { Margin = new Thickness(0, 5, 0, 2) };
         var db = Text("", "Accent", 13);
         db.Width = 64;
@@ -150,6 +139,7 @@ internal sealed class ProjectDialog : Dialogs
         void Changed(object? s, RoutedEventArgs e)
         {
             strip.IsEnabled = dry.IsChecked != true;
+            strip.Opacity = strip.IsEnabled ? 1 : .6;
             db.Text = dry.IsChecked == true ? "关闭" : $"{slider.Value:0} dB";
         }
         slider.ValueChanged += (s, e) => Changed(s, e);

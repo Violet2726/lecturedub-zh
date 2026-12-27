@@ -11,7 +11,6 @@ internal sealed class Timeline : FrameworkElement
     private Brush Ink(string key) => (Brush)FindResource(key);
     private static readonly Geometry Needle = Geometry.Parse("M-4.5 0H4.5V4L0 9L-4.5 4Z");
     private readonly Typeface clockFace = App.Face("Mono");
-    private readonly Typeface body = App.Face("Body");
     private readonly DrawingVisual cursor = new();
     private int length, position;
     private double left, visible;
@@ -206,7 +205,7 @@ internal sealed class Timeline : FrameworkElement
     }
 
     private FormattedText Text(string value, Brush color, bool mono = true) =>
-        new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? clockFace : body,
+        new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? clockFace : App.Body,
             mono ? 12 : 13, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private void PaintCursor()

@@ -15,7 +15,7 @@ static partial class Program
 {
     private static void TestAppearance(Application app)
     {
-        var body = (FontFamily)app.FindResource("Body");
+        var body = (FontFamily)app.FindResource("StudioFont");
         FormattedText Layout(string text, Typeface face, double dpi = 1.25) =>
             new(text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face,
                 14, Brushes.Black, null, TextFormattingMode.Ideal, dpi);
@@ -230,10 +230,20 @@ static partial class Program
         Click(win.ReviewSizeButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         var sizeMenu = win.ReviewSizeButton.ContextMenu!;
-        Require(sizeMenu.IsOpen && sizeMenu.Items.OfType<MenuItem>().Count(item => item.IsChecked) == 1,
+        Require(sizeMenu.IsOpen && sizeMenu.Items.OfType<MenuItem>().Count(item => item.Tag != null && item.IsChecked) == 1 &&
+            win.StudioType.IsChecked && !win.WindowsType.IsChecked,
             "font menu marks exactly one size");
         await Capture(sizeMenu, output, "font-menu");
         sizeMenu.IsOpen = false;
+        pausedClock = win.PlayTime.Text;
+        win.WindowsType.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.WindowsType.IsChecked && !win.StudioType.IsChecked && win.Chinese.FontFamily.Equals(SystemFonts.MessageFontFamily)
+            && win.PlayTime.Text == pausedClock && win.Lines.SelectedIndex == selectedIndex, "native type preserves cue and clock");
+        await Picture("system-type");
+        win.StudioType.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Chinese.FontFamily.Equals(win.FindResource("StudioFont")), "return to bundled typography");
         win.Width = win.MinWidth; win.Height = win.MinHeight;
         var split = win.TranscriptWidth.Width;
         win.TranscriptWidth.Width = new GridLength(434);
@@ -433,6 +443,7 @@ static partial class Program
         win.Chinese.Text = draft;
         await ChooseSize(18);
         Require(win.Chinese.Text == draft && win.SaveButton.IsEnabled, "reading size preserves unsaved input");
+        win.WindowsType.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Task.Delay(850);
         Record("draft_bytes", new DirectoryInfo(Path.Combine(store.Root, "Drafts")).GetFiles("*.json").Sum(f => f.Length));
         win.Close();
@@ -444,6 +455,8 @@ static partial class Program
         Require(!reopen.BrandName.IsVisible && reopen.PlayButton.IsVisible && reopen.Chinese.IsVisible,
             "reopening in a compact window fits the project controls");
         Require(reopen.Chinese.FontSize == 18, "reading size survives restart");
+        Require(reopen.WindowsType.IsChecked && reopen.Chinese.FontFamily.Equals(SystemFonts.MessageFontFamily),
+            "Windows type survives restart");
         Require(reopen.Chinese.Text == draft, "selected sentence restored with its draft");
         reopen.Width = 1480; reopen.Height = 960;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);

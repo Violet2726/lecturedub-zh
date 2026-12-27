@@ -1,10 +1,10 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
-using System.Windows.Interop;
+using System.Windows.Shell;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -15,13 +15,11 @@ internal class Dialogs : Window
 {
     protected StackPanel Body { get; private set; } = new();
     protected readonly StackPanel Actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-    protected readonly TextBlock Alert;
+    private readonly TextBox alertText;
+    private readonly Border alert;
     protected readonly Button Accept, Back;
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint handle, int attribute, ref int value, int size);
-
-    public Dialogs(string title, string accept, int width = 565)
+    public Dialogs(string title, string accept, int width = 565, string icon = "Info")
     {
         Title = title + "   ·   LectureDub";
         Style = (Style)FindResource("WindowStyle");
@@ -29,54 +27,112 @@ internal class Dialogs : Window
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;
-        Width = width;
-        MaxHeight = Math.Min(930, SystemParameters.WorkArea.Height - 36);
-        SourceInitialized += (_, _) =>
+        Width = Math.Min(width, SystemParameters.WorkArea.Width - 24);
+        MaxHeight = Math.Min(850, SystemParameters.WorkArea.Height - 28);
+        WindowChrome.SetWindowChrome(this, new WindowChrome
         {
-            int dark = Palette.IsLight ? 0 : 1;
-            DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
-        };
-        var frame = new DockPanel { Margin = new Thickness(24, 18, 24, 19) };
-        var heading = Text(title, "Text", 21, true);
-        heading.Margin = new Thickness(0, 0, 0, 16);
-        DockPanel.SetDock(heading, Dock.Top);
-        frame.Children.Add(heading);
-        Actions.Margin = new Thickness(0, 19, 0, 0);
-        DockPanel.SetDock(Actions, Dock.Bottom);
-        frame.Children.Add(Actions);
-        Alert = Text("", "Amber", 13);
-        Alert.Visibility = Visibility.Collapsed;
-        Alert.MaxHeight = 82;
-        Alert.TextTrimming = TextTrimming.CharacterEllipsis;
-        AutomationProperties.SetLiveSetting(Alert, AutomationLiveSetting.Assertive);
-        DockPanel.SetDock(Alert, Dock.Bottom);
-        frame.Children.Add(Alert);
-        frame.Children.Add(new ScrollViewer
-        {
-            Content = Body,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            CaptionHeight = 54, ResizeBorderThickness = new Thickness(), GlassFrameThickness = new Thickness(),
+            UseAeroCaptionButtons = false
         });
-        Back = ActionButton("取消");
+        var frame = new DockPanel();
+        var heading = new DockPanel { Margin = new Thickness(21, 0, 13, 0), Height = 55 };
+        var close = new Button
+        {
+            Style = (Style)FindResource("ActionIcon"), ToolTip = "关闭    Esc", Content = FindResource("Icon.Close"),
+            FontSize = 15, VerticalAlignment = VerticalAlignment.Center
+        };
+        WindowChrome.SetIsHitTestVisibleInChrome(close, true);
+        close.Click += (_, _) => Close();
+        DockPanel.SetDock(close, Dock.Right);
+        heading.Children.Add(close);
+        heading.Children.Add(Symbol(icon, 19, "Sub"));
+        var label = Text(title, "Text", 17, true);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.Margin = new Thickness(10, 0, 0, 0);
+        heading.Children.Add(label);
+        var header = new Border
+        {
+            BorderBrush = Ink("Divider"), BorderThickness = new Thickness(0, 0, 0, 1), Child = heading
+        };
+        DockPanel.SetDock(header, Dock.Top);
+        frame.Children.Add(header);
+
+        Back = ActionButton("取消", "Flat");
         Back.IsCancel = true;
         Accept = ActionButton(accept, "Primary");
         Accept.IsDefault = true;
         Actions.Children.Add(Back);
         Actions.Children.Add(Accept);
-        Content = frame;
+        var footer = new Border
+        {
+            Child = Actions, Background = Ink("Rail"), BorderBrush = Ink("Divider"),
+            BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(20, 12, 20, 12)
+        };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        frame.Children.Add(footer);
+        alertText = new TextBox
+        {
+            IsReadOnly = true, FontSize = 13, Foreground = Ink("Amber"), Background = Brushes.Transparent,
+            BorderThickness = new Thickness(), Padding = new Thickness(), MinHeight = 0, MaxHeight = 86,
+            TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Margin = new Thickness(9, 0, 0, 0)
+        };
+        AutomationProperties.SetLiveSetting(alertText, AutomationLiveSetting.Assertive);
+        alert = new Border
+        {
+            Visibility = Visibility.Collapsed, Background = Ink("Caution"), CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(22, 0, 22, 14),
+            Child = new DockPanel { Children = { Symbol("Warn", 16, "Amber"), alertText } }
+        };
+        DockPanel.SetDock(alert, Dock.Bottom);
+        frame.Children.Add(alert);
+        Body.Margin = new Thickness(22, 16, 22, 18);
+        frame.Children.Add(new ScrollViewer
+        {
+            Focusable = false, Content = Body,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
+        Content = new Border
+        {
+            Background = Ink("Panel"), BorderBrush = Ink("Edge"), BorderThickness = new Thickness(1), Child = frame
+        };
     }
+
+    private Brush Ink(string name) => (Brush)FindResource(name);
+
+    protected ContentControl Symbol(string name, double size, string color) => new()
+    {
+        Style = (Style)FindResource("Glyph"), Content = FindResource("Icon." + name),
+        FontSize = size, Foreground = Ink(color)
+    };
 
     protected void ShowError(string? message)
     {
-        Alert.Text = message;
-        Alert.ToolTip = message;
-        Alert.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+        alertText.Text = message;
+        alertText.ScrollToHome();
+        alert.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal static bool Notice(Window owner, string title, string body, string? action = null)
+    {
+        var d = new Dialogs(title, action ?? "知道了", 498, action == null ? "Info" : "Warn") { Owner = owner };
+        d.Add(body, "Sub");
+        if (action == null) d.Back.Visibility = Visibility.Collapsed;
+        else
+        {
+            d.Accept.IsDefault = false;
+            d.Back.IsDefault = true;
+            d.Loaded += (_, _) => d.Back.Focus();
+        }
+        d.Accept.Click += (_, _) => d.DialogResult = true;
+        return d.ShowDialog() == true;
     }
 
     protected TextBlock Text(string text, string color = "Sub", double size = 14, bool bold = false) => new()
     {
         Text = text,
-        Foreground = (Brush)FindResource(color),
+        Foreground = Ink(color),
         TextWrapping = TextWrapping.Wrap,
         FontSize = size,
         LineHeight = size * 1.55,
@@ -93,18 +149,51 @@ internal class Dialogs : Window
 
     protected void PanelFor(UIElement content) => Body.Children.Add(new Border
     {
-        Background = (Brush)FindResource("Panel"),
-        BorderBrush = (Brush)FindResource("Divider"),
-        BorderThickness = new Thickness(1),
+        Background = Ink("Field"),
         CornerRadius = new CornerRadius(8),
         Child = content,
         Padding = new Thickness(14, 10, 14, 10)
     });
 
+    protected void MediaSummary(string[] files, MediaInfo? media, string? status = null)
+    {
+        bool many = files.Length > 1;
+        var source = new DockPanel();
+        if (Project.Thumbnail(media?.Poster) is { } thumbnail)
+        {
+            source.Children.Add(new Image
+            {
+                Source = thumbnail,
+                Width = 104,
+                Height = 60,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(0, 0, 14, 0)
+            });
+        }
+        var summary = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var name = Text(many ? $"已选择 {files.Length} 个视频" : Path.GetFileName(files[0]), "Text", 15, true);
+        name.TextWrapping = TextWrapping.NoWrap;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        name.ToolTip = many ? string.Join("\n", files.Take(8)) : files[0];
+        summary.Children.Add(name);
+        summary.Children.Add(Text(media == null ? "每个视频独立建任务，按选择顺序处理" :
+            $"{Format.Clock(media.Duration)}   ·   {media.Width} × {media.Height}   ·   {media.Codec.ToUpperInvariant()}   ·   {media.AudioStreams} 条音轨", "Muted", 12));
+        if (status != null)
+        {
+            var state = Text(status, "Sub", 13);
+            state.Margin = new Thickness(12, 0, 0, 0);
+            state.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(state, Dock.Right);
+            source.Children.Add(state);
+        }
+        source.Children.Add(summary);
+        PanelFor(source);
+    }
+
     protected void Section(string label)
     {
-        var t = Add(label, "Text", 14, true);
-        t.Margin = new Thickness(0, 16, 0, 6);
+        var t = Add(label, "Text", 13, true);
+        t.Margin = new Thickness(0, 16, 0, 7);
     }
 
     protected Button ActionButton(string text, string? style = null)
@@ -114,27 +203,37 @@ internal class Dialogs : Window
         return button;
     }
 
-    protected void MoreOptions(string title, bool opened)
+    protected Action MoreOptions(string title, string hint, bool opened)
     {
-        var button = ActionButton(title, "Flat");
-        button.Margin = new Thickness(0, 10, 0, 0);
-        button.HorizontalContentAlignment = HorizontalAlignment.Left;
-        button.Padding = new Thickness(0, 4, 8, 4);
-        Body.Children.Add(button);
+        var toggle = ActionButton("", "Flat");
+        var chevron = Symbol("Next", 13, "Sub");
         var extra = new StackPanel();
+        var name = Text(title, "Text", 13, true);
+        name.Margin = new Thickness(7, 0, 12, 0);
+        var detail = Text(hint, "Muted", 12);
+        detail.Margin = new Thickness();
+        detail.VerticalAlignment = VerticalAlignment.Center;
+        toggle.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { chevron, name, detail } };
+        toggle.Margin = new Thickness(0, 12, 0, 0);
+        toggle.Padding = new Thickness(0, 4, 8, 4);
+        toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
+        AutomationProperties.SetName(toggle, title);
+        Body.Children.Add(toggle);
         Body.Children.Add(extra);
         Body = extra;
         void Expand(bool expand)
         {
-            button.Content = (expand ? "−    " : "+    ") + title;
+            chevron.Content = FindResource(expand ? "Icon.Down" : "Icon.Next");
             extra.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+            toggle.ToolTip = expand ? "收起" + title : "展开" + title;
         }
         Expand(opened);
-        button.Click += (_, _) =>
+        toggle.Click += (_, _) =>
         {
             Expand(extra.Visibility != Visibility.Visible);
             if (extra.IsVisible) Dispatcher.InvokeAsync(extra.BringIntoView, System.Windows.Threading.DispatcherPriority.Loaded);
         };
+        return () => Expand(true);
     }
 
     protected static string PathValue(TextBox field)
@@ -147,25 +246,36 @@ internal class Dialogs : Window
     protected static bool MatchesFilter(string filter, string value) =>
         filter.Split('|')[1].Split(';').Any(pattern => value.EndsWith(pattern[1..], StringComparison.OrdinalIgnoreCase));
 
-    protected TextBox FileField(string label, string? filter, string? path = null, string? hint = null)
+    protected TextBox FileField(string label, string? filter, string? path = null, string? hint = null, bool optional = false)
     {
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
         var caption = Text(label, "Sub", 13);
         caption.Width = 85;
         caption.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(caption);
-        var button = ActionButton("浏览");
+        var button = ActionButton("");
+        button.MinWidth = 38;
+        button.Padding = new Thickness(4);
+        button.Content = Symbol("Folder", 17, "Sub");
+        button.ToolTip = "浏览" + label;
         AutomationProperties.SetName(button, "选择" + label);
         DockPanel.SetDock(button, Dock.Right);
         row.Children.Add(button);
         var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13, AllowDrop = true };
+        var clear = new Button
+        {
+            Content = FindResource("Icon.Close"), Style = (Style)FindResource("ActionIcon"),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 4, 0), ToolTip = "清空" + label, FontSize = 13
+        };
+        clear.Click += (_, _) => { field.Clear(); field.Focus(); };
         AutomationProperties.SetName(field, label);
         AutomationProperties.SetHelpText(field, (hint ?? label) + "。可拖入或粘贴本地路径。");
         // Show the distinguishing part first while retaining the actual path for
         // keyboard editing, copying, assistive technology and engine requests.
         var preview = new TextBlock
         {
-            FontSize = 13, Margin = new Thickness(10, 0, 8, 0),
+            FontSize = 13,
             TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
         };
         var cover = new Border
@@ -176,6 +286,10 @@ internal class Dialogs : Window
         void ShowPath()
         {
             string value = PathValue(field);
+            bool canClear = optional && value.Length > 0;
+            clear.Visibility = canClear ? Visibility.Visible : Visibility.Collapsed;
+            var padding = new Thickness(10, 6, canClear ? 35 : 10, 6);
+            preview.Margin = field.Padding = padding;
             field.ToolTip = value.Length == 0 ? "拖入或粘贴本地路径" : value;
             cover.Visibility = field.IsKeyboardFocusWithin || value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (cover.Visibility != Visibility.Visible) return;
@@ -217,7 +331,7 @@ internal class Dialogs : Window
             }
             field.CaretIndex = field.Text.Length;
         };
-        row.Children.Add(new Grid { Children = { field, cover } });
+        row.Children.Add(new Grid { Children = { field, cover, clear } });
         Body.Children.Add(row);
         return field;
     }
@@ -228,6 +342,7 @@ internal class Dialogs : Window
         {
             Content = title,
             IsChecked = value,
+            HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 6, 0, 5),
             VerticalContentAlignment = VerticalAlignment.Center
         };
@@ -237,7 +352,7 @@ internal class Dialogs : Window
 
     internal static string? Reading(Window owner, Line line)
     {
-        var d = new Dialogs($"第 {line.Index} 句的读法", "保存读稿", 590) { Owner = owner };
+        var d = new Dialogs($"第 {line.Index} 句的读法", "保存读稿", 590, "Mic") { Owner = owner };
         d.Add("画面字幕", "Muted", 13);
         d.Add(line.Chinese, "Text", 16);
         d.Section("指定朗读稿");
@@ -245,14 +360,15 @@ internal class Dialogs : Window
         {
             Text = line.Spoken,
             TextWrapping = TextWrapping.Wrap,
-            MinHeight = 85,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            MinHeight = 78,
             MaxHeight = 185,
             FontSize = 16,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         AutomationProperties.SetName(edit, "指定朗读稿");
         d.Body.Children.Add(edit);
-        d.Add("按实际希望听到的读音填写，例如把变量 x 写成“艾克斯”。只影响当前文字和时段的配音，不更改字幕。", "Muted", 13);
+        d.Add("按实际读音填写，例如将变量 x 写成“艾克斯”。仅用于本句配音，字幕不变。", "Muted", 13);
         if (line.CustomSpoken)
         {
             var reset = d.ActionButton("恢复自动读稿", "Flat");
@@ -270,7 +386,7 @@ internal class Dialogs : Window
 
     internal static bool English(Window owner, Cue[] cues, int[] indices)
     {
-        var d = new Dialogs("修订英文原稿", "保存原稿", 620) { Owner = owner };
+        var d = new Dialogs("修订英文原稿", "保存原稿", 620, "Edit") { Owner = owner };
         d.Add("仅显示与本句时间相交的原文。英文可能对应多句中文，改动会影响相关语段的自动翻译。", "Muted", 13);
         var fields = new List<TextBox>();
         foreach (int i in indices)
@@ -281,6 +397,7 @@ internal class Dialogs : Window
             {
                 Text = c.Text,
                 TextWrapping = TextWrapping.Wrap,
+                VerticalContentAlignment = VerticalAlignment.Top,
                 MinHeight = 60,
                 MaxHeight = 160,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
@@ -289,6 +406,7 @@ internal class Dialogs : Window
             fields.Add(edit);
             d.Body.Children.Add(edit);
         }
+        d.Loaded += (_, _) => fields[0].Focus();
         d.Accept.Click += (_, _) =>
         {
             if (fields.Any(f => string.IsNullOrWhiteSpace(f.Text)))
@@ -305,7 +423,9 @@ internal class Dialogs : Window
 
     internal static (string Folder, bool Voice)? Delivery(Window owner, Project project, int flags)
     {
-        var d = new Dialogs("导出成片", "校验并导出", 626) { Owner = owner };
+        var d = new Dialogs("导出成片", "校验并导出", 626, "Export") { Owner = owner };
+        d.MediaSummary([project.Input], project.Media);
+        d.Section("交付内容");
         var contents = new StackPanel();
         void Artifact(string label, string files)
         {
@@ -319,7 +439,7 @@ internal class Dialogs : Window
         Artifact("配音视频", "dubbed.mp4");
         Artifact("双语字幕", "zh.srt    ·    en.srt");
         Artifact("校验清单", "delivery.json    ·    SHA-256");
-        d.PanelFor(contents);
+        d.Body.Children.Add(contents);
         var voice = d.Check("附带对齐后的普通话干声    ·    mandarin.wav，48 kHz", false);
         if (flags > 0) d.Add($"还有 {flags} 处提示未核对。可返回试听，也可继续导出。", "Amber", 13);
         d.Section("交付位置");
@@ -334,7 +454,7 @@ internal class Dialogs : Window
         row.Children.Add(label);
         string stem = project.Name + " · 中文配音", suggested = stem;
         for (int n = 2; Path.Exists(Path.Combine(rootPath, suggested)); n++) suggested = $"{stem} ({n})";
-        var file = new TextBox { Text = suggested, Margin = new Thickness(0, 0, 78, 0) };
+        var file = new TextBox { Text = suggested, Margin = new Thickness(0, 0, 46, 0) };
         AutomationProperties.SetName(file, "新建交付文件夹名称");
         row.Children.Add(file);
         d.Body.Children.Add(row);
@@ -371,68 +491,150 @@ internal class Dialogs : Window
 
     internal static bool Delivered(Window owner, string folder)
     {
-        var d = new Dialogs("成片已导出", "打开文件夹") { Owner = owner };
+        var d = new Dialogs("成片已导出", "打开文件夹", icon: "Check") { Owner = owner };
         d.Add("所有导出文件均已通过 SHA-256 校验。", "Success", 15, true);
-        d.PanelFor(d.Text(folder, "Sub", 13));
+        d.PanelFor(d.Location("交付目录", folder));
         d.Back.Content = "完成";
         d.Accept.Click += (_, _) => d.DialogResult = true;
         return d.ShowDialog() == true;
     }
 
+    private void ShowReference()
+    {
+        Back.Visibility = Visibility.Collapsed;
+        Accept.Click += (_, _) => Close();
+        Accept.IsCancel = true;
+        ShowDialog();
+    }
+
+    private TextBox Location(string name, string path)
+    {
+        var text = new TextBox
+        {
+            Text = path, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 13,
+            Background = Brushes.Transparent, Foreground = Ink("Sub"), BorderThickness = new Thickness(),
+            Padding = new Thickness(0, 4, 0, 4), MinHeight = 0, MaxHeight = 80,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        AutomationProperties.SetName(text, name);
+        return text;
+    }
+
     internal static void Details(Window owner, Project p, Document? doc)
     {
-        var d = new Dialogs("任务详情", "完成", 670) { Owner = owner };
-        d.Add(p.Name, "Text", 16, true);
-        d.Add($"原片    {p.Input}\n任务    {p.Output}", "Muted", 13);
-        if (p.LastExport != null) d.Add("最近导出    " + p.LastExport, "Accent", 13);
-        if (p.Error != null) d.Add($"{p.ErrorKind}  {p.Error}", "Coral");
-        if (doc != null && doc.Stages.Length > 0)
+        var d = new Dialogs("任务详情", "完成", 690, "Wave") { Owner = owner };
+        d.MediaSummary([p.Input], p.Media, p.Status);
+        if (p.Error != null) d.ShowError(p.Error);
+        if (doc is { Stages.Length: > 0 })
         {
-            d.Section(doc.RunSummary ?? "最近运行");
+            d.Section("上次运行");
+            var stats = new UniformGrid { Rows = 1 };
+            void Number(string label, string value)
+            {
+                var heading = d.Text(label, "Muted", 12);
+                var amount = d.Text(value, "Text", 16, true);
+                amount.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
+                stats.Children.Add(new StackPanel { Children = { heading, amount } });
+            }
+            Number("双语稿", $"{doc.Lines.Length:N0} 句");
+            if (doc.Seconds is double seconds)
+            {
+                Number("处理用时", $"{seconds:N1} 秒");
+                if (p.Media.Duration > 0) Number("用时 / 片长", $"{seconds * 1000 / p.Media.Duration:0.00}×");
+            }
+            if (doc.PeakMib is double peak) Number("整卡峰值", $"{peak:N0} MiB");
+            d.Body.Children.Add(stats);
+            double longest = Math.Max(.001, doc.Stages.Max(m => m.Seconds));
+            var stages = new StackPanel();
             foreach (var metric in doc.Stages)
             {
-                var line = new DockPanel();
-                var duration = d.Text($"{metric.Seconds:0.00} s", "Muted", 13);
+                var line = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
+                var duration = d.Text($"{metric.Seconds:N2} s", "Sub", 12);
+                duration.Typography.NumeralAlignment = FontNumeralAlignment.Tabular;
+                duration.Width = 88;
+                duration.TextAlignment = TextAlignment.Right;
                 DockPanel.SetDock(duration, Dock.Right);
                 line.Children.Add(duration);
-                line.Children.Add(d.Text(metric.Summary ?? metric.Stage, metric.Cached == true ? "Accent" : "Sub", 13));
-                d.Body.Children.Add(line);
+                var bar = new Border
+                {
+                    Background = d.Ink("Edge"), Width = 118, Height = 5, CornerRadius = new CornerRadius(2),
+                    Child = new Border
+                    {
+                        Background = d.Ink("ActiveLine"), Width = 118 * Math.Clamp(metric.Seconds / longest, 0, 1),
+                        HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2)
+                    },
+                    ToolTip = "条长相对于用时最长的阶段"
+                };
+                DockPanel.SetDock(bar, Dock.Right);
+                line.Children.Add(bar);
+                line.Children.Add(d.Text(metric.Summary ?? metric.Stage, "Sub", 13));
+                stages.Children.Add(line);
             }
+            d.PanelFor(stages);
+            d.Add("复用已生成内容会缩短用时。整卡峰值包含其他程序占用的显存。", "Muted", 12);
         }
-        d.Add("显存数值含系统和其他程序。机器回听检查读音，语义和术语仍需结合上下文确认。", "Muted", 12);
-        d.Back.Visibility = Visibility.Collapsed;
-        d.Accept.Click += (_, _) => d.Close();
-        d.ShowDialog();
+
+        d.Section("文件位置");
+        void PathRow(string name, string path)
+        {
+            var label = d.Text(name, "Muted", 13);
+            label.Width = 77;
+            d.Body.Children.Add(new DockPanel { Children = { label, d.Location(name, path) } });
+        }
+        PathRow("原片", p.Input);
+        PathRow("工作目录", p.Output);
+        if (p.LastExport != null) PathRow("最近交付", p.LastExport);
+        d.ShowReference();
     }
 
     internal static void Shortcuts(Window owner)
     {
-        var d = new Dialogs("键盘操作", "完成", 460) { Owner = owner };
-        foreach (var (keys, action) in new[]
+        var d = new Dialogs("键盘操作", "完成", 762, "Keyboard") { Owner = owner };
+        var grid = new UniformGrid { Columns = 2, Rows = 1 };
+        var left = new StackPanel { Margin = new Thickness(0, 0, 20, 0) };
+        var right = new StackPanel { Margin = new Thickness(20, 0, 0, 0) };
+        grid.Children.Add(left);
+        grid.Children.Add(right);
+        d.Body.Children.Add(grid);
+        void Group(StackPanel column, string title, params (string Action, string Keys)[] rows)
         {
-            ("Ctrl + O","导入媒体"), ("Ctrl + B","展开或收起任务库"), ("Ctrl + F","搜索双语、读稿、回听或 #句号"),
-            ("Enter  /  F3","查找下一处，按住 Shift 反向查找"), ("F2","编辑当前译文"), ("Ctrl + R","修订本句朗读稿"), ("F4","下一处待复核"),
-            ("F6  /  Shift + F6","在任务库、字幕、播放、编辑和时间轴间切换"),
-            ("Ctrl + 滚轮","调整双语校对字号，也可用 Ctrl 加减号。Ctrl + 0 还原"),
-            ("Ctrl + G","输入播放时间，Enter 定位，Esc 取消"), ("Ctrl + T","显示或隐藏时间轴"), ("←  /  →","时间轴内移动 100 毫秒，按住 Shift 移动 1 秒"),
-            ("Alt + ↑  /  ↓","上一句或下一句"), ("空格","播放或暂停"), ("L","循环当前句"),
-            ("Ctrl + 1  /  2","听原声或配音"), ("↑  /  ↓","在时间框调整 100 毫秒，按住 Shift 调整 10 毫秒"),
-            ("I  /  O","用播放头设置当前句的起点或终点"), ("Z","聚焦当前句的波形"),
-            ("Ctrl + Z  /  Y","跨句撤销或重做未保存的修改"),
-            ("Ctrl + Enter","核对并继续"), ("Ctrl + S","保存工作稿"), ("Ctrl + E","导出成片"),
-            ("F11","放大预览或返回校对"), ("Esc","退出放大、暂停或离开编辑")
-        })
-        {
-            var row = new DockPanel();
-            var key = d.Text(keys, "Accent", 13, true);
-            key.Width = 150;
-            row.Children.Add(key);
-            row.Children.Add(d.Text(action));
-            d.Body.Children.Add(row);
+            var label = d.Text(title, "Text", 15, true);
+            label.Margin = new Thickness(0, column.Children.Count == 0 ? 0 : 20, 0, 9);
+            column.Children.Add(label);
+            foreach (var (action, keys) in rows)
+            {
+                var key = new Border
+                {
+                    Background = d.Ink("Raised"), CornerRadius = new CornerRadius(5),
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = keys, Style = (Style)d.FindResource("Keycap"), Foreground = d.Ink("Sub"),
+                        Padding = new Thickness(7, 2, 7, 2), MinWidth = 24, TextAlignment = TextAlignment.Center
+                    }
+                };
+                DockPanel.SetDock(key, Dock.Right);
+                var text = d.Text(action, "Sub", 13);
+                text.VerticalAlignment = VerticalAlignment.Center;
+                column.Children.Add(new DockPanel { MinHeight = 30, Children = { key, text } });
+            }
         }
-        d.Back.Visibility = Visibility.Collapsed;
-        d.Accept.Click += (_, _) => d.Close();
-        d.ShowDialog();
+        Group(left, "双语校对",
+            ("上一句或下一句", "Alt + ↑ / ↓"), ("编辑译文", "F2"), ("核对并继续", "Ctrl + Enter"),
+            ("下一处待复核", "F4"), ("修改读稿", "Ctrl + R"), ("撤销或重做", "Ctrl + Z / Y"),
+            ("保存工作稿", "Ctrl + S"), ("查找文字或 #句号", "Ctrl + F"), ("下一处匹配", "Enter / F3"),
+            ("上一处匹配", "Shift + F3"));
+        Group(left, "任务",
+            ("导入视频", "Ctrl + O"), ("展开或收起任务库", "Ctrl + B"), ("导出成片", "Ctrl + E"));
+        Group(right, "播放与时间轴",
+            ("播放或暂停", "空格"), ("听原声或配音", "Ctrl + 1 / 2"), ("循环当前句", "L"),
+            ("跳到指定时间", "Ctrl + G"), ("显示或隐藏时间轴", "Ctrl + T"), ("聚焦本句波形", "Z"),
+            ("时间轴定位 ±100 ms", "← / →"), ("时间轴定位 ±1 秒", "Shift + ← / →"),
+            ("设置起点或终点", "I / O"), ("时间框微调 ±100 ms", "↑ / ↓"), ("时间框微调 ±10 ms", "Shift + ↑ / ↓"));
+        Group(right, "工作区",
+            ("切换区域，按住 Shift 反向", "F6"), ("放大预览或返回", "F11"),
+            ("调整字号或还原", "Ctrl + 加减号 / 0"), ("取消操作或返回校对", "Esc"));
+        d.ShowReference();
     }
 
     public const string VideoTypes = "视频文件|*.mp4;*.mkv;*.mov;*.webm;*.m4v;*.avi;*.ts;*.m2ts;*.wmv;*.flv;*.mpg;*.mpeg";

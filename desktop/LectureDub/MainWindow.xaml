@@ -10,40 +10,55 @@
     </WindowChrome.WindowChrome>
     <Window.Resources>
         <Style TargetType="MenuItem">
-            <Setter Property="FontFamily" Value="{StaticResource Body}"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="Padding" Value="10,7"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="Item" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Item" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
                             <DockPanel>
-                                <ContentControl x:Name="Check" Content="{StaticResource Icon.Check}" Style="{StaticResource Glyph}" FontSize="14" Margin="0,0,8,0" Visibility="Collapsed"/>
-                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                                <ContentControl x:Name="Icon" Content="{TemplateBinding Icon}" Style="{StaticResource Glyph}" FontSize="16" Margin="0,0,10,0"/>
+                                <TextBlock DockPanel.Dock="Right" x:Name="Hint" Foreground="{DynamicResource Muted}" FontSize="12"
+                                    FontWeight="Normal" Text="{TemplateBinding InputGestureText}" Margin="26,0,0,0" VerticalAlignment="Center"/>
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                             </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
-                            <Trigger Property="IsCheckable" Value="True"><Setter TargetName="Check" Property="Visibility" Value="Hidden"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
+                            <Trigger Property="InputGestureText" Value=""><Setter TargetName="Hint" Property="Visibility" Value="Collapsed"/></Trigger>
+                            <Trigger Property="IsCheckable" Value="True"><Setter TargetName="Icon" Property="Visibility" Value="Hidden"/></Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="Icon" Property="Content" Value="{StaticResource Icon.Check}"/>
+                                <Setter TargetName="Icon" Property="Visibility" Value="Visible"/>
                                 <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="FontWeight" Value="Medium"/>
                             </Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.46"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="Separator">
+                    <Border Height="1" Background="{DynamicResource Divider}" Margin="6,5"/>
+                </ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="ContextMenu">
             <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+            <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
+            <Setter Property="UseLayoutRounding" Value="True"/>
             <Setter Property="Foreground" Value="{DynamicResource Text}"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="MinWidth" Value="184"/>
             <Setter Property="Template">
                 <Setter.Value><ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="6" Padding="4">
+                    <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="9" Padding="5">
                         <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                     </Border>
                 </ControlTemplate></Setter.Value>
@@ -112,9 +127,9 @@
                             <Button x:Name="ModeButton" Style="{StaticResource IconButton}" Foreground="White" Content="{StaticResource Icon.Down}" Width="30" FontSize="16" ToolTip="选择生成范围" Click="ShowMenu">
                                 <Button.ContextMenu>
                                     <ContextMenu>
-                                        <MenuItem Header="生成译稿后校对" Click="TranslateOnly"/>
-                                        <MenuItem Header="生成中文配音预览" Click="AlignOnly"/>
-                                        <MenuItem Header="生成完整成片" Click="RenderAll"/>
+                                        <MenuItem Header="先校对译稿" Icon="{StaticResource Icon.Captions}" Click="TranslateOnly"/>
+                                        <MenuItem Header="先预听配音" Icon="{StaticResource Icon.Headphones}" Click="AlignOnly"/>
+                                        <MenuItem Header="生成完整成片" Icon="{StaticResource Icon.Spark}" Click="RenderAll"/>
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
@@ -126,15 +141,17 @@
                             <TextBlock Text="导出" Margin="7,0,0,0"/>
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource IconButton}" ToolTip="更多任务操作" Click="ShowMenu" Content="{StaticResource Icon.More}">
+                    <Button x:Name="TaskButton" Style="{StaticResource IconButton}" ToolTip="更多任务操作" Click="ShowMenu" Content="{StaticResource Icon.More}">
                         <Button.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="任务详情与耗时" Click="ShowDetails"/>
-                                <MenuItem x:Name="LastDelivery" Header="打开上次交付" Click="RevealDelivery"/>
-                                <MenuItem Header="打开任务目录" Click="Reveal"/>
-                                <MenuItem Header="重新载入工作稿" Click="Reload"/>
-                                <MenuItem Header="重新定位原片" Click="Relink"/>
-                                <MenuItem Header="从任务库移除" Click="Forget"/>
+                            <ContextMenu Opened="UpdateTaskMenu">
+                                <MenuItem Header="任务详情与耗时" Icon="{StaticResource Icon.Info}" Click="ShowDetails"/>
+                                <MenuItem x:Name="LastDelivery" Header="打开上次交付" Icon="{StaticResource Icon.Export}" Click="RevealDelivery"/>
+                                <MenuItem x:Name="JobLocation" Header="打开任务目录" Icon="{StaticResource Icon.Folder}" Click="Reveal"/>
+                                <Separator/>
+                                <MenuItem x:Name="ReopenTask" Header="重新载入工作稿" Icon="{StaticResource Icon.Reset}" Click="Reload"/>
+                                <MenuItem x:Name="LocateSource" Header="重新定位原片" Icon="{StaticResource Icon.Find}" Click="Relink"/>
+                                <Separator/>
+                                <MenuItem x:Name="RemoveTask" Header="从任务库移除" Icon="{StaticResource Icon.Remove}" Click="Forget" Foreground="{DynamicResource Coral}"/>
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
@@ -571,19 +588,22 @@
                 </Button>
                 <Border Width="1" Height="14" Background="{DynamicResource Edge}" Margin="7,0,13,0"/>
                 <Button DockPanel.Dock="Right" x:Name="AppearanceButton" Click="ToggleAppearance" Style="{StaticResource ActionIcon}" ToolTip="切换颜色模式" Content="{StaticResource Icon.Sun}"/>
-                <Button DockPanel.Dock="Right" Click="Shortcuts" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Keyboard}" FontSize="17" Margin="2,0,5,0" ToolTip="快捷键   F1"/>
+                <Button x:Name="HelpButton" DockPanel.Dock="Right" Click="Shortcuts" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Keyboard}" FontSize="17" Margin="2,0,5,0" ToolTip="快捷键   F1"/>
                 <Button x:Name="ReviewSizeButton" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowMenu"
-                        FontSize="15" Padding="6,0" AutomationProperties.Name="校对字号" Visibility="Collapsed">
+                        FontSize="15" Padding="6,0" AutomationProperties.Name="界面字体与校对字号">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="Aa"/>
                         <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Down}" Margin="3,0,0,0" FontSize="12"/>
                     </StackPanel>
                     <Button.ContextMenu>
                         <ContextMenu>
-                            <MenuItem Header="紧凑　14" Tag="14" IsCheckable="True" Click="ChooseReadingSize"/>
-                            <MenuItem Header="标准　16" Tag="16" IsCheckable="True" Click="ChooseReadingSize"/>
-                            <MenuItem Header="较大　18" Tag="18" IsCheckable="True" Click="ChooseReadingSize"/>
-                            <MenuItem Header="大字　20" Tag="20" IsCheckable="True" Click="ChooseReadingSize"/>
+                            <MenuItem x:Name="StudioType" Header="内置排版" InputGestureText="Inter" IsCheckable="True" Click="SelectTypeface"/>
+                            <MenuItem x:Name="WindowsType" Header="系统字体" IsCheckable="True" Click="SelectTypeface"/>
+                            <Separator/>
+                            <MenuItem Header="紧凑" InputGestureText="14" Tag="14" IsCheckable="True" Click="ChooseReadingSize"/>
+                            <MenuItem Header="标准" InputGestureText="16" Tag="16" IsCheckable="True" Click="ChooseReadingSize"/>
+                            <MenuItem Header="较大" InputGestureText="18" Tag="18" IsCheckable="True" Click="ChooseReadingSize"/>
+                            <MenuItem Header="大字" InputGestureText="20" Tag="20" IsCheckable="True" Click="ChooseReadingSize"/>
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>

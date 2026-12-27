@@ -14,6 +14,16 @@ public partial class App : Application
     internal static Typeface Face(string key) => new((FontFamily)Current.FindResource(key),
         FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
+    internal static Typeface Body { get; private set; } = null!;
+
+    internal static void ApplyFont(bool system)
+    {
+        var family = system ? SystemFonts.MessageFontFamily : (FontFamily)Current.FindResource("StudioFont");
+        if (family.Equals(Body?.FontFamily)) return;
+        Body = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        Current.Resources["Body"] = family;
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);

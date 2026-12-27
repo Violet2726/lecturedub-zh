@@ -298,6 +298,23 @@ public partial class MainWindow
         finally { following = false; }
     }
 
+    private void SelectTypeface(object sender, RoutedEventArgs e)
+    {
+        preferences = preferences with { SystemFont = sender == WindowsType };
+        App.ApplyFont(preferences.SystemFont);
+        LabelFont();
+        Track.InvalidateVisual();
+        RevealAfterLayout();
+    }
+
+    private void LabelFont()
+    {
+        WindowsType.IsChecked = preferences.SystemFont;
+        StudioType.IsChecked = !preferences.SystemFont;
+        WindowsType.InputGestureText = SystemFonts.MessageFontFamily.Source;
+        ReviewSizeButton.ToolTip = $"界面字体与校对字号   ·   {preferences.ReadingSize}    Ctrl + 滚轮调整，Ctrl + 0 还原";
+    }
+
     private void ChooseReadingSize(object sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { Tag: string tag } && int.TryParse(tag, out int size)) SetReadingSize(size);
@@ -315,9 +332,9 @@ public partial class MainWindow
         int size = Math.Clamp(requested, 14, 20);
         if (size % 2 != 0) size = 16;
         preferences = preferences with { ReadingSize = size };
-        foreach (MenuItem choice in ReviewSizeButton.ContextMenu!.Items)
-            choice.IsChecked = (string)choice.Tag == size.ToString();
-        ReviewSizeButton.ToolTip = $"校对字号 {size}    ·    Ctrl + 滚轮调整，Ctrl + 0 还原";
+        foreach (var choice in ReviewSizeButton.ContextMenu!.Items.OfType<MenuItem>())
+            if (choice.Tag is string tag) choice.IsChecked = tag == size.ToString();
+        LabelFont();
         Lines.FontSize = Chinese.FontSize = Spoken.FontSize = size;
         EnglishText.FontSize = Heard.FontSize = size - 2;
         Spoken.LineHeight = SentenceView.Leading(size);

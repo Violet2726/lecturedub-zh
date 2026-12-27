@@ -11,7 +11,6 @@ namespace LectureDub;
 // automation, keyboard navigation and scrolling stay with WPF's ListBoxItem.
 internal sealed class SentenceView : FrameworkElement
 {
-    private readonly Typeface body = App.Face("Body");
     private readonly Typeface mono = App.Face("Mono");
     private readonly List<(TextLine Line, Point Origin, string Text, int Start)> lines = [];
     private TextFormatter? formatter;
@@ -44,7 +43,8 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (e.Property == TextElement.FontSizeProperty || e.Property == TextElement.ForegroundProperty) ResetText();
+        if (e.Property == TextElement.FontSizeProperty || e.Property == TextElement.FontFamilyProperty ||
+            e.Property == TextElement.ForegroundProperty) ResetText();
     }
 
     private void ResetText()
@@ -92,7 +92,7 @@ internal sealed class SentenceView : FrameworkElement
     private void Format(string text, double size, Brush brush)
     {
         formatter ??= TextFormatter.Create(TextFormattingMode.Ideal);
-        var run = new Ink(body, size, brush) { PixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip };
+        var run = new Ink(App.Body, size, brush) { PixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip };
         var source = new Caption(text, run) { PixelsPerDip = run.PixelsPerDip };
         var paragraph = new Paragraph(run);
         for (int start = 0; start < text.Length;)
@@ -149,7 +149,7 @@ internal sealed class SentenceView : FrameworkElement
         {
             string key = row.Dirty ? "Info" : row.Reviewed ? "Success" :
                 row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
-            var label = Text(badge, body, 12, key);
+            var label = Text(badge, App.Body, 12, key);
             double x = numberX + number.Width + 7;
             var point = stacked || x + label.Width <= TextLeft - 2 ? new Point(x, badgeY - 1) : new Point(20, badgeY + 12);
             dc.DrawText(label, point);

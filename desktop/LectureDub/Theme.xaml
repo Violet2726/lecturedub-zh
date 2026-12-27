@@ -3,13 +3,13 @@
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="Icons.xaml"/>
     </ResourceDictionary.MergedDictionaries>
-    <FontFamily x:Key="Body">./Fonts/#Inter, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
+    <FontFamily x:Key="StudioFont">./Fonts/#Inter, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
     <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
     <FontFamily x:Key="Symbol">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
     <Style x:Key="WindowStyle" TargetType="Window">
         <Setter Property="Background" Value="{DynamicResource Background}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-        <Setter Property="FontFamily" Value="{StaticResource Body}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
@@ -36,7 +36,7 @@
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="FontFamily" Value="{StaticResource Body}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
         <Setter Property="FontWeight" Value="Medium"/>
         <Setter Property="Padding" Value="14,6"/>
         <Setter Property="MinHeight" Value="34"/>
@@ -236,7 +236,7 @@
     </Style>
     <Style TargetType="ToolTip">
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
-        <Setter Property="FontFamily" Value="{StaticResource Body}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
         <Setter Property="Background" Value="{DynamicResource Panel}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>

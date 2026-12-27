@@ -66,8 +66,12 @@ static partial class Program
         Accept(dialog);
         Require(dialog.IsVisible && chinese.Text == path && english.Text.StartsWith('"'),
             "wrong subtitle type stays editable without losing the other field");
+        var clear = Controls<Button>(dialog).Single(b => b.ToolTip?.ToString() == "清空中文定稿");
+        await Capture(dialog, output, "input-error");
+        Click(clear);
+        Require(chinese.Text.Length == 0 && english.Text.StartsWith('"'), "clear just one optional path");
         chinese.Text = Path.Combine(job, "zh.srt");
-        Click(Controls<Button>(dialog).Single(b => b.Content is string name && name.Contains("更多设置")));
+        Click(Controls<Button>(dialog).Single(b => AutomationProperties.GetName(b) == "更多设置"));
         var dry = Controls<CheckBox>(dialog).Single(c => c.Content?.ToString()?.Contains("纯干声") == true);
         dry.Focus();
         dry.IsChecked = true;
@@ -167,6 +171,38 @@ static partial class Program
         Require(archived.Length == 1 && File.ReadAllText(archived[0]).Contains(pending), "conflicting draft preserved independently");
         win.Projects.SelectedItem = win.Projects.Items.Cast<Project>().Single(item => item.Output == completed.Output);
         await Wait(() => win.Projects.IsEnabled && win.ExportButton.IsEnabled, "return to finished job");
+        async Task Inspect(Button button, string title, string name)
+        {
+            _ = win.Dispatcher.InvokeAsync(() => Click(button));
+            var panel = await Panel(title);
+            await Capture(panel, output, name);
+            panel.MaxHeight = 425;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            var submit = Controls<Button>(panel).First(b => b.IsDefault);
+            Require(submit.TranslatePoint(new Point(0, submit.ActualHeight), panel).Y <= panel.ActualHeight,
+                "footer remains visible at reduced height " + title);
+            panel.Close();
+            await Wait(() => win.Projects.IsEnabled, "closed " + title);
+        }
+        foreach (var (button, name) in new[] { (win.TaskButton, "task-menu"), (win.ModeButton, "mode-menu") })
+        {
+            Click(button);
+            var menu = button.ContextMenu!;
+            await Wait(() => menu.IsOpen && menu.ActualWidth > 0, name);
+            await Capture(menu, output, name);
+            menu.IsOpen = false;
+        }
+        await Inspect(win.DetailsButton, "任务详情", "details");
+        await Inspect(win.HelpButton, "键盘操作", "shortcuts");
+        win.Lines.SelectedIndex = Array.FindIndex(original.Lines, line => line.Sources.Length > 0);
+        await Inspect(win.EnglishEdit, "修订英文原稿", "english");
+        win.VoiceTab.IsChecked = true;
+        await Inspect(win.ReadingButton, "第 ", "reading");
+        win.TextTab.IsChecked = true;
+        Click(win.AppearanceButton);
+        await Inspect(win.SettingsButton, "生成设置", "settings-light");
+        Click(win.AppearanceButton);
+        Require(win.ExportButton.IsEnabled && !win.SaveButton.IsEnabled, "inspecting dialogs left the edition intact");
         async Task ToggleTrack()
         {
             _ = win.Dispatcher.InvokeAsync(() => Click(win.SettingsButton));
