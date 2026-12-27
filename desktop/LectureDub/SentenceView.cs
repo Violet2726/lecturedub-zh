@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Windows.Controls.Primitives;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Documents;
@@ -15,7 +16,7 @@ internal sealed class SentenceView : FrameworkElement
     private readonly List<(TextLine Line, Point Origin, string Text, int Start)> lines = [];
     private double width, height;
     private bool stacked;
-    private double TextLeft => stacked ? 20 : 100;
+    private double TextLeft => stacked ? 21 : 80;
 
     public SentenceView()
     {
@@ -39,6 +40,7 @@ internal sealed class SentenceView : FrameworkElement
         base.OnPropertyChanged(e);
         if (e.Property == TextElement.FontSizeProperty || e.Property == TextElement.FontFamilyProperty ||
             e.Property == TextElement.ForegroundProperty) ResetText();
+        else if (e.Property == Selector.IsSelectedProperty) InvalidateVisual();
     }
 
     private void ResetText()
@@ -72,15 +74,17 @@ internal sealed class SentenceView : FrameworkElement
             width = available.Width;
             double size = TextElement.GetFontSize(this);
             // Stack the time and number above the text if fewer than 17 ideographs would fit.
-            stacked = width - 118 < 17 * size;
-            height = stacked ? 31 : 11;
-            Format(row.English, size - 2, Color("Sub"));
-            height += 4;
+            stacked = width - 98 < 17 * size;
+            height = stacked ? 32 : 13;
+            Format(row.English, size - 2, Color("SourceInk"));
+            height += 5;
             Format(row.Chinese, size, Color("Text"));
             // An empty translation still needs room for its timestamp and review status.
-            height = Math.Max(Math.Ceiling(height) + 12, stacked ? 48 : Leading(size - 2) + 48);
+            height = Math.Max(Math.Ceiling(height) + 13, stacked ? 48 : 64);
         }
-        return new Size(width, height);
+        // This item wraps to its viewport. Reporting a preferred width makes
+        // VirtualizingStackPanel retain the widest recycled row after a resize.
+        return new Size(0, height);
     }
 
     private void Format(string text, double size, Brush brush)
@@ -134,18 +138,29 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row) return;
-        dc.DrawText(Text(row.Time, mono, 13, "Muted"), new Point(20, stacked ? 9 : 14));
-        var number = Text("#" + row.Number, mono, 12, "Muted");
-        double numberX = stacked ? 102 : 20, badgeY = stacked ? 10 : 18 + Leading(TextElement.GetFontSize(this) - 2);
-        dc.DrawText(number, new Point(numberX, badgeY));
-        if (row.Badge is { Length: > 0 } badge)
+        string tint = Selector.GetIsSelected(this) ? "Accent" : "Muted";
+        var time = Text(row.Time, mono, 11.5, tint);
+        var number = Text(row.Number, mono, 12.5, tint);
+        double center = 44;
+        double labelY = 13 + Leading(TextElement.GetFontSize(this) - 2) + 8;
+        string badge = row.Badge;
+        if (stacked)
+        {
+            dc.DrawText(number, new Point(21, 10));
+            dc.DrawText(time, new Point(21 + number.Width + 12, 11));
+        }
+        else
+        {
+            dc.DrawText(number, new Point(center - number.Width / 2, badge.Length == 0 ? 16 : 10));
+            dc.DrawText(time, new Point(center - time.Width / 2, badge.Length == 0 ? labelY : 27));
+        }
+        if (badge.Length > 0)
         {
             string key = row.Dirty ? "Info" : row.Reviewed ? "Success" :
                 row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
-            var label = Text(badge, App.Body, 12, key);
-            double x = numberX + number.Width + 7;
-            var point = stacked || x + label.Width <= TextLeft - 2 ? new Point(x, badgeY - 1) : new Point(20, badgeY + 12);
-            dc.DrawText(label, point);
+            var label = Text(badge, App.Body, 11.5, key);
+            dc.DrawText(label, stacked ? new Point(21 + number.Width + time.Width + 25, 9) :
+                new Point(center - label.Width / 2, 42));
         }
         // A hit can span a soft wrap. Locate it once, then ask each participating
         // line for the exact glyph bounds without changing kerning or line breaks.

@@ -22,7 +22,6 @@ public partial class MainWindow
         ExitPreview.Visibility = ShowIf(expanded);
         LayoutPreview();
         // Keep the same native video window and the user's splitter positions.
-        Grid.SetColumn(ViewingPane, expanded ? 0 : 2);
         Grid.SetColumnSpan(ViewingPane, expanded ? 3 : 1);
         ExpandButton.Content = FindResource(expanded ? "Icon.Shrink" : "Icon.Expand");
         ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";
@@ -44,7 +43,8 @@ public partial class MainWindow
         PendingArt.Visibility = ShowIf(!hasLines);
         TranscriptWidth.MaxWidth = hasLines ? double.PositiveInfinity : 376;
         TranscriptSplit.Visibility = EditorPanel.Visibility = EditorSplit.Visibility = ShowIf(hasLines && !expanded);
-        Grid.SetRowSpan(VideoPanel, hasLines && !expanded ? 1 : 3);
+        History.Visibility = ShowIf(hasLines && !expanded);
+        TaskButton.Visibility = ShowIf(!expanded);
         UpdateViewingPane();
     }
 

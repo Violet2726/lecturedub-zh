@@ -51,7 +51,10 @@ internal sealed class Timeline : FrameworkElement
         }
     }
     private double OverviewTop => ActualHeight - 13;
-    private double DefaultSpan => Math.Min(length, 36000);
+    // Start with enough width to read an ordinary phrase and enough context
+    // to locate the neighbouring ones. Once the user zooms, keep their scale.
+    private double DefaultSpan => Math.Min(length, Math.Clamp(ActualWidth / 44 * 1000, 9000, 36000));
+    private bool initialScale;
     private int TimeAt(double x) => (int)Math.Clamp(Math.Round(left + visible * x / Math.Max(1, ActualWidth)), 0, length);
     private double X(double ms) => (ms - left) * ActualWidth / visible;
 
@@ -65,7 +68,15 @@ internal sealed class Timeline : FrameworkElement
         length = duration;
         wave = samples ?? [];
         left = position = 0;
+        initialScale = true;
         Window(DefaultSpan, 0);
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo info)
+    {
+        base.OnRenderSizeChanged(info);
+        if (initialScale && info.WidthChanged && length > 0)
+            Window(DefaultSpan, position - DefaultSpan * .42);
     }
 
     private void Window(double span, double origin)
@@ -94,6 +105,7 @@ internal sealed class Timeline : FrameworkElement
 
     public void FocusSelection()
     {
+        initialScale = false;
         if (selected == null) { Window(DefaultSpan, position - DefaultSpan * .35); return; }
         var cue = selected.Value;
         double span = Math.Max(5000, (cue.End - cue.Start) * 2.4);
@@ -103,6 +115,7 @@ internal sealed class Timeline : FrameworkElement
     public void Zoom(double factor, double? at = null)
     {
         if (length == 0 || factor <= 0) return;
+        initialScale = false;
         double pivot = at ?? Math.Clamp(position, left, left + visible);
         double span = Math.Clamp(visible / factor, Math.Min(2000, length), length);
         Window(span, pivot - (pivot - left) * span / visible);
@@ -111,6 +124,7 @@ internal sealed class Timeline : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         if (IsMouseCaptured || length == 0) return;
+        initialScale = false;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
             Window(visible, left - Math.Sign(e.Delta) * visible * .24);
         else Zoom(e.Delta > 0 ? 1.5 : 1 / 1.5, TimeAt(e.GetPosition(this).X));
@@ -135,6 +149,7 @@ internal sealed class Timeline : FrameworkElement
         var p = e.GetPosition(this);
         gesture = Hit(p);
         if (!CaptureMouse()) { gesture = Gesture.None; return; }
+        initialScale = false;
         ScrubStarted?.Invoke();
         grabOffset = gesture switch
         {
@@ -228,7 +243,7 @@ internal sealed class Timeline : FrameworkElement
 
     private FormattedText Text(string value, Brush color, bool mono = true) =>
         new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? clockFace : App.Body,
-            mono ? 12 : 13, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            mono ? 11.5 : 12.5, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     private void PaintCursor()
     {
@@ -238,9 +253,9 @@ internal sealed class Timeline : FrameworkElement
         int ms = gesture == Gesture.None ? position : tentative;
         double x = Align(X(ms));
         var head = Ink("Playhead");
-        dc.PushTransform(new TranslateTransform(x, 12));
+        dc.PushTransform(new TranslateTransform(x, 16));
         var start = new Point(0, 4);
-        var end = new Point(0, OverviewTop - 14);
+        var end = new Point(0, OverviewTop - 22);
         dc.DrawLine(new Pen(Ink("Rail"), 3), start, end);
         dc.DrawLine(new Pen(head, 1.5), start, end);
         dc.DrawGeometry(head, null, Needle);
@@ -261,11 +276,12 @@ internal sealed class Timeline : FrameworkElement
             double at = action == Gesture.Overview ? w * ms / length : Align(X(ms));
             if (preview && action != Gesture.Overview)
                 dc.DrawLine(new Pen(Ink("Muted"), 1), new Point(at, 18), new Point(at, OverviewTop - 3));
-            var label = Text(Format.Clock(ms, true), preview ? Ink("Text") : Brushes.White);
+            string prefix = action == Gesture.Start ? "入点  " : action == Gesture.End ? "出点  " : "";
+            var label = Text(prefix + Format.Clock(ms, true), preview ? Ink("Text") : Brushes.White);
             double offset = Align(Math.Clamp(at - label.Width / 2, 6, Math.Max(6, w - label.Width - 6)));
             dc.DrawRoundedRectangle(Ink(preview ? "Raised" : "Brand"), null,
-                new Rect(offset - 6, 0, label.Width + 12, 18), 4, 4);
-            dc.DrawText(label, new Point(offset, 1));
+                new Rect(offset - 6, 0, label.Width + 12, 21), 5, 5);
+            dc.DrawText(label, new Point(offset, 3));
         }
         if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(Ink("Focus"), 1), new Rect(.5, .5, w - 1, h - 1));
     }
@@ -277,62 +293,69 @@ internal sealed class Timeline : FrameworkElement
         PaintCursor();
         double w = ActualWidth, h = ActualHeight;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
-        if (w < 12 || h < 38 || visible <= 0) return;
+        if (w < 12 || h < 72 || visible <= 0) return;
         var hair = new Pen(Ink("Edge"), 1);
         var labelInk = Ink("Muted");
-        var selectedInk = Ink("ActiveLine");
+        var selectedInk = Ink("Signal");
         double step = new[] { 250, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, 3600000 }
-            .FirstOrDefault(s => s * w / visible >= 95, 3600000);
+            .FirstOrDefault(s => s * w / visible >= (s < 1000 ? 97 : 74), 3600000);
         for (double t = Math.Floor(left / step) * step; t <= left + visible; t += step)
         {
             double x = X(t);
             var label = Text(Format.Clock((int)t, step < 1000), labelInk);
-            if (x >= 0 && x + label.Width < w) dc.DrawText(label, new Point(Align(x + 1), 0));
-            for (int j = 0; j < 5; j++)
+            if (x >= 0 && x + label.Width / 2 < w)
+                dc.DrawText(label, new Point(Align(Math.Max(0, x - label.Width / 2)), 0));
+            for (int j = 0; j < 10; j++)
             {
-                double tick = X(t + step * j / 5);
-                dc.DrawLine(hair, new Point(tick, j == 0 ? 14 : 17), new Point(tick, 20));
+                double tick = Align(X(t + step * j / 10));
+                dc.DrawLine(j == 0 ? new Pen(labelInk, 1) : hair,
+                    new Point(tick, j == 0 ? 17 : j == 5 ? 19 : 21), new Point(tick, 23));
             }
         }
-        double bottom = OverviewTop - 4;
-        double band = h >= 81 ? 25 : 5;
-        double mid = (20 + bottom - band) / 2;
+        double bottom = OverviewTop - 12;
+        double band = h >= 94 ? 28 : 5;
+        double mid = (25 + bottom - band - 6) / 2;
         double a = selected == null ? -1 : X(selected.Value.Start), b = selected == null ? -1 : X(selected.Value.End);
-        if (b > a) dc.DrawRectangle(Ink("Selection"), null, new Rect(a, 20, b - a, Math.Max(0, bottom - 20)));
+        if (b > a) dc.DrawRoundedRectangle(Ink("SignalBed"), null,
+            new Rect(a, 25, b - a, Math.Max(0, bottom - band - 31)), 3, 3);
         dc.DrawLine(hair, new Point(0, mid), new Point(w, mid));
         var bars = new StreamGeometry();
         var chosen = new StreamGeometry();
+        // Integral device-pixel columns keep troughs evenly spaced at fractional DPI.
+        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        double spacing = Math.Max(2, Math.Round(1.8 * dpi)) / dpi;
+        double stroke = spacing - 1 / dpi;
         using (var all = bars.Open())
         using (var current = chosen.Open())
         {
-            for (int x = 0; wave.Length > 0 && x < w; x += 3)
+            for (double x = stroke / 2; wave.Length > 0 && x < w; x += spacing)
             {
-                int first = Math.Clamp((int)(TimeAt(x) * (double)wave.Length / length), 0, wave.Length - 1);
-                int last = Math.Clamp((int)(TimeAt(x + 3) * (double)wave.Length / length), first + 1, wave.Length);
+                int first = Math.Clamp((int)(TimeAt(x - spacing / 2) * (double)wave.Length / length), 0, wave.Length - 1);
+                int last = Math.Clamp((int)(TimeAt(x + spacing / 2) * (double)wave.Length / length), first + 1, wave.Length);
                 int sum = 0;
                 for (int j = first; j < last; j++) sum += wave[j];
-                double size = Math.Max(.7, (bottom - band - 22) * .5 * sum / (255.0 * (last - first)));
+                double size = Math.Max(.42, (bottom - band - 35) * .5 * sum / (255.0 * (last - first)));
                 var path = x >= a && x < b ? current : all;
                 path.BeginFigure(new Point(x, mid - size), false, false);
                 path.LineTo(new Point(x, mid + size), true, false);
             }
         }
-        dc.DrawGeometry(null, new Pen(Ink("Wave"), 1.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, bars);
-        dc.DrawGeometry(null, new Pen(selectedInk, 2) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, chosen);
+        dc.DrawGeometry(null, new Pen(Ink("Wave"), stroke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, bars);
+        dc.DrawGeometry(null, new Pen(selectedInk, stroke) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, chosen);
         var clip = Ink("Clip");
         var cueText = Ink("Sub");
         var risk = Ink("Amber");
         var pending = Ink("Info");
         var brand = Ink("Brand");
-        dc.DrawRoundedRectangle(Ink("Raised"), null, new Rect(0, h - 9, w, 6), 3, 3);
-        dc.DrawRoundedRectangle(Ink("Wave"), null, new Rect(w * left / length, h - 10, Math.Max(4, w * visible / length), 8), 3, 3);
+        dc.DrawRoundedRectangle(Ink("Raised"), null, new Rect(0, h - 8, w, 5), 3, 3);
+        dc.DrawRoundedRectangle(Ink("InputEdge"), null, new Rect(w * left / length, h - 9, Math.Max(4, w * visible / length), 7), 3, 3);
         foreach (var row in rows)
         {
             int start = row.Value.Start, end = row.Value.End;
             Brush? mark = row.Dirty ? pending : row.NeedsReview ? risk : null;
             if (row == selected || mark != null)
-                dc.DrawRectangle(row == selected ? selectedInk : mark, null,
-                    new Rect(w * start / length, h - 10, Math.Max(2, w * (end - start) / length), 8));
+                dc.DrawRectangle(row == selected ? Ink("ActiveLine") : mark, null,
+                    new Rect(w * start / length, h - 9, Math.Max(2, w * (end - start) / length), 7));
 
             double x = Math.Max(0, X(start)), right = Math.Min(w, X(end));
             if (right <= x) continue;
@@ -346,8 +369,8 @@ internal sealed class Timeline : FrameworkElement
                 dc.DrawEllipse(mark, null, new Point(x + 8, bottom - band / 2), 2.5, 2.5);
                 inset += 8;
             }
-            if (width < inset + 28) continue;
-            var label = Text(width < 80 ? row.Number : $"{row.Index}   {row.Chinese}",
+            if (width < inset + 22) continue;
+            var label = Text(width < 86 ? row.Number : $"{row.Index}  {row.Chinese}",
                 row == selected ? Brushes.White : cueText, false);
             label.MaxTextWidth = width - inset - 5;
             label.MaxLineCount = 1;
@@ -359,9 +382,9 @@ internal sealed class Timeline : FrameworkElement
             foreach (double x in new[] { a, b })
                 if (x >= 0 && x <= w)
                 {
-                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(Align(x) - 1, 20, 2, bottom - 20), 2, 2);
-                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(Align(x) - 4, mid - 8, 8, 16), 3, 3);
-                    dc.DrawRectangle(Ink("Panel"), null, new Rect(Align(x) - 1, mid - 4, 2, 8));
+                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(Align(x) - 1, 25, 2, bottom - band - 31), 2, 2);
+                    dc.DrawRoundedRectangle(selectedInk, null, new Rect(Align(x) - 3.5, mid - 10, 7, 20), 3, 3);
+                    dc.DrawRectangle(Ink("Panel"), null, new Rect(Align(x) - .8, mid - 5, 1.6, 10));
                 }
     }
 }

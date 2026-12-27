@@ -8,15 +8,15 @@
     <FontFamily x:Key="Symbol">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
     <!-- Video controls stay on a neutral dark surface in both appearances. -->
     <SolidColorBrush x:Key="ScreenBlack" Color="#090A0E"/>
-    <SolidColorBrush x:Key="Player" Color="#161820"/>
-    <SolidColorBrush x:Key="PlayerTray" Color="#0D0F16"/>
-    <SolidColorBrush x:Key="PlayerRaised" Color="#2D3140"/>
-    <SolidColorBrush x:Key="PlayerActive" Color="#464665"/>
+    <SolidColorBrush x:Key="Player" Color="#101116"/>
+    <SolidColorBrush x:Key="PlayerTray" Color="#22232B"/>
+    <SolidColorBrush x:Key="PlayerRaised" Color="#30313C"/>
+    <SolidColorBrush x:Key="PlayerActive" Color="#444451"/>
     <SolidColorBrush x:Key="PlayerText" Color="#F2F3FA"/>
     <SolidColorBrush x:Key="PlayerSub" Color="#C4C8D7"/>
-    <SolidColorBrush x:Key="PlayerAccent" Color="#BCBAFF"/>
-    <SolidColorBrush x:Key="PlayerTrack" Color="#555B6C"/>
-    <CornerRadius x:Key="ControlCorner">6</CornerRadius>
+    <SolidColorBrush x:Key="PlayerAccent" Color="#C1B6FD"/>
+    <SolidColorBrush x:Key="PlayerTrack" Color="#494A57"/>
+    <CornerRadius x:Key="ControlCorner">7</CornerRadius>
     <CornerRadius x:Key="PanelCorner">9</CornerRadius>
     <Style x:Key="ActionFocus" TargetType="Control">
         <Setter Property="Template">
@@ -48,8 +48,8 @@
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style x:Key="Keycap" TargetType="TextBlock" BasedOn="{StaticResource Small}">
-        <Setter Property="FontSize" Value="12"/>
         <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="FontSize" Value="11.5"/>
         <Setter Property="Padding" Value="5,1"/>
     </Style>
     <SolidColorBrush x:Key="Hot" Color="#1D9192BE"/>
@@ -104,6 +104,16 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
             </Trigger>
         </Style.Triggers>
+    </Style>
+    <Style x:Key="Delivery" TargetType="Button" BasedOn="{StaticResource Primary}">
+        <Setter Property="Background" Value="{DynamicResource Command}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Command}"/>
+        <Setter Property="Foreground" Value="{DynamicResource OnCommand}"/>
+    </Style>
+    <Style x:Key="Reviewed" TargetType="Button" BasedOn="{StaticResource Primary}">
+        <Setter Property="Background" Value="{DynamicResource Field}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Success}"/>
     </Style>
     <Style x:Key="Flat" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Background" Value="Transparent"/>
@@ -264,7 +274,7 @@
         </Setter>
     </Style>
     <Style TargetType="ScrollBar">
-        <Setter Property="Width" Value="9"/>
+        <Setter Property="Width" Value="11"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ScrollBar">
@@ -275,7 +285,7 @@
                                 <Thumb MinHeight="18">
                                     <Thumb.Template><ControlTemplate TargetType="Thumb">
                                         <Border Background="Transparent">
-                                            <Border x:Name="Handle" Width="5" CornerRadius="4" Background="{DynamicResource Muted}" Opacity="0.62"/>
+                                            <Border x:Name="Handle" Width="4" CornerRadius="4" Background="{DynamicResource Muted}" Opacity="0.50"/>
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
@@ -323,11 +333,11 @@
         <Setter Property="FontSize" Value="13"/>
     </Style>
     <Style x:Key="Stamp" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-        <Setter Property="MinHeight" Value="29"/>
-        <Setter Property="MinWidth" Value="94"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="MinWidth" Value="88"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="FontFamily" Value="{StaticResource Mono}"/>
-        <Setter Property="Padding" Value="5,2"/>
+        <Setter Property="Padding" Value="3,2"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
     </Style>
@@ -338,10 +348,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid Background="Transparent">
-                        <Border x:Name="Line" Margin="7,1,0,1" CornerRadius="{StaticResource ControlCorner}"/>
+                        <Border x:Name="Line" Margin="11,1,2,1" CornerRadius="{StaticResource ControlCorner}"/>
                         <ContentPresenter/>
-                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="7,10,0,10" CornerRadius="1.5"/>
-                        <Border x:Name="Focus" Margin="7,1,0,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1" IsHitTestVisible="False"/>
+                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="11,10,0,10" CornerRadius="1.5"/>
+                        <Border x:Name="Focus" Margin="11,1,2,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Line" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
@@ -438,8 +448,8 @@
     </Style>
     <Style x:Key="Play" TargetType="Button" BasedOn="{StaticResource Transport}">
         <Setter Property="ContentTemplate" Value="{StaticResource SolidIcon}"/>
-        <Setter Property="Width" Value="36"/>
-        <Setter Property="Height" Value="36"/>
+        <Setter Property="Width" Value="40"/>
+        <Setter Property="Height" Value="40"/>
         <Setter Property="Foreground" Value="{StaticResource Player}"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -484,13 +494,13 @@
         </Setter>
     </Style>
     <Style x:Key="Seek" TargetType="Slider">
-        <Setter Property="Height" Value="11"/>
+        <Setter Property="Height" Value="16"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
                     <Grid Background="Transparent">
-                        <Track x:Name="PART_Track" Height="11">
+                        <Track x:Name="PART_Track" Height="16">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Focusable="False">
                                     <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
@@ -527,5 +537,57 @@
         <Setter Property="Background" Value="{DynamicResource Edge}"/>
         <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
         <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style TargetType="MenuItem">
+        <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Padding" Value="10,7"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border x:Name="Item" Background="Transparent" CornerRadius="{StaticResource ControlCorner}" Padding="{TemplateBinding Padding}">
+                        <DockPanel>
+                            <ContentControl x:Name="Icon" Content="{TemplateBinding Icon}" Style="{StaticResource Glyph}" FontSize="16" Margin="0,0,10,0"/>
+                            <TextBlock DockPanel.Dock="Right" x:Name="Hint" Foreground="{DynamicResource Muted}" FontSize="12"
+                                FontWeight="Normal" Text="{TemplateBinding InputGestureText}" Margin="26,0,0,0" VerticalAlignment="Center"/>
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
+                        <Trigger Property="InputGestureText" Value=""><Setter TargetName="Hint" Property="Visibility" Value="Collapsed"/></Trigger>
+                        <Trigger Property="IsCheckable" Value="True"><Setter TargetName="Icon" Property="Visibility" Value="Hidden"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Icon" Property="Content" Value="{StaticResource Icon.Check}"/>
+                            <Setter TargetName="Icon" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                            <Setter Property="FontWeight" Value="Medium"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource Disabled}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+        <Setter Property="Template">
+            <Setter.Value><ControlTemplate TargetType="Separator">
+                <Border Height="1" Background="{DynamicResource Divider}" Margin="6,5"/>
+            </ControlTemplate></Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="ContextMenu" BasedOn="{StaticResource Typography}">
+        <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="MinWidth" Value="184"/>
+        <Setter Property="Template">
+            <Setter.Value><ControlTemplate TargetType="ContextMenu">
+                <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="{StaticResource PanelCorner}" Padding="5">
+                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                </Border>
+            </ControlTemplate></Setter.Value>
+        </Setter>
     </Style>
 </ResourceDictionary>

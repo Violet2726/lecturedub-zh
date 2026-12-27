@@ -151,9 +151,8 @@ public partial class MainWindow
         DurationText.Text = $"{(row.Value.End - row.Value.Start) / 1000.0:0.00} 秒";
         UndoLine.IsEnabled = row.Dirty;
         MarkText.Text = row.Reviewed ? "已核对" : "核对并继续";
-        MarkKey.Visibility = ShowIf(ViewingPane.ActualWidth >= 600 && !row.Reviewed);
-        MarkButton.SetResourceReference(ForegroundProperty, row.Reviewed ? "Success" : "Accent");
-        MarkButton.SetResourceReference(BackgroundProperty, row.Reviewed ? "Field" : "Selection");
+        MarkKey.Visibility = ShowIf(EditorPanel.ActualWidth >= 595 && !row.Reviewed);
+        MarkButton.Style = (Style)FindResource(row.Reviewed ? "Reviewed" : "Primary");
         MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记。Ctrl+Enter 继续到下一句" : "核对并跳到下一句   Ctrl+Enter";
         EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
             $"调速 {speed:0.00}×    ·    {(line.Take == 1 ? "重读" : "首读")}" : "校订译稿";
@@ -182,7 +181,7 @@ public partial class MainWindow
     private void UpdateEvidence()
     {
         bool flagged = EvidenceText.Text.Length > 0;
-        bool compact = EditorPanel.ActualHeight < 278;
+        bool compact = EditorPanel.ActualHeight < (EditorPanel.ActualWidth >= 614 ? 248 : 275);
         EvidenceBox.Visibility = ShowIf(TextTab.IsChecked == true && flagged && !compact);
         VoiceTab.Content = flagged && compact ? "复核 · 读稿" : "读稿与回听";
         VoiceTab.ToolTip = flagged ? EvidenceText.Text : "核对实际读法和回听结果";
@@ -225,6 +224,7 @@ public partial class MainWindow
     {
         anchorSelection = follow;
         FollowButton.Visibility = ShowIf(!follow);
+        LayoutCount();
     }
 
     private void ResumeFollow(object sender, RoutedEventArgs e)
@@ -290,6 +290,8 @@ public partial class MainWindow
         int flags = rows.Count(r => r.NeedsReview);
         TotalText.Text = rows.Count == 0 ? "" : rows.Count + " 句";
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
+        int modified = rows.Count(r => r.Modified);
+        EditTab.Content = modified > 0 && Transcript.ActualWidth >= 532 ? $"已修改 {modified}" : "已修改";
         NextReview.Visibility = ShowIf(flags > 0);
         SetReviewedCount();
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
@@ -323,7 +325,7 @@ public partial class MainWindow
                 _ when active?.Options.Chinese != null => "中文定稿已选好",
                 _ => "准备好翻译这段视频了"
             };
-            EmptyInfo.Text = active?.IsBusy == true ? "可在右侧预览原片，或切换任务继续校对。" :
+            EmptyInfo.Text = active?.IsBusy == true ? "可预览原片，或切换任务继续校对。" :
                 resume ? $"继续生成{goal}时，将复用已校验的片段。" :
                 busy ? "正在读取本地工作稿…" : active?.Options.Chinese != null ?
                 "载入已有字幕校对，或从右上角直接生成成片。" : "可以先校对译稿，或从右上角直接生成成片。";
@@ -440,51 +442,82 @@ public partial class MainWindow
 
     private void LayoutReading()
     {
-        // Reserve the time controls and two lines for translation before giving
-        // more height to the source. Only the text field scrolls while typing.
-        double height = EditorPanel.ActualHeight;
-        bool compact = height < 245;
-        EditorPanel.Padding = compact ? new Thickness(14, 3, 13, 6) : new Thickness(18, 8, 16, 12);
-        LayoutTranslation();
-        double available = height - (compact ? 137 : 154) - 2 * SentenceView.Leading(Chinese.FontSize)
-            - (EvidenceBox.Visibility == Visibility.Visible ? 31 : 0);
+        double height = EditorPanel.ActualHeight, width = EditorPanel.ActualWidth;
+        bool shortPane = height < 249, narrow = width < 452;
+        bool stack = width < 614;
+        double side = narrow ? 11 : width < 565 ? 15 : 20;
+        EditorPanel.Padding = new Thickness(side, shortPane ? 4 : 12, side, shortPane ? 6 : 14);
+        Grid.SetRow(TimeRow, stack ? 1 : 0);
+        TimeRow.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        InButton.Visibility = OutButton.Visibility = ShowIf(width >= 366);
+        DurationText.Visibility = ShowIf(width >= (stack ? 405 : 646));
+        MarkText.Visibility = ShowIf(width >= 397);
+        MarkKey.Visibility = ShowIf(width >= 595 && current?.Reviewed != true);
+        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 595);
+        Context.Content = width >= 465 ? "连听上下句" : "连听";
+        OriginalRow.Margin = new Thickness(12, shortPane ? 1 : 7, 8, 0);
+        OriginalRow.Padding = new Thickness(0, 0, 0, shortPane ? 1 : 6);
+        TextPanel.Margin = new Thickness(0, shortPane ? 3 : 10, 0, 0);
+        ReviewActions.Margin = new Thickness(0, shortPane ? 4 : 12, 0, 0);
+        // Keep two whole translation lines. Source and target share one writing
+        // surface, but the source must not push the target or the action bar out.
+        double available = height - (shortPane ? 98 : 142) - (stack ? 30 : 0)
+            - 2 * SentenceView.Leading(Chinese.FontSize) - (EvidenceBox.Visibility == Visibility.Visible ? 31 : 0);
         int lines = Math.Clamp((int)(available / EnglishText.LineHeight), 1, 6);
         EnglishText.MaxHeight = EnglishText.LineHeight * lines;
+        LayoutTranslation();
     }
 
     private void LayoutTranslation()
     {
         // Constrain the scrolling viewport to whole lines. An interpolated
         // splitter height otherwise leaves the next baseline partially visible.
-        double room = Chinese.ActualHeight - 2;
+        double room = Chinese.ActualHeight;
         double line = TextBlock.GetLineHeight(Chinese);
         if (room <= 0 || !double.IsFinite(line)) return;
         double count = Math.Max(1, Math.Floor((room - 4) / line));
         double rest = Math.Max(0, room - count * line - 1);
         double top = Math.Min(8, Math.Floor(rest / 2));
-        Chinese.Padding = new Thickness(10, top, 10, rest - top);
+        Chinese.Padding = new Thickness(0, top, 8, rest - top);
     }
 
     private void SetReviewedCount()
     {
         int reviewed = rows.Count(r => r.Reviewed);
-        DoneTab.Content = Transcript.ActualWidth >= 480 ? $"已核对 {reviewed}/{rows.Count}" :
-            Transcript.ActualWidth >= 400 ? $"已核对 {reviewed}" : "已核对";
-        DoneTab.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
+        double part = rows.Count == 0 ? 0 : reviewed / (double)rows.Count;
+        ReviewedCount.Text = $"核对进度  {reviewed} / {rows.Count}";
+        DoneTab.ToolTip = Counts.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
+        // Dash lengths are in pen widths. The 15 DIP ring has a 2 DIP stroke.
+        CheckedArc.StrokeDashArray = new() { Math.PI * 6.5 * part, 21 };
+        CheckedArc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, part == 1 ? "Success" : "ActiveLine");
+        LayoutCount();
+    }
+
+    private void LayoutCount()
+    {
+        double room = Transcript.ActualWidth - (NextReview.IsVisible ? 92 : 0) - (FollowButton.IsVisible ? 136 : 0);
+        Counts.Visibility = ShowIf(room >= 516);
     }
 
     private void LayoutSearch()
     {
-        bool compact = Transcript.ActualWidth < 535 && Find.Text.Length > 0;
-        FindPlaceholder.Text = Transcript.ActualWidth >= 470 ? "查找双语稿或 #序号" : "查找";
-        NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 540);
-        FollowLabel.Visibility = ShowIf(Transcript.ActualWidth >= 596);
-        bool tight = Transcript.ActualWidth < 400;
-        double gap = tight ? 1 : 5;
+        double width = Transcript.ActualWidth;
+        bool tight = width < 438;
+        bool searching = Find.Text.Length > 0;
+        bool compact = width < 594 && searching;
+        int modified = rows.Count(r => r.Modified);
+        EditTab.Content = modified > 0 && width >= 532 ? $"已修改 {modified}" : "已修改";
+        FindPlaceholder.Text = width >= 540 ? "查找双语稿或 #序号" : "查找";
+        NextLabel.Visibility = ShowIf(width >= 558);
+        FollowLabel.Visibility = ShowIf(width >= 586);
+        double gap = tight ? 0 : width < 540 ? 3 : 8;
         AllTab.Padding = ReviewTab.Padding = EditTab.Padding = DoneTab.Padding = new Thickness(tight ? 4 : 7, 3, tight ? 4 : 7, 3);
         AllTab.Margin = ReviewTab.Margin = EditTab.Margin = new Thickness(0, 0, gap, 0);
         TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
-        FindBox.Margin = new Thickness(compact ? 0 : 18, 0, 0, 0);
+        ReviewSizeButton.Visibility = ShowIf(!compact);
+        FindBox.Margin = new Thickness(compact ? 0 : tight ? 9 : 18, 0, 0, 0);
+        TranscriptHeader.Padding = tight ? new Thickness(13, 10, 10, 0) : new Thickness(22, 16, 16, 0);
+        LayoutCount();
     }
 
     private void SearchChanged(object sender, TextChangedEventArgs e)

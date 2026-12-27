@@ -55,7 +55,10 @@ public partial class MainWindow : Window
         Projects.ItemsSource = projects;
         Transcript.SizeChanged += (_, _) => { LayoutSearch(); SetReviewedCount(); LayoutOverlay(); };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
+        WavePanel.SizeChanged += (_, _) => LayoutTrack();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
+        ProjectArea.SizeChanged += (_, e) => { if (e.HeightChanged) LayoutWave(); };
+        Banner.SizeChanged += (_, e) => { if (e.HeightChanged) LayoutWave(); };
         Chinese.SizeChanged += (_, _) => LayoutTranslation();
         PreviewMouseDown += (_, _) =>
         {
@@ -275,10 +278,10 @@ public partial class MainWindow : Window
         Dubbed.ToolTip = CanHear ? (document?.Stage == "align" ? "预听未混音的中文人声" : "切换到中文成片")
             : "生成配音预览或成片后可用";
         bool primary = !CanExport && Ready && !active.IsBusy && !active.NeedsRecovery;
-        GenerateGroup.Background = BrushAt(primary ? "Brand" : "Raised");
-        GenerateGroup.BorderBrush = BrushAt(primary ? "Brand" : "Edge");
-        ModeButton.Foreground = primary ? Brushes.White : BrushAt("Text");
-        ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
+        GenerateGroup.Background = BrushAt(primary ? "Command" : "Raised");
+        GenerateGroup.BorderBrush = BrushAt(primary ? "Command" : "Edge");
+        ModeButton.Foreground = BrushAt(primary ? "OnCommand" : "Text");
+        ExportButton.Style = (Style)FindResource(CanExport ? "Delivery" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
         PlayDub.ToolTip = CanHear ? "听本句配音   Ctrl+2" : Dirty || active.State == "edited" ?
             "保存校订并更新配音后可试听" : "生成配音预览或成片后可试听";
@@ -610,8 +613,8 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { ContextMenu: { } menu } button) return;
         menu.PlacementTarget = button;
-        menu.Placement = button == ReviewSizeButton ? PlacementMode.Top : PlacementMode.Bottom;
-        menu.VerticalOffset = button == ReviewSizeButton ? -6 : 5;
+        menu.Placement = PlacementMode.Bottom;
+        menu.VerticalOffset = 6;
         menu.IsOpen = true;
     }
 
@@ -624,7 +627,7 @@ public partial class MainWindow : Window
     private bool overlayOpen;
     // A docked library should leave room for the transcript gutter, about
     // 22 ideographs, and the previous/next buttons in the standard split.
-    private bool Narrow => ActualWidth - 276 < Math.Max(510 / .55, (118 + 22 * preferences.ReadingSize) / .45);
+    private bool Narrow => ActualWidth - 290 < Math.Max(540 / .55, (98 + 22 * preferences.ReadingSize) / .45);
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
     {
@@ -650,12 +653,14 @@ public partial class MainWindow : Window
         RailPanel.Visibility = ShowIf(show);
         if (!show && TaskFind.Text.Length > 0) TaskFind.Clear();
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
-        Transcript.IsEnabled = TranscriptSplit.IsEnabled = !overlayOpen;
+        Transcript.IsEnabled = EditorSplit.IsEnabled = TranscriptSplit.IsEnabled = !overlayOpen;
         CloseLibrary.Visibility = ShowIf(overlayOpen);
         if (overlayOpen) LayoutOverlay();
         else
         {
+            EditorPanel.IsEnabled = true;
             RailPanel.Margin = default;
+            RailPanel.HorizontalAlignment = HorizontalAlignment.Left;
             RailPanel.Width = width;
         }
         BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
@@ -667,8 +672,12 @@ public partial class MainWindow : Window
     private void LayoutOverlay()
     {
         if (!overlayOpen) return;
-        RailPanel.Width = Transcript.ActualWidth > 0 ? Transcript.ActualWidth + WorkPanes.Margin.Left : 300;
-        RailPanel.Margin = new Thickness(0, 0, 0, TimelineHeight.Height.Value);
+        // A WPF drawer must never cross the native video HWND.
+        RailPanel.HorizontalAlignment = HorizontalAlignment.Right;
+        RailPanel.Width = Transcript.ActualWidth > 0 ? Transcript.ActualWidth : 320;
+        bool stacked = Grid.GetColumn(EditorPanel) == 0;
+        EditorPanel.IsEnabled = stacked;
+        RailPanel.Margin = new Thickness(0, 0, 0, stacked ? Transcript.Margin.Bottom : 0);
     }
 
     private void DismissLibrary()
@@ -723,44 +732,50 @@ public partial class MainWindow : Window
 
     private void LayoutWave()
     {
-        double free = ActualHeight - (RunCard.Visibility == Visibility.Visible ? 50 : 0)
-            - (Banner.Visibility == Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
-        // Keep enough space for the ruler, a usable waveform and the overview together.
-        bool fits = !expanded && rows.Count > 0 && free >= 536;
-        bool visible = fits && (preferences.Timeline ?? free >= 605);
-        double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 133 : 162;
-        double panes = free - track - 85;
-        PreviewHeight.MinHeight = Math.Clamp(panes - 224, 110, 136);
-        InspectorHeight.MaxHeight = Math.Max(160, panes - PreviewHeight.MinHeight);
-        InspectorHeight.MinHeight = Math.Min(200, InspectorHeight.MaxHeight);
-        double standard = free < 655 ? 224 : free < 740 ? 232 : free < 875 ? 256 : 284;
+        // WorkPanes can report its previous minimum while the window is shrinking.
+        // Constrain the split to the space its parent actually has, before clipping.
+        double room = ProjectArea.ActualHeight - (Banner.IsVisible ? Banner.ActualHeight : 0);
+        if (room <= 0) return;
+        bool fits = !expanded && rows.Count > 0 && room >= 440;
+        // Short windows need the full reading column. Keep the controls under
+        // the monitor and a compact cue track at the foot of the transcript.
+        bool stacked = !expanded && rows.Count > 0 && room < 548;
+        bool visible = fits && (preferences.Timeline ?? !stacked);
+        PreviewHeight.MinHeight = Math.Clamp(room - 220, 132, 264);
+        InspectorHeight.MaxHeight = Math.Max(176, room - PreviewHeight.MinHeight - 1);
+        InspectorHeight.MinHeight = Math.Min(208, InspectorHeight.MaxHeight);
+        double standard = Math.Clamp(room * .33, 214, 306);
         InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
             InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
         WaveToggle.Visibility = ShowIf(!expanded && active != null && rows.Count > 0);
+        WaveToggle.SetResourceReference(ForegroundProperty, visible ? "Accent" : "Muted");
         WavePanel.Visibility = ShowIf(visible);
-        TimelineHeight.Height = new GridLength(track);
+        Grid.SetColumn(EditorPanel, stacked ? 0 : 2);
+        Grid.SetRowSpan(ViewingPane, stacked || visible ? 1 : 3);
+        Grid.SetRowSpan(Transcript, stacked || rows.Count == 0 ? 3 : 1);
+        Grid.SetColumn(EditorSplit, stacked || visible ? 0 : 2);
+        Grid.SetColumnSpan(EditorSplit, !stacked && visible ? 3 : 1);
+        Grid.SetColumn(WavePanel, stacked ? 2 : 0);
+        WavePanel.VerticalAlignment = stacked ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
+        WavePanel.Height = stacked ? 134 : double.NaN;
+        Transcript.Margin = new Thickness(0, 0, 0, stacked && visible ? WavePanel.Height : 0);
         LayoutOverlay();
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (RailWidth == null || TimelineHeight == null || EnglishText == null) return;
+        if (RailWidth == null || EnglishText == null) return;
         LayoutRail();
         bool tight = ActualWidth < 940;
-        WorkPanes.Margin = tight ? default : new Thickness(6, 0, 6, 0);
-        SplitGap.Width = new GridLength(tight ? 1 : 6);
         if (e.HeightChanged)
-        {
             WelcomeArt.Height = ActualHeight < 610 ? 82 : ActualHeight < 730 ? 115 : 154;
-            LayoutWave();
-        }
-        ImportLabel.Visibility = ShowIf(ActualWidth >= 1140);
+        ImportLabel.Visibility = ShowIf(ActualWidth >= 1130);
         LibraryLabel.Visibility = ShowIf(ActualWidth >= 950);
-        SaveLabel.Visibility = ShowIf(ActualWidth >= 1200);
-        ProjectStatus.Visibility = ShowIf(ActualWidth >= 1060);
-        MediaDetails.Visibility = ShowIf(ActualWidth >= 1290);
-        DeviceLabel.Visibility = ShowIf(!tight);
+        SaveLabel.Visibility = ShowIf(ActualWidth >= 1350);
+        ProjectFlag.Visibility = ShowIf(ActualWidth >= 1150);
+        MediaDetails.Visibility = ShowIf(ActualWidth >= 1260);
+        DeviceLabel.Visibility = ShowIf(ActualWidth >= 1200);
         DetailsLabel.Visibility = ShowIf(!tight);
         UpdateViewingPane();
     }
@@ -769,25 +784,36 @@ public partial class MainWindow : Window
     {
         if (Sound == null || ViewingPane == null) return;
         double width = ViewingPane.ActualWidth;
-        bool tight = width < 480;
+        double height = ViewingPane.ActualHeight;
+        bool tight = width < 490;
         bool hours = active?.Media.Duration >= 3600000;
-        Original.Padding = Dubbed.Padding = new Thickness(tight ? 4 : 10, 4, tight ? 4 : 10, 4);
-        bool stack = width < (hours ? 780 : 665);
-        ClockGroup.Orientation = stack ? Orientation.Vertical : Orientation.Horizontal;
-        ClockGroup.Margin = new Thickness(tight ? 2 : 9, 0, 0, 0);
-        PreviewInfo.Margin = new Thickness(stack ? 4 : 9, 0, 0, 0);
-        PlayTime.FontSize = hours && tight ? 11.5 : 13;
-        Sound.Visibility = ShowIf(width >= 584);
-        TotalTime.Visibility = ShowIf(width >= (hours ? 875 : 782));
-        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= (hours ? 560 : 508) && rows.Count > 0);
-        InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
-        DurationText.Visibility = ShowIf(width >= (hours ? 482 : 454));
-        TimeRow.Margin = new Thickness(width < 488 ? 0 : 41, 6, 0, 1);
-        MarkText.Visibility = ShowIf(width >= 440);
-        MarkKey.Visibility = ShowIf(width >= 600 && current?.Reviewed != true);
-        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 550);
-        TextTab.Content = width < 460 ? "译文" : "编辑译文";
-        Context.Content = width >= 430 ? "连听上下句" : "连听";
+        double inset = expanded ? 0 : tight || height < 290 ? 8 : width < 640 || height < 410 ? 14 : 20;
+        VideoPanel.Padding = new Thickness(inset, inset, inset, 0);
+        double bar = height < 310 ? 58 : height < 440 ? 70 : 84;
+        TransportHeight.Height = new GridLength(bar);
+        SeekBar.Margin = new Thickness(0, bar == 58 ? 0 : 7, 0, 0);
+        TransportBar.Margin = new Thickness(0, bar == 58 ? 13 : 21, 0, bar == 84 ? 9 : 3);
+        double available = width - inset * 2;
+        double segment = available < 408 ? 2 : tight ? 6 : 10;
+        Original.Padding = Dubbed.Padding = new Thickness(segment, 4, segment, 4);
+        ClockGroup.Orientation = available < (hours ? 900 : 804) ? Orientation.Vertical : Orientation.Horizontal;
+        ClockGroup.Margin = new Thickness(tight ? 1 : 11, 0, 0, 0);
+        PreviewInfo.Margin = new Thickness(ClockGroup.Orientation == Orientation.Vertical ? 4 : 10, 0, 0, 0);
+        PlayTime.FontSize = tight ? hours ? 11 : 12 : 14;
+        Sound.Visibility = ShowIf(available >= 586);
+        TotalTime.Visibility = ShowIf(available >= (hours ? 755 : 660));
+        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(available >= (hours ? 575 : 526) && rows.Count > 0);
+    }
+
+    private void LayoutTrack()
+    {
+        double width = WavePanel.ActualWidth;
+        bool shortTrack = WavePanel.ActualHeight < 186;
+        double side = width < 485 ? 10 : width < 620 ? 14 : 20;
+        WavePanel.Padding = new Thickness(side, shortTrack ? 0 : 10, side, shortTrack ? 0 : 12);
+        Track.Margin = new Thickness(0, shortTrack ? 0 : 8, 0, 0);
+        FocusCueLabel.Visibility = ShowIf(width >= 484);
+        WaveLegend.Visibility = ShowIf(width >= 585);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

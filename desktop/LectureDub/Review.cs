@@ -7,7 +7,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public string Number => Index.ToString("000");
     public string English => Original.English;
     public string Chinese => Value.Text;
-    public string Time => Format.Clock(Value.Start, Value.Start < 3600000);
+    public string Time => Format.Clock(Value.Start);
     public string TimeRange => $"{Format.Clock(Value.Start, true)} – {Format.Clock(Value.End, true)}";
     public bool Reviewed { get; private set; } = marked;
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");

@@ -323,6 +323,16 @@ static partial class Program
             return y >= -1 && end <= win.Lines.ActualHeight + 1;
         }
         Require(SelectionVisible(), "large selected sentence remains visible after shrinking");
+        void CheckWidth()
+        {
+            for (int i = 0; i < win.Lines.Items.Count; i++)
+            {
+                if (win.Lines.ItemContainerGenerator.ContainerFromIndex(i) is not ListBoxItem cell) continue;
+                Require(cell.ActualWidth <= win.Lines.ActualWidth + 1 && cell.ActualWidth >= win.Lines.ActualWidth - 20,
+                    "wrapped paragraph fits its viewport");
+            }
+        }
+        CheckWidth();
         Require(win.Chinese.ViewportHeight >= TextBlock.GetLineHeight(win.Chinese) * 2,
             "two whole translation lines at the minimum window size");
         await Picture("minimum");
@@ -353,6 +363,7 @@ static partial class Program
             win.Width = width;
             win.Height = height;
             await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            CheckWidth();
             await Picture($"width-{width}");
         }
         win.Find.Text = "the";
@@ -565,7 +576,7 @@ static partial class Program
         Click(win.FollowButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double startWidth = win.Transcript.ActualWidth, startHeight = win.EditorPanel.ActualHeight;
-        Press(win.TranscriptSplit, Key.Right);
+        Press(win.TranscriptSplit, Key.Left);
         Press(win.EditorSplit, Key.Up);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double widthSet = win.Transcript.ActualWidth, heightSet = win.EditorPanel.ActualHeight;
