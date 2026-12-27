@@ -38,7 +38,8 @@ static partial class Program
             if (args is ["--measure", var install, var root, var request])
                 return Measure.Execute(install, root, request).GetAwaiter().GetResult();
             bool bench = args is ["--workbench", _, _, _];
-            if (bench) args = args[1..];
+            bool workflow = args is ["--workflow", _, _, _];
+            if (bench || workflow) args = args[1..];
             if (args.Length != 3) throw new ArgumentException("Specify install folder, real job and output for layout captures.");
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources = new ResourceDictionary
@@ -50,7 +51,8 @@ static partial class Program
                 try
                 {
                     var store = new Workspace(Path.Combine(temp.Root,"preview"));
-                    if (bench) await Workbench(store,args[0],args[1],args[2]);
+                    if (workflow) await Workflow(store,args[0],args[1],args[2]);
+                    else if (bench) await Workbench(store,args[0],args[1],args[2]);
                     else await TestReview(store,args[0],args[1],args[2]);
                     app.Shutdown();
                 }
@@ -180,7 +182,7 @@ static partial class Program
         win.Show();
         await Wait(()=>win.WelcomeButton.IsEnabled,"initial environment check returned");
         await Capture(win.Frame,output,"welcome");
-        var import = new ProjectDialog([source], null) { Owner=win, ShowActivated=false };
+        var import = new ProjectDialog([source], media) { Owner=win, ShowActivated=false };
         import.Show();
         await Capture(import,output,"import");
         import.Close();

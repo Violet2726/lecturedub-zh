@@ -30,7 +30,7 @@ internal sealed class Timeline : FrameworkElement
     private ReviewRow? selected;
     private enum Gesture { None, Seek, Overview, Start, End }
     private Gesture gesture;
-    private int tentative;
+    private int tentative, grabOffset;
 
     public Timeline()
     {
@@ -145,6 +145,12 @@ internal sealed class Timeline : FrameworkElement
         gesture = Hit(p);
         if (!CaptureMouse()) { gesture=Gesture.None; return; }
         ScrubStarted?.Invoke();
+        grabOffset = gesture switch
+        {
+            Gesture.Start => selected!.Value.Start-TimeAt(p.X),
+            Gesture.End => selected!.Value.End-TimeAt(p.X),
+            _ => 0
+        };
         Drag(p);
         e.Handled=true;
     }
@@ -154,7 +160,7 @@ internal sealed class Timeline : FrameworkElement
         tentative = gesture == Gesture.Overview
             ? (int)Math.Round(length*Math.Clamp(p.X/Math.Max(1,ActualWidth),0,1)) : TimeAt(p.X);
         if (gesture is Gesture.Start or Gesture.End && selected != null)
-            tentative = ClampBoundary(rows,selected.Index-1,length,gesture==Gesture.Start,tentative);
+            tentative = ClampBoundary(rows,selected.Index-1,length,gesture==Gesture.Start,tentative+grabOffset);
         PaintCursor();
     }
 

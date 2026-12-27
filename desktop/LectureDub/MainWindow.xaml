@@ -1,10 +1,10 @@
 <Window x:Class="LectureDub.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:LectureDub"
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
-        Title="LectureDub ZH" Width="1540" Height="968" MinWidth="820" MinHeight="584"
+        Title="LectureDub ZH" Width="1540" Height="968" MinWidth="820" MinHeight="500"
         Style="{StaticResource WindowStyle}" WindowStartupLocation="CenterScreen" AllowDrop="True"
         Loaded="OnLoaded" Closing="OnClosing" Closed="OnClosed" SizeChanged="OnSizeChanged"
-        PreviewKeyDown="OnKeyDown" Drop="OnDrop" DragOver="OnDragOver">
+        PreviewKeyDown="OnKeyDown" Drop="OnDrop" DragOver="OnDragOver" DragLeave="OnDragLeave">
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="41" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
@@ -193,6 +193,7 @@
                         <Button Style="{StaticResource IconButton}" ToolTip="更多任务操作" Click="ShowMenu" Content="&#xE712;" Margin="5,0,0,0">
                             <Button.ContextMenu>
                                 <ContextMenu>
+                                    <MenuItem x:Name="LastDelivery" Header="打开上次交付" Click="RevealDelivery"/>
                                     <MenuItem Header="打开任务目录" Click="Reveal"/>
                                     <MenuItem Header="重新载入工作稿" Click="Reload"/>
                                     <MenuItem Header="重新定位原片" Click="Relink"/>
@@ -212,6 +213,7 @@
                 <Border Grid.Row="1" x:Name="Banner" Background="#3B3027" CornerRadius="7" Padding="11,5" Margin="0,0,0,10" Visibility="Collapsed">
                     <DockPanel>
                         <Button Style="{StaticResource IconButton}" Content="&#xE8BB;" DockPanel.Dock="Right" Click="Dismiss" ToolTip="关闭提示" Width="27" Height="26" MinHeight="26" FontSize="12"/>
+                        <Button DockPanel.Dock="Right" x:Name="RecoveryButton" Visibility="Collapsed" Click="Recover" Foreground="{StaticResource Amber}" Style="{StaticResource Quiet}" Margin="6,0"/>
                         <TextBlock x:Name="Warning" AutomationProperties.LiveSetting="Assertive" FontSize="13" Foreground="{StaticResource Amber}" TextWrapping="Wrap" MaxHeight="58" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </DockPanel>
                 </Border>
@@ -395,7 +397,7 @@
                         </Border>
                     </Grid>
                 </Grid>
-                <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,8,0,0" Padding="12,2,12,5">
+                <Border x:Name="WavePanel" Grid.Row="3" Style="{StaticResource Card}" Margin="0,8,0,0" Padding="12,2,12,5">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition/></Grid.RowDefinitions>
                         <DockPanel>
@@ -421,27 +423,66 @@
                 </Border>
             </Grid>
             <Grid Grid.Column="1" x:Name="Welcome">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="530">
-                    <Viewbox Width="320" Height="142" Margin="0,0,0,20">
-                        <Canvas Width="320" Height="142">
-                            <Path Data="M5 69 H315" Stroke="#2C4249" StrokeDashArray="2,3"/>
-                            <Path Stroke="#3A7B79" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                Data="M18 65V73 M26 62V76 M34 52V86 M42 59V79 M50 45V93 M58 54V84 M66 65V73 M74 49V89 M82 58V80 M238 58V80 M246 54V84 M254 44V94 M262 34V104 M270 54V84 M278 63V75 M286 58V80 M294 65V73 M302 64V74"/>
-                            <Rectangle Canvas.Left="97" Canvas.Top="26" RadiusX="12" RadiusY="12" Width="133" Height="96" Stroke="#42516A" Fill="#202736" RenderTransformOrigin="0.5,0.5"><Rectangle.RenderTransform><RotateTransform Angle="9"/></Rectangle.RenderTransform></Rectangle>
-                            <Rectangle Canvas.Left="90" Canvas.Top="24" RadiusX="12" RadiusY="12" Width="132" Height="96" Stroke="#578581" Fill="#1A3339"/>
-                            <Path Data="M148 48 L175 64 L148 80 Z" Fill="{StaticResource Accent}"/>
-                            <Path Data="M108 94 H204 M108 103 H164" Stroke="#70ABAA" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                            <Rectangle Canvas.Left="184" Canvas.Top="94" Width="50" Height="34" RadiusX="9" RadiusY="9" Fill="{StaticResource Violet}"/>
-                            <TextBlock Canvas.Left="191" Canvas.Top="99" Text="A  中" Foreground="#232337" FontSize="16" FontWeight="Bold"/>
-                        </Canvas>
-                    </Viewbox>
-                    <TextBlock x:Name="WelcomeTitle" Text="开始一段新配音" HorizontalAlignment="Center" FontSize="26" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="WelcomeInfo" Margin="5,12,5,22" HorizontalAlignment="Center" TextAlignment="Center" Foreground="{StaticResource Sub}" FontSize="15"
-                        TextWrapping="Wrap" LineHeight="26" Text="拖入英文讲解视频，自动生成普通话配音和双语字幕。"/>
-                    <Button IsEnabled="False" x:Name="WelcomeButton" Content="选择视频" Style="{StaticResource Primary}" Click="WelcomeClick" Height="41" HorizontalAlignment="Center" MinWidth="146" FontSize="15"/>
-                    <TextBlock x:Name="WelcomeFoot" Style="{StaticResource Small}" Margin="0,20,0,0" TextAlignment="Center" Text="MP4   ·   MKV   ·   MOV   ·   WebM    /    全程本地处理"/>
+                <Grid.Background>
+                    <RadialGradientBrush Center="0.48,0.42" RadiusX="0.68" RadiusY="0.73">
+                        <GradientStop Color="#18282C" Offset="0"/>
+                        <GradientStop Color="#101319" Offset="1"/>
+                    </RadialGradientBrush>
+                </Grid.Background>
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="746" Margin="20">
+                    <Border x:Name="DropZone" CornerRadius="18" BorderThickness="1" BorderBrush="#344149" MinWidth="620" Padding="52,30,52,32">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#1B262F" Offset="0"/>
+                                <GradientStop Color="#171D26" Offset="0.55"/>
+                                <GradientStop Color="#1A202C" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <StackPanel>
+                            <Viewbox Width="424" Height="130" Margin="0,0,0,16">
+                                <Canvas Width="424" Height="130">
+                                    <Path Data="M2 64 H422" Stroke="#415061" StrokeDashArray="2,4"/>
+                                    <Path Stroke="#458A82" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                        Data="M20 60V68 M28 55V73 M36 48V80 M44 57V71 M52 38V90 M60 50V78 M68 60V68 M76 55V73 M84 40V88 M92 46V82 M100 57V71 M108 52V76 M116 61V67"/>
+                                    <Path Stroke="#887DBF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                        Data="M308 60V68 M316 49V79 M324 55V73 M332 44V84 M340 35V93 M348 42V86 M356 57V71 M364 55V73 M372 48V80 M380 56V72 M388 59V69 M396 53V75 M404 61V67"/>
+                                    <Rectangle Canvas.Left="139" Canvas.Top="11" Width="154" Height="103" RadiusX="12" RadiusY="12" Stroke="#575B82" Fill="#252A40" RenderTransformOrigin=".5,.5">
+                                        <Rectangle.RenderTransform><RotateTransform Angle="6"/></Rectangle.RenderTransform>
+                                    </Rectangle>
+                                    <Rectangle Canvas.Left="127" Canvas.Top="15" RadiusX="12" RadiusY="12" Width="162" Height="102" Stroke="#4F8585" Fill="#1C383C"/>
+                                    <Path Data="M127,39 H289" Stroke="#31575A"/>
+                                    <Path Stroke="#67E3C2" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M142 27 H143 M151 27 H152 M160 27 H161"/>
+                                    <Path Data="M199 50 Q199 47 202 49 L225 63 Q228 65 225 67 L202 81 Q199 83 199 80 Z" Fill="{StaticResource Accent}"/>
+                                    <Path Data="M145 94 H250 M145 104 H226" Stroke="#75A2A4" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    <Rectangle Canvas.Left="245" Canvas.Top="84" Width="61" Height="37" RadiusX="9" RadiusY="9" Fill="{StaticResource Violet}"/>
+                                    <TextBlock Canvas.Left="255" Canvas.Top="91" Text="A   中" Foreground="#24203C" FontWeight="Bold" FontSize="16"/>
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock x:Name="WelcomeTitle" Text="正在打开工作站" HorizontalAlignment="Center" FontSize="26" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="WelcomeInfo" Margin="0,12,0,22" TextAlignment="Center" Foreground="{StaticResource Sub}"
+                                FontSize="15" TextWrapping="Wrap" LineHeight="25" Text="检查本地引擎和上次的任务…"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button IsEnabled="False" x:Name="WelcomeButton" Content="正在检查" Style="{StaticResource Primary}" Click="WelcomeClick" Height="40" MinWidth="150" FontSize="15"/>
+                                <Button x:Name="WelcomeOpen" Click="Attach" Height="40" MinWidth="136" Margin="12,0,0,0" ToolTip="选择包含 job.json 的已有工作目录">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE838;" Style="{StaticResource Glyph}" Margin="0,0,8,0"/>
+                                        <TextBlock Text="打开已有任务"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <TextBlock x:Name="WelcomeFoot" Style="{StaticResource Small}" Margin="0,24,0,0" TextAlignment="Center" Text="MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                        <TextBlock Text="&#xE72E;" Foreground="{StaticResource Muted}" Style="{StaticResource Glyph}" FontSize="13" Margin="0,0,7,0"/>
+                        <TextBlock Style="{StaticResource Small}" Text="视频、声音和工作稿在本机处理，无需登录"/>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
+            <Border x:Name="DropHint" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Top" Panel.ZIndex="5" Visibility="Collapsed" IsHitTestVisible="False"
+                Margin="12" Background="{StaticResource AccentDark}" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="7" Padding="18,10">
+                <TextBlock Text="松开鼠标，导入本地视频" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
+            </Border>
         </Grid>
         <Border Grid.Row="2" x:Name="RunCard" Background="#1D2C30" BorderThickness="0,1,0,0" BorderBrush="#34514E" Visibility="Collapsed">
             <Grid Margin="16,7">
@@ -462,6 +503,14 @@
         </Border>
         <Border Grid.Row="3" Background="#13171D" BorderBrush="{StaticResource Divider}" BorderThickness="0,1,0,0" Padding="14,0">
             <DockPanel>
+                <Button x:Name="CancelDelivery" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="取消导出" Click="StopDelivery" Visibility="Collapsed" Height="24" MinHeight="24" Padding="8,0" Foreground="{StaticResource Amber}"/>
+                <ProgressBar x:Name="Activity" DockPanel.Dock="Right" VerticalAlignment="Center" Width="128" Margin="14,0" Visibility="Collapsed" Height="4" AutomationProperties.Name="当前操作进度"/>
+                <Button x:Name="WaveToggle" Style="{StaticResource Quiet}" Click="ToggleWave" DockPanel.Dock="Right" ToolTip="显示或隐藏时间轴   Ctrl+T" Padding="5,0" MinHeight="21" Height="22" Margin="5,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Stroke="{StaticResource Accent}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1 5 V8 M4 3 V10 M7 0 V13 M10 4 V9 M13 2 V11 M16 5 V8" VerticalAlignment="Center"/>
+                        <TextBlock Text="时间轴" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Button>
                 <TextBlock x:Name="MetricsText" Style="{StaticResource Small}" DockPanel.Dock="Right" Margin="14,0,1,0"/>
                 <TextBlock x:Name="Status" AutomationProperties.LiveSetting="Polite" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" Text="正在检查工作环境" TextTrimming="CharacterEllipsis" Style="{StaticResource Small}"/>
             </DockPanel>

@@ -203,6 +203,7 @@ public partial class MainWindow
             SetExpanded(false);
             GoToMatch(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1);
         }
+        else if (key==Key.T && Keyboard.Modifiers==ModifierKeys.Control && WaveToggle.IsEnabled) ToggleWave(sender,e);
         else if (key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) SetExpanded(!expanded);
         else if (expanded && key == Key.Escape) SetExpanded(false);
         else if (Keyboard.Modifiers == ModifierKeys.Control)

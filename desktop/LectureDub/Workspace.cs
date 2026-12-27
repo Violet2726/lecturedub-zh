@@ -62,7 +62,6 @@ internal sealed class Project : Observable
         }
     }
 
-    [JsonIgnore] public string BeforeQueue { get; set; } = "ready";
     [JsonIgnore] public string Name => Path.GetFileNameWithoutExtension(Input);
     [JsonIgnore] public bool IsRunning => State is "running" or "stopping";
     [JsonIgnore] public bool IsBusy => IsRunning || State == "queued";
@@ -72,9 +71,9 @@ internal sealed class Project : Observable
         "queued" => "排队中",
         "running" => "生成中",
         "stopping" => "正在停止",
-        _ when HasDraft => "有草稿",
         "interrupted" => "可继续",
         "failed" => "需处理",
+        _ when HasDraft => "有草稿",
         "translate" => "译稿就绪",
         "align" => "配音就绪",
         "edited" => "待更新",
@@ -83,25 +82,26 @@ internal sealed class Project : Observable
     };
 
     private ImageSource? poster;
-    [JsonIgnore] public ImageSource? Poster
+    [JsonIgnore] public ImageSource? Poster => poster ??= Thumbnail(Media.Poster);
+
+    internal static ImageSource? Thumbnail(string? encoded)
     {
-        get
+        if (string.IsNullOrEmpty(encoded)) return null;
+        try
         {
-            if (poster != null || string.IsNullOrEmpty(Media.Poster)) return poster;
-            try
-            {
-                using var data = new MemoryStream(Convert.FromBase64String(Media.Poster));
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.StreamSource = data;
-                image.DecodePixelWidth = 192;
-                image.EndInit();
-                image.Freeze();
-                poster = image;
-            }
-            catch (Exception ex) when (ex is FormatException or IOException or NotSupportedException) { }
-            return poster;
+            using var data = new MemoryStream(Convert.FromBase64String(encoded));
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = data;
+            image.DecodePixelWidth = 192;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or NotSupportedException)
+        {
+            return null;
         }
     }
 

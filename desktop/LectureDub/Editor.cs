@@ -189,10 +189,20 @@ public partial class MainWindow
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
         DoneTab.ToolTip = $"{rows.Count(r => r.Reviewed)} / {rows.Count} 句已核对";
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
+        Find.IsEnabled=rows.Count>0;
         if (rows.Count == 0)
         {
-            EmptyTitle.Text = active?.IsBusy == true ? "正在处理素材" : "尚未生成双语稿";
-            EmptyInfo.Text = active?.IsBusy == true ? "进度见左侧任务库，可切换到其他任务。" :
+            EmptyTitle.Text = active?.State switch
+            {
+                "queued" => "已加入队列",
+                "running" => "正在处理素材",
+                "stopping" => "正在保存进度",
+                "failed" => "生成未完成",
+                "interrupted" => "已停止，可继续",
+                _ => "尚未生成双语稿"
+            };
+            EmptyInfo.Text = active?.IsBusy == true ? "进度见窗口底部，可切换到其他任务。" :
+                active?.State is "failed" or "interrupted" ? "点击上方的继续生成，复用已完成的片段。" :
                 "可先校对翻译，再生成配音。\n也可直接生成带字幕的成片。";
             EmptyAction.Visibility = ShowIf(active?.IsBusy != true);
             EmptyAction.Content = "先生成译稿";

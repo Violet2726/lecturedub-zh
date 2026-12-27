@@ -142,6 +142,25 @@ class Studio(unittest.TestCase):
         self.assertFalse(Path(args["destination"]).exists())
         self.assertEqual(self.do("open")["stage"], "edited")
 
+    def test_export_preflights_space_and_cancels_without_partial_delivery(self):
+        from types import SimpleNamespace
+
+        args = dict(voice=True, revision=self.doc["revision"], destination=str(self.root / "out"))
+        with patch.object(studio.shutil, "disk_usage", return_value=SimpleNamespace(free=1)):
+            with self.assertRaises(DubError) as insufficient:
+                self.do("deliver", **args)
+        self.assertEqual(insufficient.exception.kind, "disk_full")
+
+        def stop(event, **data):
+            if event == "progress":
+                raise KeyboardInterrupt
+
+        with patch.object(studio, "notify", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            self.do("deliver", **args)
+        self.assertFalse((self.root / "out").exists())
+        self.assertEqual(list(self.root.glob(".lecturedub-*")), [])
+        self.assertEqual(self.do("open")["stage"], "mux")
+
     def test_paused_jobs_do_not_reuse_finished_video(self):
         job = self.job
         write(job.run / "metrics.json", dict(status="paused"))

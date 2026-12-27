@@ -272,13 +272,18 @@ def deliver(job, request):
     require_revision(job, request["revision"])
     if read(job.run / "metrics.json", {}).get("status") != "complete":
         raise DubError("本次尚未完成混音，请先生成成片。", kind="conflict")
-    report = checked_report(job.path)
     target = local_path(request["destination"]).resolve()
     if target.exists() or target.is_relative_to(job.path):
         raise DubError("请指定任务目录外的新文件夹，已有文件不会被覆盖。", kind="conflict")
     names = ["dubbed.mp4", "zh.srt", "en.srt"]
     if request.get("voice"):
         names.append(".cache/mandarin.wav")
+    total = sum((job.path / name).stat().st_size for name in names)
+    if shutil.disk_usage(target.parent).free < total:
+        raise DubError(f"交付盘可用空间不足，需要至少 {total / 2**20:.1f} MiB。", kind="disk_full")
+    notify("stage", label="正在核对成片与工作稿")
+    report = checked_report(job.path)
+    done = 0
     with tempfile.TemporaryDirectory(prefix=".lecturedub-", dir=target.parent) as tmp:
         staging = Path(tmp)
         hashes = {}
@@ -287,12 +292,23 @@ def deliver(job, request):
             dest = staging / source.name
             if source.is_symlink():
                 raise DubError("待导出的文件指向了其他位置。", kind="conflict")
-            shutil.copyfile(source, dest)
+            with source.open("rb") as reader, dest.open("xb") as writer:
+                sent = -1
+                while block := reader.read(2**20):
+                    writer.write(block)
+                    done += len(block)
+                    percent = min(100, done * 100 // max(total, 1))
+                    if sent != percent:
+                        notify("progress", label=f"复制 {source.name}", current=percent, total=100)
+                        sent = percent
+            notify("stage", label=f"核验副本 {source.name}")
             if sha(dest) != report["files"].get(name):
                 raise DubError(f"复制校验失败，{source.name} 已改变。", kind="conflict")
             hashes[dest.name] = report["files"][name]
         write(staging / "delivery.json", dict(version=__version__, ai_dub=True, sha256=hashes))
         require_revision(job, request["revision"])
+        if target.exists() or target.is_symlink():
+            raise DubError("交付目录刚被占用，请更换名称。", kind="conflict")
         staging.rename(target)
     return dict(files=list(hashes))
 
@@ -461,7 +477,7 @@ def main():
         local_environment()
         deny_ip()
         request = json.loads(sys.stdin.buffer.readline())
-        if request["op"] == "run":
+        if request["op"] in ("run", "deliver"):
             threading.Thread(target=watch_parent, daemon=True).start()
         result = dispatch(request)
         notify("result", data=result)

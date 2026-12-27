@@ -119,6 +119,7 @@ internal sealed class Playback : IDisposable
             player.SetPause(false);
             clock.Restart();
         }
+        timer.Start();
         SetPlaying(true);
     }
 
@@ -133,6 +134,7 @@ internal sealed class Playback : IDisposable
                 Position = (int)Math.Clamp(native + shift, 0, length);
         }
         SetPlaying(false);
+        if (!loading) timer.Stop();
         Moved?.Invoke(Position);
     }
 
@@ -172,6 +174,7 @@ internal sealed class Playback : IDisposable
             player.SetRate(rate);
             player.Time = lastNative = Math.Max(0, pendingSeek - shift);
             if (startPlaying) player.SetPause(false);
+            else timer.Stop();
             clock.Restart();
             return;
         }

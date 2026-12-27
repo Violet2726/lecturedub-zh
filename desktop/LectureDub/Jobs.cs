@@ -8,10 +8,10 @@ namespace LectureDub;
 
 public partial class MainWindow
 {
-    private readonly List<Project> queue = [];
+    private readonly List<(Project Project,string State,string? Stop)> queue = [];
     private bool exitPending;
     private readonly Stopwatch elapsed = new();
-    private CancellationTokenSource? stopSource;
+    private CancellationTokenSource? stopSource, deliverySource;
     private string? runningStage;
     private double sampledPeak;
 
@@ -24,11 +24,17 @@ public partial class MainWindow
     private async void Schedule(string? stop) => await Guard(async () =>
     {
         if (active is not { IsRunning: false } p || !Ready) return;
-        if (queue.Remove(p))
+        int waiting = queue.FindIndex(item=>item.Project==p);
+        if (waiting >= 0)
         {
-            p.State = p.BeforeQueue;
+            var previous=queue[waiting];
+            queue.RemoveAt(waiting);
+            p.State=previous.State;
+            p.Stop=previous.Stop;
             workspace.Save(p);
-            Status.Text = "已取消排队。";
+            if (document==null && File.Exists(Path.Combine(p.Output,"job.json"))) await SelectProject(p);
+            UpdateElapsed();
+            Status.Text = "已取消排队，原任务状态已恢复";
             return;
         }
         if (!await SaveChanges()) return;
@@ -38,12 +44,18 @@ public partial class MainWindow
     private void Enqueue(Project project, string? stop)
     {
         if (project.IsBusy) return;
+        var previous = (project, project.State, project.Stop);
         project.Stop = stop;
-        project.Error = project.ErrorKind = null;
-        project.BeforeQueue = project.State;
         project.State = "queued";
-        workspace.Save(project);
-        queue.Add(project);
+        try { workspace.Save(project); }
+        catch
+        {
+            project.State=previous.State;
+            project.Stop=previous.Stop;
+            throw;
+        }
+        queue.Add(previous);
+        UpdateElapsed();
         if (running == null) _ = ProcessQueue();
         UpdateControls();
     }
@@ -51,9 +63,9 @@ public partial class MainWindow
     private void UpdateElapsed()
     {
         if (running == null) return;
-        string queued = queue.Count > 0 ? $"    另有 {queue.Count} 项排队" : "";
+        string queued = queue.Count > 0 ? $"    ·    排队 {queue.Count}" : "";
         RunTime.Text = $"已用 {Format.Clock(elapsed.ElapsedMilliseconds)}" +
-            (sampledPeak > 0 ? $"    {sampledPeak:0} MiB" : "") + queued;
+            (sampledPeak > 0 ? $"    ·    峰值 {sampledPeak:0} MiB" : "") + queued;
     }
 
     private void ShowProgress(Project project, EngineEvent ev)
@@ -62,14 +74,14 @@ public partial class MainWindow
         if (ev.Event == "stage")
         {
             Progress.IsIndeterminate = true;
-            runningStage = ev.Label;
-            RunStage.Text = ev.Label + (ev.Device == "cuda" ? "   ·   GPU" : ev.Device == "cpu" ? "   ·   CPU" : "");
+            runningStage = ev.Label + (ev.Device == "cuda" ? "   ·   GPU" : ev.Device == "cpu" ? "   ·   CPU" : "");
+            RunStage.Text = runningStage;
         }
         if (ev.Event == "progress" && ev.Total > 0)
         {
             Progress.IsIndeterminate = false;
             Progress.Value = 100d * ev.Current / ev.Total;
-            RunStage.Text = $"{runningStage}   {ev.Current} / {ev.Total}";
+            RunStage.Text = $"{runningStage}    {ev.Current} / {ev.Total}    {Progress.Value:0}%";
         }
         if (ev.Event == "completed")
         {
@@ -82,8 +94,9 @@ public partial class MainWindow
     {
         while (queue.Count > 0 && !closing)
         {
-            var project = running = queue[0];
+            var project = running = queue[0].Project;
             queue.RemoveAt(0);
+            project.Error=project.ErrorKind=null;
             project.State = "running";
             RunName.Text = project.Name;
             RunName.ToolTip = project.Input;
@@ -147,7 +160,7 @@ public partial class MainWindow
             catch (Exception ex) { Report(ex); }
             if (project.Error != null && active == project)
             {
-                Warn(project.Error);
+                Warn(project.Error,project.ErrorKind);
                 Status.Text = project.State == "interrupted" ? "任务可继续" : "生成未完成。请查看任务详情。";
             }
             running = null;
@@ -172,19 +185,50 @@ public partial class MainWindow
         UpdateControls();
     }
 
+    private void StopDelivery(object sender, RoutedEventArgs e)
+    {
+        CancelDelivery.IsEnabled=false;
+        Status.Text="正在取消并清理本次未发布的副本…";
+        deliverySource?.Cancel();
+    }
+
     private async void Export(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (!CanExport || active == null || document == null) return;
         var p = active;
         var dest = Dialogs.Delivery(this,p.Name,rows.Count(r => r.NeedsReview),p.LastExport);
         if (dest == null) return;
+        using var cancel=new CancellationTokenSource();
+        deliverySource=cancel;
+        CancelDelivery.IsEnabled=true;
+        CancelDelivery.Visibility=Visibility.Visible;
         Status.Text = "正在校验成片、字幕及导出副本…";
-        await engine.Request<JsonElement>(new
+        var progress = new Progress<EngineEvent>(ev =>
         {
-            op = "deliver", p.Output, document.Revision, destination = dest.Value.Folder, voice = dest.Value.Voice
+            if (deliverySource!=cancel || cancel.IsCancellationRequested) return;
+            Activity.IsIndeterminate=ev.Total<=0;
+            if (ev.Total>0) Activity.Value = 100d*ev.Current/ev.Total;
+            Status.Text=ev.Total>0 ? $"{ev.Label}    ·    已复制 {Activity.Value:0}%" : ev.Label;
         });
+        try
+        {
+            await engine.Request<JsonElement>(new
+            {
+                op = "deliver", p.Output, document.Revision, destination = dest.Value.Folder, voice = dest.Value.Voice
+            },progress,cancel.Token);
+        }
+        finally
+        {
+            deliverySource=null;
+            CancelDelivery.Visibility=Visibility.Collapsed;
+        }
         p.LastExport = dest.Value.Folder;
-        workspace.Save(p);
+        try { workspace.Save(p); }
+        catch (Exception ex)
+        {
+            Inform("文件已导出，任务库记录未更新",p.LastExport+"\n"+ex.Message);
+            return;
+        }
         Status.Text = "导出完成    " + p.LastExport;
         Warn(null);
         if (Dialogs.Delivered(this, p.LastExport)) RevealFolder(p.LastExport);

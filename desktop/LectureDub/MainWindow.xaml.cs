@@ -95,10 +95,11 @@ public partial class MainWindow : Window
             EngineLabel.Text = Ready ? "本地引擎就绪" : "需要准备资源";
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
             DeviceLabel.ToolTip = health.Device;
-            WelcomeTitle.Text = Ready ? "开始一段新配音" : "准备本地配音引擎";
-            WelcomeInfo.Text = Ready ? "拖入英文讲解视频，生成普通话配音和双语字幕。\n可先校对译稿，再生成声音与成片。" :
+            WelcomeTitle.Text = Ready ? "从一段英文讲解开始" : "准备本地配音引擎";
+            WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。\n也可以先检查译稿，再生成配音。"  :
                 "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
-            WelcomeButton.Content = Ready ? "选择视频" : "准备引擎";
+            WelcomeButton.Content = Ready ? "选择视频    Ctrl+O" : "准备引擎";
+            WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "已安装的任务可直接打开检查工作稿";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
             UpdateControls();
@@ -108,6 +109,9 @@ public partial class MainWindow : Window
             health = null;
             EngineIndicator.Fill = BrushAt("Coral");
             EngineLabel.Text = "引擎不可用";
+            WelcomeTitle.Text = "工作站需要修复";
+            WelcomeInfo.Text = "请检查本地引擎或重新安装应用。原片和工作稿保留在任务目录。";
+            WelcomeButton.Content = "检查引擎";
             throw;
         }
     }
@@ -116,31 +120,62 @@ public partial class MainWindow : Window
     {
         if (busy || closing) return;
         busy = true;
+        Activity.IsIndeterminate=true;
+        Activity.Visibility=Visibility.Visible;
         UpdateControls();
         try { await action(); }
         catch (OperationCanceledException) { Status.Text = "已取消操作"; }
         catch (Exception ex) { Report(ex); }
-        finally { busy = false; UpdateControls(); }
+        finally
+        {
+            Activity.Visibility=Visibility.Collapsed;
+            busy=false;
+            UpdateControls();
+        }
     }
 
     private void Report(Exception ex)
     {
         string message = ex switch
         {
-            EngineException { Kind: "conflict" } => "检测到版本冲突。请核对两份稿件。" + ex.Message,
+            EngineException { Kind: "gpu_memory" } => "显存不足，请关闭占用显卡的应用后继续。"+ex.Message,
             UnauthorizedAccessException => "没有写入权限，请选择可写的本地目录。" + ex.Message,
             _ => ex.Message
         };
         if (active == null) Inform("操作未完成", message);
-        else Warn(message);
+        else Warn(message,(ex as EngineException)?.Kind);
         Status.Text = "操作未完成";
     }
 
-    private void Warn(string? message)
+    private void Warn(string? message,string? kind=null)
     {
+        string? remedy=kind switch
+        {
+            "conflict" or "cache" => "重新载入",
+            "dependency" or "device" or "gpu_memory" => "检查引擎",
+            "input" when active!=null && !File.Exists(active.Input) && File.Exists(Path.Combine(active.Output,"job.json")) => "定位原片",
+            "input" => "生成设置",
+            "disk_full" or "permission" or "io" => "任务目录",
+            _ => null
+        };
+        RecoveryButton.Content=remedy;
+        RecoveryButton.Visibility=ShowIf(remedy!=null && !string.IsNullOrWhiteSpace(message));
         Warning.Text = message;
         Warning.ToolTip = message;
         Banner.Visibility = ShowIf(!string.IsNullOrWhiteSpace(message));
+        LayoutWave();
+    }
+
+    private void Recover(object sender,RoutedEventArgs e)
+    {
+        switch (RecoveryButton.Content)
+        {
+            case "重新载入": Reload(sender,e); break;
+            case "检查引擎": EnvironmentMenu(sender,e); break;
+            case "定位原片": Relink(sender,e); break;
+            case "生成设置": Configure(sender,e); break;
+            case "任务目录": Reveal(sender,e); break;
+        }
     }
 
     private void Inform(string title, string body) =>
@@ -153,16 +188,19 @@ public partial class MainWindow : Window
     private void UpdateControls()
     {
         if (ImportButton == null) return;
+        LayoutWave();
         TaskCount.Text = projects.Count.ToString();
         NoProjects.Visibility = ShowIf(projects.Count == 0);
         ImportButton.IsEnabled = NewButton.IsEnabled = !busy && Ready;
         AttachButton.IsEnabled = EngineButton.IsEnabled = !busy;
         OpenJobFolder.IsEnabled = active != null && !busy;
         Projects.IsEnabled = !busy;
-        WelcomeButton.IsEnabled = !busy;
+        WelcomeButton.IsEnabled = WelcomeOpen.IsEnabled = !busy;
         Welcome.Visibility = ShowIf(active == null);
         ProjectArea.Visibility = ShowIf(active != null);
         if (active == null) return;
+        LastDelivery.IsEnabled = active.LastExport!=null;
+        RecoveryButton.IsEnabled = !busy && !active.IsBusy;
         SaveButton.IsEnabled = Editable && (Dirty || TimePending);
         ExportButton.IsEnabled = CanExport && !busy;
         GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning;
@@ -208,7 +246,7 @@ public partial class MainWindow : Window
         await Guard(() => SelectProject(p));
     }
 
-    private async Task SelectProject(Project? project)
+    private async Task SelectProject(Project? project, Document? opened = null)
     {
         if (active != null)
         {
@@ -245,7 +283,7 @@ public partial class MainWindow : Window
             Status.Text = "正在核对稿件与成片…";
             try
             {
-                var doc = await engine.Open(project);
+                var doc = opened ?? await engine.Open(project);
                 if (active != project) return;
                 if (project.State is not ("failed" or "interrupted" or "edited") && !project.IsBusy)
                     project.State = doc.Stage;
@@ -253,7 +291,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) { Warn(ex.Message); }
         }
-        if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error);
+        if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error,project.ErrorKind);
         if (document == null)
         {
             workspace.Save(project);
@@ -282,28 +320,43 @@ public partial class MainWindow : Window
     private void OnDragOver(object sender, DragEventArgs e)
     {
         e.Effects = !busy && Ready && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        DropHint.Visibility = ShowIf(e.Effects == DragDropEffects.Copy);
         e.Handled = true;
     }
 
+    private void OnDragLeave(object sender, DragEventArgs e) => DropHint.Visibility = Visibility.Collapsed;
+
     private async void OnDrop(object sender, DragEventArgs e)
     {
+        DropHint.Visibility=Visibility.Collapsed;
         if (!busy && Ready && e.Data.GetData(DataFormats.FileDrop) is string[] files)
             await AddFiles(files);
     }
 
-    private Task AddFiles(string[] files) => Guard(async () =>
+    internal Task AddFiles(string[] files) => Guard(async () =>
     {
-        var dialog = new ProjectDialog(files, null) { Owner = this };
+        files = files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (files.Length==0) return;
+        MediaInfo? preview=null;
+        var prior=Status.Text;
+        if (files.Length==1)
+        {
+            if (!Workspace.IsLocal(files[0])) throw new InvalidDataException("请选择本机磁盘上的文件。");
+            Status.Text="正在读取素材信息和预览画面…";
+            preview = await engine.Request<MediaInfo>(new { op="probe", input=files[0] });
+        }
+        Status.Text=prior;
+        var dialog = new ProjectDialog(files, preview) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         var added = new List<Project>();
         var errors = new List<string>();
-        foreach (var source in files.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var source in files)
         {
             try
             {
                 if (!Workspace.IsLocal(source)) throw new InvalidDataException("请选择本机磁盘上的文件。");
                 Status.Text = $"读取素材 {added.Count + errors.Count + 1} / {files.Length}    {Path.GetFileName(source)}";
-                var media = await engine.Request<MediaInfo>(new { op = "probe", input = source });
+                var media = preview ?? await engine.Request<MediaInfo>(new { op = "probe", input = source });
                 string output = Path.Combine(Storage, Guid.NewGuid().ToString("N")[..16]);
                 var project = new Project { Input = source, Output = output, Media = media, Options = dialog.Options };
                 workspace.Save(project);
@@ -338,7 +391,8 @@ public partial class MainWindow : Window
             Options = doc.Options, State = doc.Stage, Revision = doc.Revision };
         workspace.Save(restored);
         projects.Insert(0, restored);
-        await SelectProject(restored);
+        LayoutRail();
+        await SelectProject(restored,doc);
     });
 
     private sealed record JobInfo(string Input, MediaInfo Media);
@@ -346,7 +400,7 @@ public partial class MainWindow : Window
     private async void Configure(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (active is not { IsBusy: false } p) return;
-        var edit = new ProjectDialog([p.Input], p.Options, Directory.Exists(p.Output)) { Owner = this };
+        var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output,"job.json"))) { Owner = this };
         if (edit.ShowDialog() != true || edit.Options == p.Options) return;
         p.Options = edit.Options;
         if (document != null)
@@ -362,6 +416,16 @@ public partial class MainWindow : Window
     private void Reveal(object sender, RoutedEventArgs e)
     {
         if (active != null) RevealFolder(active.Output);
+    }
+
+    private void RevealDelivery(object sender,RoutedEventArgs e)
+    {
+        if (active?.LastExport is not { } folder || !Workspace.IsLocal(folder) || !Directory.Exists(folder))
+        {
+            Warn("未找到上次交付目录，请检查是否已移动。");
+            return;
+        }
+        RevealFolder(folder);
     }
 
     private void RevealFolder(string path)
@@ -417,6 +481,7 @@ public partial class MainWindow : Window
 
     private bool? libraryPinned;
     private bool overlayOpen;
+    private bool? showWave;
     private bool Narrow => ActualWidth < 1130;
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
@@ -445,6 +510,25 @@ public partial class MainWindow : Window
         LayoutRail();
     }
 
+    private void ToggleWave(object sender,RoutedEventArgs e)
+    {
+        showWave = WavePanel.Visibility != Visibility.Visible;
+        LayoutWave();
+    }
+
+    private void LayoutWave()
+    {
+        double free = ActualHeight - (RunCard.Visibility==Visibility.Visible ? 50 : 0)
+            - (Banner.Visibility==Visibility.Visible ? 56 : 0);
+        bool fits=free>=545;
+        bool visible=fits && (showWave ?? free>=605);
+        WaveToggle.IsEnabled=fits;
+        WaveToggle.Visibility=ShowIf(active!=null);
+        WavePanel.Visibility=ShowIf(visible);
+        TimelineHeight.Height=new GridLength(!visible ? 0 : free<655 ? 86 : free<740 ? 108 :
+            free<875 ? 130 : 154);
+    }
+
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (RailWidth == null || TimelineHeight == null || EnglishText == null) return;
@@ -459,8 +543,7 @@ public partial class MainWindow : Window
             PreviewHeight.Height = new GridLength(1,GridUnitType.Star);
             InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 178 : slim ? 215 :
                 ActualHeight < 875 ? 237 : 267);
-            TimelineHeight.Height = new GridLength(ActualHeight < 655 ? 93 : slim ? 108 :
-                ActualHeight < 875 ? 130 : 154);
+            LayoutWave();
             HeaderHeight.Height = new GridLength(slim ? 56 : 68);
         }
         SaveLabel.Visibility = ShowIf(!tight);

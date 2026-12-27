@@ -116,7 +116,11 @@ static partial class Program
         }
         await Picture("review");
         Require(win.Banner.Visibility!=Visibility.Visible, "no false autosave warning after undo");
-        foreach(var (width,height) in new[]{(1200,760),(1024,680)})
+        win.VoiceTab.IsChecked=true;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Picture("evidence");
+        win.TextTab.IsChecked=true;
+        foreach(var (width,height) in new[]{(1200,760),(1024,680),(840,560)})
         {
             win.Width=width;
             win.Height=height;
@@ -124,6 +128,10 @@ static partial class Program
             await Picture($"width-{width}");
         }
         win.Width=1480;win.Height=960;
+        win.Find.Text=doc.Lines[index].English.Split(' ',StringSplitOptions.RemoveEmptyEntries).OrderByDescending(word=>word.Length).FirstOrDefault() ?? "#"+(index+1);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Picture("search");
+        win.Find.Clear();
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("focus");

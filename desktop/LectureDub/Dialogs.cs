@@ -12,7 +12,7 @@ namespace LectureDub;
 /// <summary>Common shell for short, keyboard-accessible tasks. All panels scroll on smaller displays.</summary>
 internal class Dialogs : Window
 {
-    protected readonly StackPanel Body = new();
+    protected StackPanel Body { get; private set; } = new();
     protected readonly StackPanel Actions = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
     protected readonly TextBlock Alert;
     protected readonly Button Accept, Back;
@@ -97,7 +97,30 @@ internal class Dialogs : Window
         return button;
     }
 
-    protected TextBox FileField(string label, string filter, string? path = null, bool folder = false)
+    protected void MoreOptions(string title, bool opened)
+    {
+        var button=ActionButton(title,"Flat");
+        button.Margin=new Thickness(0,10,0,0);
+        button.HorizontalContentAlignment=HorizontalAlignment.Left;
+        button.Padding=new Thickness(0,4,8,4);
+        Body.Children.Add(button);
+        var extra = new StackPanel();
+        Body.Children.Add(extra);
+        Body = extra;
+        void Expand(bool expand)
+        {
+            button.Content=(expand ? "−    " : "+    ") + title;
+            extra.Visibility=expand ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Expand(opened);
+        button.Click += (_,_) =>
+        {
+            Expand(extra.Visibility!=Visibility.Visible);
+            if (extra.IsVisible) Dispatcher.InvokeAsync(extra.BringIntoView, System.Windows.Threading.DispatcherPriority.Loaded);
+        };
+    }
+
+    protected TextBox FileField(string label, string filter, string? path = null, bool folder = false, string? hint=null)
     {
         var row = new DockPanel { Margin = new Thickness(0,4,0,4) };
         var caption = Text(label,"Muted",13);
@@ -108,8 +131,12 @@ internal class Dialogs : Window
         AutomationProperties.SetName(button,"选择"+label);
         DockPanel.SetDock(button,Dock.Right);
         row.Children.Add(button);
-        var field = new TextBox { Text=path ?? "", FontSize=13 };
+        var field = new TextBox { Text=path ?? "", Tag=hint, FontSize=13 };
+        field.Loaded += (_,_) => field.CaretIndex=field.Text.Length;
+        field.TextChanged += (_,_) => field.ToolTip=field.Text;
+        field.ToolTip=path;
         AutomationProperties.SetName(field,label);
+        AutomationProperties.SetHelpText(field,hint ?? label);
         button.Click += (_,_) =>
         {
             if (folder)
@@ -214,12 +241,31 @@ internal class Dialogs : Window
         d.Add("中文配音 MP4    /    英文 SRT    /    中文 SRT    /    校验清单","Accent");
         if (flags > 0) d.Add($"还有 {flags} 处机器提示未核对。可先试听，也可直接导出。","Amber",13);
         d.Section("交付位置");
-        var folder = d.FileField("保存到", "", Path.GetDirectoryName(previous) ??
-            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), true);
-        var file = new TextBox { Text = name + " · 中文配音", Margin = new Thickness(85,5,79,4) };
+        var rootPath=Path.GetDirectoryName(previous) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        if (!Workspace.IsLocal(rootPath) || !Directory.Exists(rootPath))
+            rootPath=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var folder = d.FileField("保存到", "", rootPath, true);
+        var row=new DockPanel { Margin=new Thickness(0,4,0,4) };
+        var label=d.Text("文件夹名","Muted",13);
+        label.VerticalAlignment=VerticalAlignment.Center;
+        label.Width=85;
+        row.Children.Add(label);
+        string stem=name+" · 中文配音", suggested=stem;
+        for (int n=2;Path.Exists(Path.Combine(rootPath,suggested));n++) suggested=$"{stem} ({n})";
+        var file = new TextBox { Text = suggested, Margin = new Thickness(0,0,78,0) };
         AutomationProperties.SetName(file,"新建交付文件夹名称");
-        d.Body.Children.Add(file);
-        d.Add("将在所选位置新建同名文件夹。不会覆盖已有交付。", "Muted", 12);
+        row.Children.Add(file);
+        d.Body.Children.Add(row);
+        var preview=d.Add("","Muted",12);
+        void UpdateTarget()
+        {
+            preview.Text=Path.Join(folder.Text.Trim(),file.Text.Trim());
+            preview.ToolTip=preview.Text;
+        }
+        file.TextChanged+=(_,_)=>UpdateTarget();
+        folder.TextChanged+=(_,_)=>UpdateTarget();
+        UpdateTarget();
+        d.Add("将创建新文件夹并逐个校验副本。不会覆盖已有交付。","Muted",12);
         var voice = d.Check("附带对齐后的 48 kHz 普通话干声（WAV）",false);
         d.Add("仅在拥有相应授权时分发视频和音色。向听众说明中文配音由 AI 合成。","Muted",13);
         string? target = null;
@@ -240,7 +286,7 @@ internal class Dialogs : Window
     internal static bool Delivered(Window owner, string folder)
     {
         var d = new Dialogs("成片已导出","打开文件夹") { Owner=owner };
-        d.Add("视频和字幕副本均已通过 SHA-256 校验。","Accent");
+        d.Add("所有导出文件均已通过 SHA-256 校验。","Accent");
         d.Add(folder);
         d.Back.Content="完成";
         d.Accept.Click += (_,_) => d.DialogResult=true;
