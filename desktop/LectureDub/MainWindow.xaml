@@ -164,10 +164,10 @@
                     </StackPanel>
                 </Button>
                 <DockPanel x:Name="ProjectHeader" Visibility="Collapsed" VerticalAlignment="Center" Margin="12,0,24,0">
-                    <TextBlock Text="/" Foreground="{DynamicResource Muted}" Opacity="0.7" FontSize="16" Margin="0,0,17,0" VerticalAlignment="Center"/>
+                    <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Next}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,13,0"/>
                     <Grid HorizontalAlignment="Left">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TitleText" FontWeight="Medium" TextTrimming="CharacterEllipsis" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TitleText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="14" VerticalAlignment="Center"/>
                         <TextBlock Grid.Column="1" x:Name="ProjectStatus" FontSize="13" Margin="13,0,0,0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                     </Grid>
                 </DockPanel>
@@ -296,7 +296,7 @@
                                             </DockPanel>
                                         </Grid>
                                     </DockPanel>
-                                    <DockPanel Margin="0,7,0,4" Height="34">
+                                    <DockPanel Margin="-6,8,0,0" Height="37">
                                         <Button x:Name="NextReview" DockPanel.Dock="Right" Click="NextIssue" ToolTip="下一处待复核   F4" AutomationProperties.Name="下一处待复核" Style="{StaticResource Quiet}" Padding="5,0" Margin="0,0,0,4">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock x:Name="NextLabel" Text="下一处" Margin="0,0,5,0" FontSize="13"/>
@@ -474,7 +474,7 @@
                                                 <StackPanel Orientation="Horizontal">
                                                     <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Check}" FontSize="16"/>
                                                     <TextBlock x:Name="MarkText" Text="核对并继续" Margin="5,0,0,0"/>
-                                                    <TextBlock x:Name="MarkKey" Text="Ctrl+Enter" Style="{StaticResource Keycap}" Foreground="{DynamicResource Accent}" Margin="5,0,0,0" Padding="3,0,0,0"/>
+                                                    <TextBlock x:Name="MarkKey" Text="Ctrl+Enter" Style="{StaticResource Keycap}" Foreground="{DynamicResource Sub}" Margin="5,0,0,0" Padding="3,0,0,0"/>
                                                 </StackPanel>
                                             </Button>
                                         </StackPanel>

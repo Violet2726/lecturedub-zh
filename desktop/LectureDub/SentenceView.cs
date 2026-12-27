@@ -13,7 +13,6 @@ internal sealed class SentenceView : FrameworkElement
 {
     private readonly Typeface mono = App.Face("Mono");
     private readonly List<(TextLine Line, Point Origin, string Text, int Start)> lines = [];
-    private TextFormatter? formatter;
     private double width, height;
     private bool stacked;
     private double TextLeft => stacked ? 20 : 100;
@@ -26,12 +25,7 @@ internal sealed class SentenceView : FrameworkElement
             if (e.NewValue is ReviewRow next) next.PropertyChanged += Changed;
             ResetText();
         };
-        Unloaded += (_, _) =>
-        {
-            ResetText();
-            formatter?.Dispose();
-            formatter = null;
-        };
+        Unloaded += (_, _) => ResetText();
     }
 
     private void Changed(object? sender, PropertyChangedEventArgs e)
@@ -91,14 +85,13 @@ internal sealed class SentenceView : FrameworkElement
 
     private void Format(string text, double size, Brush brush)
     {
-        formatter ??= TextFormatter.Create(TextFormattingMode.Ideal);
         var run = new Ink(App.Body, size, brush) { PixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip };
         var source = new Caption(text, run) { PixelsPerDip = run.PixelsPerDip };
         var paragraph = new Paragraph(run);
         for (int start = 0; start < text.Length;)
         {
             using var previous = start == 0 ? null : lines[^1].Line.GetTextLineBreak();
-            var line = formatter.FormatLine(source, start, Math.Max(1, width - TextLeft - 18), paragraph, previous);
+            var line = App.Formatter.FormatLine(source, start, Math.Max(1, width - TextLeft - 18), paragraph, previous);
             lines.Add((line, new Point(TextLeft, height), text, start));
             height += line.Height;
             start += line.Length;

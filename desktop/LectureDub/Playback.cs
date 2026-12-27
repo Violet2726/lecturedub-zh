@@ -19,7 +19,7 @@ internal sealed class Playback : IDisposable
     private int shift, length, volume, frameMs;
     private (int Start, int End, Cue Last)? range;
     private int? heldPicture;
-    private bool loading;
+    private bool loading, seekPending;
     private long lastNative;
     private float rate = 1;
     public int Position { get; private set; }
@@ -97,7 +97,7 @@ internal sealed class Playback : IDisposable
         timer.Stop();
         if (file != null) player.Stop();
         file = null;
-        loading = false;
+        loading = seekPending = false;
         range = null;
         heldPicture = null;
         Loop = false;
@@ -115,16 +115,20 @@ internal sealed class Playback : IDisposable
         Loop = false;
         Position = Math.Clamp(ms, 0, hold.HasValue ? length : Math.Max(0, length - 1));
         heldPicture = hold;
-        if (!loading) PositionPlayer();
-        if (file != null && !Playing) StillRequested?.Invoke(file, Math.Max(0, FramePosition - shift));
+        seekPending = !loading && file != null;
+        if (Playing) CommitSeek();
+        else if (file != null) StillRequested?.Invoke(file, Math.Max(0, FramePosition - shift));
         Moved?.Invoke(Position);
     }
 
-    private void PositionPlayer()
+    // Paused navigation shares the still request's debounce. Never decode a
+    // succession of invisible native frames during keyboard repeats.
+    public void CommitSeek()
     {
-        if (file == null) return;
+        if (!seekPending) return;
+        seekPending = false;
         player.Time = lastNative = Math.Max(0, FramePosition - shift);
-        if (!loading) clock.Restart();
+        clock.Restart();
     }
 
     // Without a new range, resume the decoded frames and the existing audition.
@@ -145,11 +149,12 @@ internal sealed class Playback : IDisposable
         {
             Position = from ?? Position;
             heldPicture = null;
-            if (!loading) PositionPlayer();
+            seekPending = !loading;
             Moved?.Invoke(Position);
         }
         if (!loading)
         {
+            CommitSeek();
             player.SetPause(false);
             clock.Restart();
         }
@@ -163,7 +168,7 @@ internal sealed class Playback : IDisposable
         {
             player.SetPause(true);
             long native = player.Time;
-            if (native >= 0 && native != lastNative)
+            if (!seekPending && native >= 0 && native != lastNative)
                 Position = (int)Math.Clamp(native + shift, 0, length);
         }
         SetPlaying(false);
@@ -224,11 +229,11 @@ internal sealed class Playback : IDisposable
                 ? (int)Math.Clamp(Math.Ceiling(1000d * video.FrameRateDen / video.FrameRateNum), 1, 100) : 40;
             player.Volume = volume;
             player.SetRate(rate);
-            PositionPlayer();
             loading = false;
+            seekPending = true;
+            CommitSeek();
             if (Playing) player.SetPause(false);
             else timer.Stop();
-            clock.Restart();
             return;
         }
         if (state == VLCState.Ended)

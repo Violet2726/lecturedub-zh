@@ -108,6 +108,8 @@ public partial class MainWindow
         {
             // Skip intermediate requests during keyboard repeats, drags and play.
             await Task.Delay(90, request.Token);
+            if (frameRequest != request) return;
+            playback?.CommitSeek();
             PreviewLoading.Visibility = Visibility.Visible;
             var image = await engine.Still(file, ms, width, height, request.Token);
             if (frameRequest != request) return;

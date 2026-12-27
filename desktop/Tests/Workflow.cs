@@ -298,6 +298,15 @@ static partial class Program
         var audition = original.Lines.First(line => line.End - line.Start is > 1300 and < 4500);
         int stop = Math.Max(audition.End, audition.SpeechEnd ?? 0);
         win.Lines.SelectedIndex = audition.Index - 1;
+        win.ToTime.Text = "00:";
+        Require(win.SaveButton.IsEnabled && !win.ExportButton.IsEnabled && win.ProjectStatus.Text == "校订中",
+            "pending time input cannot advertise a ready movie");
+        win.ToTime.Text = Format.Clock(audition.End - 1, true);
+        Press(win.ToTime, System.Windows.Input.Key.Enter);
+        Require(!win.ExportButton.IsEnabled && win.UndoEdit.IsEnabled, "changed timing needs a new edition");
+        Click(win.UndoEdit);
+        Require(win.ToTime.Text == Format.Clock(audition.End, true) && win.ExportButton.IsEnabled &&
+            !win.SaveButton.IsEnabled && win.ProjectStatus.Text == "成片就绪", "undoing timing restores the verified edition");
         Click(win.PlayDub);
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
             win.SeekBar.Value > audition.Start + 300, "audition started");

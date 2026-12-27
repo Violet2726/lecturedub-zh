@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.TextFormatting;
 
 namespace LectureDub;
 
@@ -15,6 +16,9 @@ public partial class App : Application
         FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
     internal static Typeface Body { get; private set; } = null!;
+
+    // All visible transcript rows are formatted on the single UI dispatcher.
+    internal static TextFormatter Formatter { get; } = TextFormatter.Create(TextFormattingMode.Ideal);
 
     internal static void ApplyFont(bool system)
     {
@@ -67,6 +71,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        Formatter.Dispose();
         instance?.Dispose();
         base.OnExit(e);
     }

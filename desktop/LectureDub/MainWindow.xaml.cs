@@ -247,7 +247,8 @@ public partial class MainWindow : Window
         if (active == null) return;
         LastDelivery.IsEnabled = active.LastExport != null;
         RecoveryButton.IsEnabled = !busy && !active.IsBusy;
-        SaveButton.IsEnabled = Editable && (Dirty || TimePending);
+        bool pending = Dirty || TimePending;
+        SaveButton.IsEnabled = Editable && pending;
         ExportButton.IsEnabled = CanExport && !busy;
         GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning && !active.NeedsRecovery;
         GenerateButton.ToolTip = active.NeedsRecovery ? "先恢复工作稿，再生成" : "生成并自动复用可用片段";
@@ -264,7 +265,7 @@ public partial class MainWindow : Window
             "running" => "生成中",
             "stopping" => "停止中",
             "failed" or "interrupted" => "继续生成",
-            _ when Dirty || active.State is "edited" => "更新成片",
+            _ when pending || active.State is "edited" => "更新成片",
             _ when running != null => "加入队列",
             "mux" => "重新生成",
             _ => "生成成片"
@@ -282,11 +283,11 @@ public partial class MainWindow : Window
         PlayDub.ToolTip = CanHear ? "听本句配音   Ctrl+2" : Dirty || active.State == "edited" ?
             "保存校订并更新配音后可试听" : "生成配音预览或成片后可试听";
         EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
-        ProjectStatus.Text = Dirty ? "校订中" : active.Status;
+        ProjectStatus.Text = pending ? "校订中" : active.Status;
         ExportButton.ToolTip = CanExport ? "校验并导出成片与字幕   Ctrl+E" : active.NeedsRecovery ?
-            "恢复工作稿后才能导出" : Dirty || TimePending || active.State == "edited" ?
+            "恢复工作稿后才能导出" : pending || active.State == "edited" ?
             "保存校订并更新成片后即可导出" : "生成成片后即可导出";
-        ProjectStatus.Foreground = BrushAt(active.NeedsRecovery ? "Coral" : Dirty || active.State is "edited" or "interrupted" ? "Amber" :
+        ProjectStatus.Foreground = BrushAt(active.NeedsRecovery ? "Coral" : pending || active.State is "edited" or "interrupted" ? "Amber" :
             active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : active.State == "ready" ? "Muted" : "Success");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";

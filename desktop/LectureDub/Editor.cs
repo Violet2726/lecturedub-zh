@@ -134,8 +134,14 @@ public partial class MainWindow
 
     private void SetTimeText(ReviewRow row)
     {
-        FromTime.Text = Format.Clock(row.Value.Start, true);
-        ToTime.Text = Format.Clock(row.Value.End, true);
+        bool previous = binding;
+        binding = true;
+        try
+        {
+            FromTime.Text = Format.Clock(row.Value.Start, true);
+            ToTime.Text = Format.Clock(row.Value.End, true);
+        }
+        finally { binding = previous; }
     }
 
     private void RefreshLine()
@@ -203,13 +209,17 @@ public partial class MainWindow
     {
         if (sender is not ListBoxItem { IsSelected: true, ActualHeight: > 0 } item ||
             e.TargetObject != item || !e.TargetRect.IsEmpty || Mouse.LeftButton == MouseButtonState.Pressed) return;
-        double margin = Math.Min(132, (Lines.ActualHeight - item.ActualHeight) / 3);
+        double space = Lines.ActualHeight - item.ActualHeight;
+        double margin = Math.Min(132, space / 3);
         if (margin < 16) return;
+        double y = item.TranslatePoint(new Point(), Lines).Y;
+        contextTop = y < margin ? margin : y > space - margin ? space - margin : null;
         e.Handled = true;
         item.BringIntoView(new Rect(0, -margin, 1, item.ActualHeight + 2 * margin));
     }
 
     private bool anchorSelection = true, revealQueued;
+    private double? contextTop;
 
     private void Anchor(bool follow)
     {
@@ -231,9 +241,24 @@ public partial class MainWindow
     {
         if (current == null || expanded) return;
         if (e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) RevealAfterLayout();
-        else if (e.VerticalChange != 0 && !revealQueued)
-            Anchor(Lines.ItemContainerGenerator.ContainerFromItem(current) is ListBoxItem item &&
-                item.TranslatePoint(new Point(), Lines).Y is double y && y < Lines.ActualHeight && y + item.ActualHeight > 0);
+        else if (e.VerticalChange != 0)
+        {
+            var item = Lines.ItemContainerGenerator.ContainerFromItem(current) as ListBoxItem;
+            double y = item?.TranslatePoint(new Point(), Lines).Y ?? double.NaN;
+            if (!revealQueued) Anchor(item != null && y < Lines.ActualHeight && y + item.ActualHeight > 0);
+            var target = contextTop;
+            contextTop = null;
+            // Only a completed automatic reveal should snap. Keep pointer and
+            // wheel scrolling continuous, including within a very tall cue.
+            if (item == null || target == null || Math.Abs(y - target.Value) > 1 ||
+                e.OriginalSource is not ScrollViewer scroll || scroll.VerticalOffset >= scroll.ScrollableHeight ||
+                Lines.InputHitTest(new Point(10, 1)) is not DependencyObject hit ||
+                ItemsControl.ContainerFromElement(Lines, hit) is not ListBoxItem first) return;
+            double delta = first.TranslatePoint(new Point(), Lines).Y;
+            if (-delta > first.ActualHeight / 2) delta += first.ActualHeight;
+            if (Math.Abs(delta) > 1 && Math.Abs(delta) <= Math.Min(y, Lines.ActualHeight - y - item.ActualHeight) / 2)
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + delta);
+        }
     }
 
     private void RevealAfterLayout()
@@ -564,6 +589,7 @@ public partial class MainWindow
         bool wasDirty = current.Dirty;
         bool timeChanged = current.Value.Start != cue.Start || current.Value.End != cue.End;
         current.Change(cue);
+        if (timeChanged) SetTimeText(current);
         if (!current.Dirty) current.Mark(active.Checked.Contains(current.Original.Identity));
         if (Dubbed.IsChecked == true) ShowPreview(false, ReviewPosition);
         if (timeChanged || wasDirty != current.Dirty)
@@ -609,7 +635,6 @@ public partial class MainWindow
         int limit = Timeline.ClampBoundary(rows, current.Index - 1, active.Media.Duration, start, ms);
         var cue = current.Value;
         ChangeCue(start ? cue with { Start = limit } : cue with { End = limit });
-        SetTimeText(current);
         playback?.Seek(start ? limit : Math.Max(cue.Start, limit - 1));
     }
 
@@ -631,9 +656,7 @@ public partial class MainWindow
 
     private void TimeModified(object sender, TextChangedEventArgs e)
     {
-        if (binding || current == null) return;
-        SaveButton.IsEnabled = Editable && (Dirty || TimePending);
-        ExportButton.IsEnabled = CanExport && !busy;
+        if (!binding && current != null) UpdateControls();
     }
 
     private void CommitTime(object sender, KeyboardFocusChangedEventArgs e) => ReadTime();
@@ -648,6 +671,7 @@ public partial class MainWindow
             || from < min || to > max || from >= to)
         {
             SetTimeText(current);
+            UpdateControls();
             Warn($"时间未修改。请在 {Format.Clock(min, true)} 至 {Format.Clock(max, true)} 内输入起止时间，起点需早于终点。");
             return false;
         }

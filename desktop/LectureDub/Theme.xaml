@@ -134,13 +134,17 @@
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Padding" Value="9,5"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="TabEdge" Background="{TemplateBinding Background}" BorderThickness="1" CornerRadius="{StaticResource ControlCorner}"
-                        BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="TabEdge" Background="{TemplateBinding Background}" BorderThickness="1" CornerRadius="{StaticResource ControlCorner}"
+                                BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border Background="{TemplateBinding BorderBrush}" Height="2" CornerRadius="1" Margin="5,0" VerticalAlignment="Bottom"/>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabEdge" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
@@ -164,7 +168,14 @@
         <Setter Property="Padding" Value="7,3"/>
         <Setter Property="Margin" Value="0,0,6,0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
-        <Setter Property="MinHeight" Value="26"/>
+        <Setter Property="MinHeight" Value="31"/>
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ActiveLine}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
     <Style TargetType="TextBox">
         <Setter Property="Background" Value="{DynamicResource Field}"/>
@@ -309,7 +320,7 @@
     <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource Flat}">
         <Setter Property="MinHeight" Value="27"/>
         <Setter Property="Padding" Value="8,3"/>
-        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontSize" Value="13"/>
     </Style>
     <Style x:Key="Stamp" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
         <Setter Property="MinHeight" Value="29"/>
