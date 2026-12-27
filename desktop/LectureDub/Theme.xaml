@@ -6,7 +6,6 @@
     <FontFamily x:Key="Body">./Fonts/#Geist, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
     <FontFamily x:Key="Mono">Cascadia Mono, Consolas</FontFamily>
     <FontFamily x:Key="Symbol">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
-    <BooleanToVisibilityConverter x:Key="Visible"/>
     <Style x:Key="WindowStyle" TargetType="Window">
         <Setter Property="Background" Value="{DynamicResource Background}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
@@ -20,11 +19,6 @@
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-    <Style x:Key="H2" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="16"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <Style x:Key="Keycap" TargetType="TextBlock" BasedOn="{StaticResource Small}">
@@ -249,6 +243,7 @@
         </Setter>
     </Style>
     <Style TargetType="ToolTip">
+        <Setter Property="FontFamily" Value="{StaticResource Body}"/>
         <Setter Property="Background" Value="{DynamicResource Panel}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
@@ -274,11 +269,6 @@
         <Setter Property="Padding" Value="5,2"/>
         <Setter Property="FontSize" Value="13"/>
     </Style>
-    <Style x:Key="Segment" TargetType="RadioButton" BasedOn="{StaticResource Tab}">
-        <Setter Property="FontSize" Value="12"/>
-        <Setter Property="Padding" Value="9,4"/>
-        <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
     <Style x:Key="Sentence" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
         <Setter Property="AutomationProperties.Name" Value="{Binding Description}"/>
         <Setter Property="ToolTip" Value="{Binding Hint}"/>
@@ -286,11 +276,11 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid Background="Transparent">
-                            <Border x:Name="Line" Margin="7,1,0,1" CornerRadius="6"/>
-                            <Border VerticalAlignment="Bottom" Height="1" Margin="21,0,12,0" Background="{DynamicResource Divider}" Opacity="0.7"/>
-                            <ContentPresenter/>
-                            <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="7,11,0,11" CornerRadius="1.5"/>
-                            <Border x:Name="Focus" Margin="7,1,0,1" CornerRadius="6" BorderThickness="1" IsHitTestVisible="False"/>
+                        <Border x:Name="Line" Margin="7,1,0,1" CornerRadius="6"/>
+                        <Border VerticalAlignment="Bottom" Height="1" Margin="21,0,12,0" Background="{DynamicResource Divider}" Opacity="0.7"/>
+                        <ContentPresenter/>
+                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="7,11,0,11" CornerRadius="1.5"/>
+                        <Border x:Name="Focus" Margin="7,1,0,1" CornerRadius="6" BorderThickness="1" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Line" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
@@ -406,7 +396,8 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <Style x:Key="AudioSegment" TargetType="RadioButton" BasedOn="{StaticResource Segment}">
+    <Style x:Key="AudioSegment" TargetType="RadioButton" BasedOn="{StaticResource Tab}">
+        <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="#CBCCD7"/>
         <Setter Property="Padding" Value="10,4"/>
         <Setter Property="FontSize" Value="13"/>

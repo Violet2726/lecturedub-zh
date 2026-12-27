@@ -76,12 +76,8 @@ public partial class MainWindow
             {
                 var row = i >= 0 ? rows[i] : view.Cast<ReviewRow>().FirstOrDefault();
                 Lines.SelectedItem = row;
-                if (row != null)
-                    Dispatcher.InvokeAsync(() =>
-                    {
-                        if (Lines.SelectedItem == row) Lines.ScrollIntoView(row);
-                    }, System.Windows.Threading.DispatcherPriority.Loaded);
                 SetEditor(row);
+                RevealAfterLayout();
                 if (doc != null) ShowPreview(CanHear, row?.Value.Start ?? position);
             }
             else SetEditor(null);
@@ -97,6 +93,7 @@ public partial class MainWindow
         try
         {
             current = row;
+            anchorSelection = true;
             ShowHitNumber();
             Inspector.Visibility = ShowIf(row != null);
             NoSelection.Visibility = ShowIf(row == null);
@@ -182,22 +179,32 @@ public partial class MainWindow
     {
         if (sender is not ListBoxItem { IsSelected: true, ActualHeight: > 0 } item ||
             e.TargetObject != item || !e.TargetRect.IsEmpty || Mouse.LeftButton == MouseButtonState.Pressed) return;
-        double margin = Math.Min(92, (Lines.ActualHeight - item.ActualHeight) / 3);
+        double margin = Math.Min(132, (Lines.ActualHeight - item.ActualHeight) / 3);
         if (margin < 16) return;
         e.Handled = true;
         item.BringIntoView(new Rect(0, -margin, 1, item.ActualHeight + 2 * margin));
     }
 
-    private void KeepSelectionVisible()
+    private bool anchorSelection = true;
+
+    // Remember whether the user left the selected cue in view. By the time
+    // wrapping finishes its container may already have been recycled.
+    private void TranscriptScrolled(object sender, ScrollChangedEventArgs e)
     {
-        // Wrapped rows change height with the pane. Correct a clipped edge without
-        // pulling users back from an independent scroll elsewhere in the transcript.
-        if (current == null || Lines.ItemContainerGenerator.ContainerFromItem(current) is not ListBoxItem item ||
-            !item.IsVisible || item.ActualHeight >= Lines.ActualHeight) return;
-        double top = item.TranslatePoint(new Point(), Lines).Y;
-        double bottom = top + item.ActualHeight;
-        if (bottom > 0 && top < Lines.ActualHeight && (top < -1 || bottom > Lines.ActualHeight + 1))
-            item.BringIntoView();
+        if (current == null || expanded) return;
+        if (e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) RevealAfterLayout();
+        else if (e.VerticalChange != 0)
+            anchorSelection = Lines.ItemContainerGenerator.ContainerFromItem(current) is ListBoxItem item &&
+                item.TranslatePoint(new Point(), Lines).Y is double y && y < Lines.ActualHeight && y + item.ActualHeight > 0;
+    }
+
+    private void RevealAfterLayout()
+    {
+        if (!anchorSelection || current is not { } row) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (Lines.IsVisible && Lines.SelectedItem == row) Lines.ScrollIntoView(row);
+        }, System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private void SelectLine(object sender, SelectionChangedEventArgs e)
@@ -240,7 +247,7 @@ public partial class MainWindow
                 resume ? $"继续生成{goal}时，将复用已校验的片段。" :
                 busy ? "正在读取本地工作稿…" : "可以先校对译稿，或从右上角直接生成成片。";
             EmptyAction.Visibility = ShowIf(!busy && active?.IsBusy != true);
-            EmptyAction.Content = !Ready ? "准备引擎" : resume ? "继续生成" : "先生成译稿";
+            EmptyAction.Content = checkingEngine ? "正在检查引擎" : !Ready ? "准备引擎" : resume ? "继续生成" : "先生成译稿";
         }
         else
         {
@@ -272,6 +279,37 @@ public partial class MainWindow
         }
         finally { following = false; }
     }
+
+    private void ChooseReadingSize(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string tag } && int.TryParse(tag, out int size)) SetReadingSize(size);
+    }
+
+    private void ZoomReading(object sender, MouseWheelEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control || rows.Count == 0) return;
+        SetReadingSize(preferences.ReadingSize + Math.Sign(e.Delta) * 2);
+        e.Handled = true;
+    }
+
+    private void SetReadingSize(int requested)
+    {
+        int size = Math.Clamp(requested, 14, 20);
+        if (size % 2 != 0) size = 16;
+        preferences = preferences with { ReadingSize = size };
+        foreach (MenuItem choice in ReviewSizeButton.ContextMenu!.Items)
+            choice.IsChecked = (string)choice.Tag == size.ToString();
+        ReviewSizeButton.ToolTip = $"校对字号 {size}    ·    Ctrl + 滚轮调整，Ctrl + 0 还原";
+        Lines.FontSize = Chinese.FontSize = Spoken.FontSize = size;
+        EnglishText.FontSize = Heard.FontSize = size - 2;
+        Spoken.LineHeight = SentenceView.Leading(size);
+        EnglishText.LineHeight = Heard.LineHeight = SentenceView.Leading(size - 2);
+        LayoutReading();
+        RevealAfterLayout();
+    }
+
+    private void LayoutReading() =>
+        EnglishText.MaxHeight = EnglishText.LineHeight * (ActualHeight < 740 ? 1 : ActualHeight < 875 ? 2 : 3);
 
     private void LayoutSearch()
     {

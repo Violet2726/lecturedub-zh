@@ -23,7 +23,18 @@ internal sealed class Playback : IDisposable
     private float rate = 1;
     public int Position { get; private set; }
     public bool Playing { get; private set; }
-    public bool Loop { get; set; }
+    private bool loop;
+    public bool Loop
+    {
+        get => loop;
+        set
+        {
+            if (loop == value) return;
+            loop = value;
+            LoopChanged?.Invoke(value);
+        }
+    }
+    public event Action<bool>? LoopChanged;
     public bool Auditioning => stop.HasValue;
     public event Action<int>? Moved;
     public event Action<string>? Failed;
@@ -83,12 +94,19 @@ internal sealed class Playback : IDisposable
         file = null;
         loading = startPlaying = false;
         stop = null;
+        Loop = false;
         SetPlaying(false);
     }
 
     public void Seek(int ms)
     {
         stop = null;
+        Loop = false;
+        PositionAt(ms);
+    }
+
+    private void PositionAt(int ms)
+    {
         startPlaying = false;
         pendingSeek = Position = Math.Clamp(ms, 0, Math.Max(0, length - 1));
         if (file != null && !loading)
@@ -100,19 +118,22 @@ internal sealed class Playback : IDisposable
         Moved?.Invoke(Position);
     }
 
-    public void Play(int from, int? until = null)
+    // Without a new range, resume the decoded frames and the existing audition.
+    public void Play(int? from = null, int? until = null, bool repeat = false)
     {
         if (file == null) return;
         if (player.State == VLCState.Ended && !loading)
         {
-            var path = file;
-            Show(path, from, length, shift * 1000L);
+            Show(file, from ?? Position, length, shift * 1000L);
+            if (file == null) return;
         }
-        start = from;
-        // A resume is not another seek. Resetting a paused demuxer here also
-        // discards the decoded frames leading up to the selected sentence.
-        if (Position != from) Seek(from);
-        stop = until;
+        if (from is int target)
+        {
+            start = target;
+            stop = until;
+            Loop = repeat && until.HasValue;
+            if (Position != target) PositionAt(target);
+        }
         if (loading) startPlaying = true;
         else
         {
@@ -180,7 +201,7 @@ internal sealed class Playback : IDisposable
         }
         if (state == VLCState.Ended)
         {
-            if (Playing && Loop && stop.HasValue) Play(start, stop.Value);
+            if (Playing && Loop && stop.HasValue) Play(start, stop, repeat: true);
             else { SetPlaying(false); Position = length; Moved?.Invoke(length); timer.Stop(); }
             return;
         }
@@ -198,7 +219,8 @@ internal sealed class Playback : IDisposable
         Position = (int)Math.Clamp(native + shift + Math.Min(320, clock.ElapsedMilliseconds * rate), 0, length);
         if (stop is int end && Position >= end)
         {
-            if (Loop) { Seek(start); Play(start, end); return; }
+            if (Loop) { Play(start, end, repeat: true); return; }
+            stop = null;
             Pause();
             Position = end;
         }

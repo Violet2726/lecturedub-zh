@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     private Document? document;
     private Health? health;
     private Playback? playback;
-    private bool busy, initialized, closing, binding;
+    private bool busy, initialized, closing, binding, checkingEngine;
 
     internal MainWindow(Workspace workspace, Engine engine)
     {
@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         }
         Palette.Apply(preferences.Light);
         InitializeComponent();
+        SetReadingSize(preferences.ReadingSize);
         LabelAppearance();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
@@ -51,12 +52,6 @@ public partial class MainWindow : Window
         };
         Projects.ItemsSource = projects;
         Transcript.SizeChanged += (_, _) => LayoutSearch();
-        Lines.SizeChanged += (_, _) =>
-        {
-            // Recycled rows can change the extent after the first Loaded pass.
-            if (current != null && !expanded)
-                Dispatcher.InvokeAsync(KeepSelectionVisible, DispatcherPriority.Background);
-        };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
         PreviewMouseDown += (_, _) =>
@@ -91,7 +86,7 @@ public partial class MainWindow : Window
         preferences = preferences with { Light = !Palette.IsLight };
         Palette.Apply(preferences.Light);
         LabelAppearance();
-        EngineIndicator.Fill = BrushAt(Ready ? "Success" : health == null ? "Coral" : "Amber");
+        EngineIndicator.Fill = BrushAt(checkingEngine ? "Muted" : Ready ? "Success" : health == null ? "Coral" : "Amber");
         LayoutRail();
         UpdateControls();
         Track.Redraw();
@@ -101,6 +96,7 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        Task check = Task.CompletedTask;
         await Guard(async () =>
         {
             var errors = new List<string>();
@@ -111,18 +107,24 @@ public partial class MainWindow : Window
             initialized = true;
             LayoutRail();
             var first = projects.FirstOrDefault(p => p.Id == preferences.Last) ?? projects.FirstOrDefault();
-            if (first == null) await RefreshHealth();
-            else await Task.WhenAll(RefreshHealth(), SelectProject(first));
+            // A GPU probe may finish after the working document. Editing and
+            // playback need the document, while generation also needs the probe.
+            check = RefreshHealth();
+            if (first != null) await SelectProject(first);
             if (errors.Count > 0) Inform("部分记录未能打开", string.Join("\n", errors));
         });
+        try { await check; }
+        catch (Exception ex) { if (!closing) Report(ex); }
     }
 
     private async Task RefreshHealth(Health? verified = null)
     {
+        checkingEngine = true;
         Status.Text = "正在检查本地引擎…";
         try
         {
             health = verified ?? await engine.Request<Health>(new { op = "health" });
+            if (closing) return;
             EngineIndicator.Fill = BrushAt(Ready ? "Success" : "Amber");
             EngineLabel.Text = Ready ? "本地引擎就绪" : "需要准备资源";
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
@@ -136,10 +138,10 @@ public partial class MainWindow : Window
             WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "资源准备期间，原片和稿件保留在本机";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
-            UpdateControls();
         }
         catch
         {
+            if (closing) return;
             health = null;
             EngineIndicator.Fill = BrushAt("Coral");
             EngineLabel.Text = "引擎不可用";
@@ -147,6 +149,11 @@ public partial class MainWindow : Window
             WelcomeInfo.Text = "请检查本地引擎或重新安装应用。原片和工作稿保留在任务目录。";
             WelcomeAction.Text = "检查引擎";
             throw;
+        }
+        finally
+        {
+            checkingEngine = false;
+            if (!closing) UpdateControls();
         }
     }
 
@@ -220,10 +227,10 @@ public partial class MainWindow : Window
         TaskCount.Text = projects.Count.ToString();
         NoProjects.Visibility = ShowIf(projects.Count == 0);
         ImportButton.IsEnabled = NewButton.IsEnabled = !busy && Ready;
-        AttachButton.IsEnabled = EngineButton.IsEnabled = !busy;
+        AttachButton.IsEnabled = WelcomeOpen.IsEnabled = !busy;
         OpenJobFolder.IsEnabled = active != null && !busy;
         Projects.IsEnabled = !busy;
-        WelcomeButton.IsEnabled = WelcomeOpen.IsEnabled = !busy;
+        EngineButton.IsEnabled = WelcomeButton.IsEnabled = !busy && !checkingEngine;
         Welcome.Visibility = ShowIf(active == null);
         ProjectArea.Visibility = ProjectHeader.Visibility = HeaderActions.Visibility = DetailsButton.Visibility = ShowIf(active != null);
         if (active == null) return;
@@ -259,15 +266,13 @@ public partial class MainWindow : Window
         ModeButton.Foreground = primary ? Brushes.White : BrushAt("Text");
         ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
-        EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy;
+        EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
         ProjectStatus.Text = Dirty ? "校订中" : active.Status;
         ProjectStatus.Foreground = BrushAt(Dirty || active.State is "edited" or "interrupted" ? "Amber" :
             active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : "Success");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
-        MetricsText.Text = document?.Seconds is double sec
-            ? $"上次用时 {sec:0.0} 秒    ·    RTF {sec * 1000 / active.Media.Duration:0.00}" +
-              (document.PeakMib is double peak ? $"    ·    峰值 {peak:0} MiB" : "") : "";
+        DetailsButton.ToolTip = document?.RunSummary ?? "查看任务详情和各阶段用时";
         RefreshCounts();
     }
 
@@ -513,7 +518,7 @@ public partial class MainWindow : Window
     {
         if (sender is not Button { ContextMenu: { } menu } button) return;
         menu.PlacementTarget = button;
-        menu.Placement = PlacementMode.Bottom;
+        menu.Placement = button == ReviewSizeButton ? PlacementMode.Top : PlacementMode.Bottom;
         menu.IsOpen = true;
     }
 
@@ -584,13 +589,13 @@ public partial class MainWindow : Window
         LayoutRail();
         bool slim = ActualHeight < 740;
         bool tight = ActualWidth < 940;
-        EnglishText.MaxHeight = slim ? 22 : ActualHeight < 875 ? 44 : 66;
+        LayoutReading();
         Chinese.MinHeight = slim ? 50 : 60;
         if (e.HeightChanged)
         {
             WelcomeArt.Height = ActualHeight < 610 ? 104 : ActualHeight < 730 ? 148 : 196;
             PreviewHeight.Height = new GridLength(1, GridUnitType.Star);
-            InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 196 : slim ? 230 :
+            InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 210 : slim ? 230 :
                 ActualHeight < 875 ? 250 : 283);
             LayoutWave();
         }
@@ -600,7 +605,7 @@ public partial class MainWindow : Window
         ProjectStatus.Visibility = ShowIf(ActualWidth >= 1060);
         MediaDetails.Visibility = ShowIf(ActualWidth >= 1290);
         DeviceLabel.Visibility = ShowIf(!tight);
-        MetricsText.Visibility = ShowIf(!tight);
+        DetailsLabel.Visibility = ShowIf(!tight);
         TimelineHint.Visibility = ShowIf(ActualWidth >= 1050);
         UpdateViewingPane();
     }
@@ -609,10 +614,15 @@ public partial class MainWindow : Window
     {
         if (Sound == null || ViewingPane == null) return;
         double width = ViewingPane.ActualWidth;
+        bool tight = width < 480;
+        bool hours = active?.Media.Duration >= 3600000;
+        Original.Padding = Dubbed.Padding = new Thickness(tight ? 4 : 10, 4, tight ? 4 : 10, 4);
+        PlayTime.Margin = new Thickness(tight ? 6 : 13, 0, 0, 0);
+        PlayTime.FontSize = hours && tight ? 11.5 : 13;
         Sound.Visibility = ShowIf(width >= 584);
         TotalTime.Visibility = ShowIf(width >= 655);
         PreviewInfo.Visibility = ShowIf(width >= 770);
-        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= 508 && rows.Count > 0);
+        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= (hours ? 560 : 508) && rows.Count > 0);
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
         DurationText.Visibility = ShowIf(width >= 418);
         EditNumber.Visibility = ShowIf(width >= 442);

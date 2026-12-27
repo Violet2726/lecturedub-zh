@@ -388,7 +388,7 @@ internal class Dialogs : Window
         if (p.Error != null) d.Add($"{p.ErrorKind}  {p.Error}", "Coral");
         if (doc != null && doc.Stages.Length > 0)
         {
-            d.Section($"最近运行  ·  {doc.Seconds:0.0} 秒    /    整卡峰值 {doc.PeakMib:0} MiB");
+            d.Section(doc.RunSummary ?? "最近运行");
             foreach (var metric in doc.Stages)
             {
                 var line = new DockPanel();
@@ -413,6 +413,7 @@ internal class Dialogs : Window
             ("Ctrl + O","导入媒体"), ("Ctrl + B","展开或收起任务库"), ("Ctrl + F","搜索双语、读稿、回听或 #句号"),
             ("Enter  /  F3","查找下一处，按住 Shift 反向查找"), ("F2","编辑当前译文"), ("Ctrl + R","修订本句朗读稿"), ("F4","下一处待复核"),
             ("F6  /  Shift + F6","在任务库、字幕、播放、编辑和时间轴间切换"),
+            ("Ctrl + 滚轮","调整双语校对字号，也可用 Ctrl 加减号。Ctrl + 0 还原"),
             ("Ctrl + T","显示或隐藏时间轴"), ("←  /  →","时间轴内移动 100 毫秒，按住 Shift 移动 1 秒"),
             ("Alt + ↑  /  ↓","上一句或下一句"), ("空格","播放或暂停"), ("L","循环当前句"),
             ("Ctrl + 1  /  2","听原声或配音"), ("↑  /  ↓","在时间框调整 100 毫秒，按住 Shift 调整 10 毫秒"),

@@ -18,7 +18,7 @@ internal abstract class Observable : INotifyPropertyChanged
 
 internal sealed record Draft(string Revision, Cue[] Cues);
 internal sealed record Preferences(string? Storage = null, string? Last = null, int Volume = 80,
-    bool Light = false, bool? Library = null);
+    bool Light = false, bool? Library = null, int ReadingSize = 16);
 
 internal sealed class Project : Observable
 {

@@ -250,6 +250,7 @@ public partial class MainWindow
 
     private async void EnvironmentMenu(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
+        if (checkingEngine) return;
         var panel = new EnvironmentDialog(engine, workspace, health, Storage, running == null) { Owner = this };
         panel.ShowDialog();
         if (panel.Storage != Storage)

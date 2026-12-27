@@ -58,7 +58,13 @@ internal sealed record Metric(string Stage, string? Summary, double Seconds, dou
     int? Generated, int? Total, bool? Cached);
 
 internal sealed record Document(string Revision, string Stage, MediaInfo Media, string Warning, Cue[] English,
-    Line[] Lines, byte[]? Waveform, Metric[] Stages, double? Seconds, double? PeakMib, Options Options);
+    Line[] Lines, byte[]? Waveform, Metric[] Stages, double? Seconds, double? PeakMib, Options Options)
+{
+    [JsonIgnore]
+    public string? RunSummary => Seconds is double sec && Media.Duration > 0 ?
+        $"上次用时 {sec:0.0} 秒    ·    RTF {sec * 1000 / Media.Duration:0.00}" +
+        (PeakMib is double peak ? $"    ·    整卡峰值 {peak:0} MiB" : "") : null;
+}
 
 internal sealed record Options(
     string? English = null, string? Chinese = null, string? Reference = null, string? Glossary = null,

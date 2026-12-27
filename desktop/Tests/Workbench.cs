@@ -82,9 +82,14 @@ static partial class Program
         await Wait(() => win.Lines.Items.Count > 1 && win.Projects.IsEnabled, "opened a real transcript");
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Record("startup_to_editor_ms", timer.ElapsedMilliseconds);
+        Record("checking_at_editor", !win.EngineButton.IsEnabled);
+        Require(win.Chinese.IsEnabled && (win.EngineButton.IsEnabled ||
+            !win.ImportButton.IsEnabled && !win.GenerateButton.IsEnabled), "no inference while the engine is being checked");
         var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Missing player");
         await Wait(() => player.State == VLCState.Paused && player.VoutCount > 0, "source decoder ready");
         Record("startup_to_video_ms", timer.ElapsedMilliseconds);
+        await Wait(() => win.EngineButton.IsEnabled, "independent engine check settled");
+        Record("startup_to_controls_ms", timer.ElapsedMilliseconds);
         Record("dpi", VisualTreeHelper.GetDpi(win).PixelsPerDip);
         var total = win.Lines.Items.Count;
         Record("lines", total);
@@ -147,6 +152,7 @@ static partial class Program
         await Sample("edit_ms", 30, i => win.Chinese.Text = initial + new string('文', i + 1));
         win.Chinese.Text = initial;
         await Sample("timeline_zoom_ms", 24, i => win.Track.Zoom(i % 2 == 0 ? 2 : .5));
+        Record("workbench_mib", Environment.WorkingSet / 1048576);
         int middle = win.Lines.SelectedIndex;
         win.Chinese.Text = initial + "甲";
         win.Lines.SelectedIndex = middle + 1;
@@ -187,6 +193,53 @@ static partial class Program
             win.Lines.SelectedIndex == selectedIndex && win.Video.MediaPlayer == player,
             "appearance change keeps the current frame and selection");
         await Picture("light");
+        async Task ChooseSize(int size)
+        {
+            var entry = win.ReviewSizeButton.ContextMenu!.Items.OfType<MenuItem>().Single(item => item.Tag?.ToString() == size.ToString());
+            entry.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            var container = (ListBoxItem)win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem);
+            Require(entry.IsChecked && win.Chinese.FontSize == size && win.EnglishText.FontSize == size - 2 &&
+                System.Windows.Documents.TextElement.GetFontSize(Child<SentenceView>(container)!) == size,
+                "transcript and editor size " + size);
+        }
+        double videoHeight = win.Screen.ActualHeight;
+        var pausedClock = win.PlayTime.Text;
+        await ChooseSize(14);
+        double compactHeight = ((ListBoxItem)win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem)).ActualHeight;
+        await ChooseSize(20);
+        double largeHeight = ((ListBoxItem)win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem)).ActualHeight;
+        Require(largeHeight > compactHeight && win.Screen.ActualHeight == videoHeight &&
+            win.PlayTime.Text == pausedClock && win.Lines.SelectedIndex == selectedIndex, "reading size reflows text only");
+        await Picture("large");
+        Click(win.ReviewSizeButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        var sizeMenu = win.ReviewSizeButton.ContextMenu!;
+        Require(sizeMenu.IsOpen && sizeMenu.Items.OfType<MenuItem>().Count(item => item.IsChecked) == 1,
+            "font menu marks exactly one size");
+        await Capture(sizeMenu, output, "font-menu");
+        sizeMenu.IsOpen = false;
+        win.Width = win.MinWidth; win.Height = win.MinHeight;
+        var split = win.TranscriptWidth.Width;
+        win.TranscriptWidth.Width = new GridLength(434);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.PlayTime.TranslatePoint(new Point(win.PlayTime.ActualWidth, 0), win.PlayButton).X <= 0,
+            "clock fits beside the play control");
+        Require(win.Chinese.ActualWidth >= 230 && win.Chinese.IsVisible && win.MarkButton.IsVisible,
+            "large editor fits the narrowest preview pane");
+        bool SelectionVisible()
+        {
+            if (win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) is not ListBoxItem cell)
+                return false;
+            double y = cell.TranslatePoint(new Point(), win.Lines).Y, end = y + cell.ActualHeight;
+            if (cell.ActualHeight > win.Lines.ActualHeight) return y < win.Lines.ActualHeight && end > 0;
+            return y >= -1 && end <= win.Lines.ActualHeight + 1;
+        }
+        Require(SelectionVisible(), "large selected sentence remains visible after shrinking");
+        await Picture("minimum");
+        win.TranscriptWidth.Width = split;
+        win.Width = 1480; win.Height = 960;
+        await ChooseSize(16);
         Click(win.AppearanceButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(!Palette.IsLight, "dark workspace restored");
@@ -233,21 +286,69 @@ static partial class Program
         Position("layout complete");
         await Picture("maximized");
         Position("maximized");
-        var selected = win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) as ListBoxItem;
-        Require(selected != null && (selected.ActualHeight > win.Lines.ActualHeight ||
-            selected.TranslatePoint(new Point(), win.Lines).Y is double y &&
-            y >= -1 && y + selected.ActualHeight <= win.Lines.ActualHeight + 1),
-            "selected line remains fully visible when maximizing");
+        Require(SelectionVisible(), "selected line remains fully visible when maximizing");
         win.WindowState = WindowState.Normal;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        int parked = win.Lines.SelectedIndex;
+        scroll.ScrollToVerticalOffset(parked > total / 2 ? 0 : scroll.ScrollableHeight);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(!SelectionVisible(), "reading another part of the transcript");
+        win.Width -= 88;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Lines.SelectedIndex == parked && !SelectionVisible(), "resizing preserves an independent scroll");
+        win.Width += 88;
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("focus");
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        // Follow a continuous native playback interval without snapshot requests.
+        int interval = Math.Min(12000, media.Duration / 2);
+        int offset = Math.Min(row.Start, Math.Max(0, media.Duration - interval - 1500));
+        win.SeekBar.Value = offset;
+        Click(win.PlayButton);
+        await Wait(() => player.State == VLCState.Playing && win.SeekBar.Value > offset + 450, "continuous playback");
+        using (var playing = player.Media!)
+        using (var client = Process.GetCurrentProcess())
+        {
+            var begin = playing.Statistics;
+            var cpu = client.TotalProcessorTime;
+            double start = win.SeekBar.Value;
+            var timeline = win.Lines.Items.Cast<ReviewRow>().ToArray();
+            var followed = new HashSet<int>();
+            int samples = 0, differences = 0;
+            var wall = Stopwatch.StartNew();
+            while (wall.ElapsedMilliseconds < interval && player.State == VLCState.Playing)
+            {
+                await Task.Delay(50);
+                samples++;
+                int ms = (int)win.SeekBar.Value;
+                int at = ReviewRow.At(timeline, ms);
+                if (win.PlayTime.Text != Format.Clock(ms, true) || at >= 0 && at != win.Lines.SelectedIndex)
+                    differences++;
+                followed.Add(win.Lines.SelectedIndex);
+            }
+            double elapsed = wall.Elapsed.TotalMilliseconds;
+            var end = playing.Statistics;
+            Record("playback", new
+            {
+                seconds = Math.Round(elapsed / 1000, 2),
+                advanced_ms = win.SeekBar.Value - start, samples, differences, selected = followed.Count,
+                displayed = end.DisplayedPictures - begin.DisplayedPictures,
+                lost = end.LostPictures - begin.LostPictures,
+                cpu_pct = Math.Round((client.TotalProcessorTime - cpu).TotalMilliseconds * 100 /
+                    (elapsed * Environment.ProcessorCount), 2),
+                working_set_mib = Environment.WorkingSet / 1048576
+            });
+            Require(win.SeekBar.Value > start && differences == 0, "selection follows the visible clock through playback");
+        }
+        Click(win.PlayButton);
+        await Wait(() => player.State == VLCState.Paused, "pause after following the transcript");
         win.SeekBar.Value = doc.Lines[total - 2].Start;
         Require(win.Lines.SelectedIndex == total - 2, "seeking through the player selects the timed caption");
         string draft = win.Chinese.Text + "（草稿）";
         win.Chinese.Text = draft;
+        await ChooseSize(18);
+        Require(win.Chinese.Text == draft && win.SaveButton.IsEnabled, "reading size preserves unsaved input");
         await Task.Delay(850);
         Record("draft_bytes", new DirectoryInfo(Path.Combine(store.Root, "Drafts")).GetFiles("*.json").Sum(f => f.Length));
         win.Close();
@@ -258,6 +359,7 @@ static partial class Program
         Record("restore_ms", timer.ElapsedMilliseconds);
         Require(!reopen.BrandName.IsVisible && reopen.PlayButton.IsVisible && reopen.Chinese.IsVisible,
             "reopening in a compact window fits the project controls");
+        Require(reopen.Chinese.FontSize == 18, "reading size survives restart");
         Require(reopen.Chinese.Text == draft, "selected sentence restored with its draft");
         reopen.UndoLine.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(!reopen.SaveButton.IsEnabled && store.GetDraft(project) == null, "revert clears just this draft");

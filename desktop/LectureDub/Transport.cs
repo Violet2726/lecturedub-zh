@@ -37,6 +37,7 @@ public partial class MainWindow
     private void LayoutPreview()
     {
         bool hasLines = rows.Count != 0;
+        ReviewSizeButton.Visibility = ShowIf(hasLines && !expanded);
         Transcript.Visibility = ShowIf(!expanded);
         TranscriptHeader.Visibility = EmptyIcon.Visibility = AudioChoice.Visibility =
             LoopButton.Visibility = ShowIf(hasLines);
@@ -82,6 +83,12 @@ public partial class MainWindow
                     Warn(message);
                 };
                 playback.PlayingChanged += playing => PlayButton.Content = FindResource(playing ? "Icon.Pause" : "Icon.Play");
+                playback.LoopChanged += enabled =>
+                {
+                    if (enabled) LoopButton.SetResourceReference(BackgroundProperty, "Brand");
+                    else LoopButton.ClearValue(BackgroundProperty);
+                    LoopButton.ToolTip = enabled ? "关闭循环   L" : "循环当前句   L";
+                };
                 playback.Moved += TrackPosition;
             }
             playback.Pause();
@@ -144,7 +151,7 @@ public partial class MainWindow
         bool resume = resumeScrub;
         SeekBar.ReleaseMouseCapture();
         SeekTo(target);
-        if (resume) playback?.Play(target);
+        if (resume) playback?.Play();
         e.Handled = true;
     }
 
@@ -195,10 +202,10 @@ public partial class MainWindow
     {
         if (playback == null || active == null) return;
         if (playback.Playing) playback.Pause();
-        else playback.Play(playback.Position >= active.Media.Duration - 40 ? 0 : playback.Position);
+        else playback.Play(playback.Position >= active.Media.Duration - 40 ? 0 : null);
     }
 
-    private void Segment(bool chinese)
+    private void Segment(bool chinese, bool repeat = false)
     {
         if (active == null || current == null || playback == null || chinese && !CanHear) return;
         var row = current;
@@ -211,8 +218,9 @@ public partial class MainWindow
         }
         int from = rows[left].Value.Start;
         int to = Math.Max(rows[right].Value.End, chinese ? rows[right].Original.SpeechEnd ?? 0 : 0);
+        repeat |= playback.Loop;
         if (Dubbed.IsChecked != chinese) ShowPreview(chinese, from);
-        playback.Play(from, to);
+        playback.Play(from, to, repeat);
     }
 
     private void PlayOriginal(object sender, RoutedEventArgs e) => Segment(false);
@@ -222,10 +230,8 @@ public partial class MainWindow
     private void Loop(object sender, RoutedEventArgs e)
     {
         if (playback == null || current == null) return;
-        playback.Loop = !playback.Loop;
-        LoopButton.Foreground = playback.Loop ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Gainsboro;
-        LoopButton.Background = playback.Loop ? BrushAt("Brand") : System.Windows.Media.Brushes.Transparent;
-        if (playback.Loop && current != null) Segment(Dubbed.IsChecked == true);
+        if (playback.Loop) playback.Loop = false;
+        else Segment(Dubbed.IsChecked == true, repeat: true);
     }
 
     private void Rate(object sender, RoutedEventArgs e)
@@ -279,7 +285,9 @@ public partial class MainWindow
         bool edit = Keyboard.FocusedElement is TextBoxBase;
         if (key == Key.Escape && SeekBar.IsMouseCaptured)
         {
+            bool resume = resumeScrub;
             SeekBar.ReleaseMouseCapture();
+            if (resume) playback?.Play();
             e.Handled = true;
             return;
         }
@@ -300,6 +308,10 @@ public partial class MainWindow
         else if (key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) ToggleLibrary(sender, e);
         else if (overlayOpen && key == Key.Escape) DismissLibrary();
         else if (active == null) return;
+        else if (rows.Count > 0 && !expanded && Keyboard.Modifiers is ModifierKeys.Control or (ModifierKeys.Control | ModifierKeys.Shift)
+            && key is Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract or Key.D0 or Key.NumPad0)
+            SetReadingSize(key is Key.D0 or Key.NumPad0 ? 16 :
+                preferences.ReadingSize + (key is Key.Add or Key.OemPlus ? 2 : -2));
         else if (key == Key.F6 && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
             CycleFocus(Keyboard.Modifiers == ModifierKeys.Shift);
         else if ((key == Key.F3 || key == Key.Enter && Find.IsKeyboardFocusWithin)

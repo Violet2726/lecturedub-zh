@@ -44,8 +44,11 @@ static partial class Program
             {
                 Source = new Uri("pack://application:,,,/LectureDub;component/Theme.xaml")
             };
-            TestAppearance(app);
-            if (args.Length == 0) return 0;
+            if (args.Length == 0)
+            {
+                TestAppearance(app);
+                return 0;
+            }
             if (args.Length != 3) throw new ArgumentException("Specify install folder, real job and output for layout captures.");
             app.Startup += async (_, _) =>
             {
@@ -55,6 +58,7 @@ static partial class Program
                     if (workflow) await Workflow(store, args[0], args[1], args[2]);
                     else if (bench) await Workbench(store, args[0], args[1], args[2]);
                     else await TestReview(store, args[0], args[1], args[2]);
+                    TestAppearance(app);
                     app.Shutdown();
                 }
                 catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }

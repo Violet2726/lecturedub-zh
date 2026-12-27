@@ -14,7 +14,7 @@
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>LectureDub.ico</ApplicationIcon>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <Product>LectureDub-ZH</Product>
     <Company>LectureDub-ZH</Company>
     <Description>本地视频翻译与配音工作站</Description>

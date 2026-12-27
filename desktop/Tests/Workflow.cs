@@ -180,6 +180,30 @@ static partial class Program
         Require(!win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled, "changed settings cannot deliver stale media");
         await ToggleTrack();
         Require(win.ExportButton.IsEnabled && win.Dubbed.IsEnabled, "restoring verified options recovers delivery");
+        var audition = original.Lines.First(line => line.End - line.Start is > 1300 and < 4500);
+        int stop = Math.Max(audition.End, audition.SpeechEnd ?? 0);
+        win.Lines.SelectedIndex = audition.Index - 1;
+        Click(win.PlayDub);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
+            win.SeekBar.Value > audition.Start + 300, "audition started");
+        Click(win.PlayButton);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "audition paused");
+        Click(win.PlayButton);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "audition resumed");
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused || win.SeekBar.Value > stop + 200,
+            "reached the end of the audition");
+        Console.WriteLine($"Audition end {stop} ms, cursor {win.SeekBar.Value} ms, decoder {mediaPlayer.Time} ms");
+        Require(mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && win.SeekBar.Value == stop,
+            "resuming a sentence preserves the stop point");
+        Click(win.LoopButton);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
+            win.SeekBar.Value >= audition.Start + 660 && win.SeekBar.Value < stop, "repeat inside the sentence");
+        await Wait(() => win.SeekBar.Value >= audition.Start && win.SeekBar.Value < audition.Start + 480,
+            "repeat returns to the same start");
+        Click(win.LoopButton);
+        Click(win.PlayButton);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "repeat can be stopped");
+
         _ = win.Dispatcher.InvokeAsync(() => Click(win.ExportButton));
         var cancel = await Panel("导出成片");
         var destination = Field(cancel, "保存到");
