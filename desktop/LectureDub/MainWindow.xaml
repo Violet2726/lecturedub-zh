@@ -6,7 +6,7 @@
         Loaded="OnLoaded" Closing="OnClosing" Closed="OnClosed" SizeChanged="OnSizeChanged"
         PreviewKeyDown="OnKeyDown" Drop="OnDrop" DragOver="OnDragOver" DragLeave="OnDragLeave">
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="51" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+        <WindowChrome CaptionHeight="47" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
     <Window.Resources>
         <Style TargetType="MenuItem">
@@ -38,6 +38,7 @@
             </Setter>
         </Style>
         <Style TargetType="ContextMenu">
+            <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
             <Setter Property="Foreground" Value="{DynamicResource Text}"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="Template">
@@ -51,18 +52,18 @@
     </Window.Resources>
     <Grid x:Name="Frame" Background="{DynamicResource Background}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="54"/>
+            <RowDefinition Height="50"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="34"/>
         </Grid.RowDefinitions>
-        <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Divider}" Background="{DynamicResource Rail}">
+        <Border Background="{DynamicResource Rail}">
             <DockPanel Margin="17,0,0,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Image Source="{StaticResource Wordmark}" Width="30" Height="30" ToolTip="LectureDub ZH"/>
+                    <Image Source="{StaticResource Wordmark}" Width="26" Height="26" ToolTip="LectureDub ZH"/>
                     <StackPanel x:Name="BrandName" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="LectureDub" FontWeight="SemiBold" FontSize="18"/>
-                        <TextBlock Text="ZH" Foreground="{DynamicResource Accent}" FontSize="12" FontWeight="SemiBold" Margin="4,5,0,0"/>
+                        <TextBlock Text="LectureDub" FontWeight="SemiBold" FontSize="16"/>
+                        <TextBlock Text="ZH" Foreground="{DynamicResource Muted}" FontSize="11" FontWeight="Medium" Margin="4,4,0,0"/>
                     </StackPanel>
                     <Border Width="1" Height="19" Background="{DynamicResource Edge}" Margin="15,0,10,0"/>
                     <Button x:Name="LibraryButton" WindowChrome.IsHitTestVisibleInChrome="True" Style="{StaticResource Flat}" Click="ToggleLibrary" ToolTip="显示或收起任务库   Ctrl+B" AutomationProperties.Name="任务库">
@@ -142,7 +143,7 @@
                     <TextBlock Text="/" Foreground="{DynamicResource Muted}" Opacity="0.7" FontSize="16" Margin="0,0,17,0" VerticalAlignment="Center"/>
                     <Grid HorizontalAlignment="Left">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TitleText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="15" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TitleText" FontWeight="Medium" TextTrimming="CharacterEllipsis" FontSize="14" VerticalAlignment="Center"/>
                         <TextBlock Grid.Column="1" x:Name="ProjectStatus" FontSize="13" Margin="13,0,0,0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
                     </Grid>
                 </DockPanel>
@@ -213,7 +214,7 @@
                     </Button>
                 </Grid>
             </Border>
-            <Grid Grid.Column="1" x:Name="ProjectArea" Visibility="Collapsed" Background="{DynamicResource Panel}">
+            <Grid Grid.Column="1" x:Name="ProjectArea" Visibility="Collapsed" Background="{DynamicResource Rail}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition/><RowDefinition x:Name="TimelineHeight" Height="156"/>
@@ -225,13 +226,13 @@
                         <TextBlock x:Name="Warning" AutomationProperties.LiveSetting="Assertive" FontSize="13" Foreground="{DynamicResource Amber}" TextWrapping="Wrap" MaxHeight="58" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                     </DockPanel>
                 </Border>
-                <Grid Grid.Row="1">
+                <Grid Grid.Row="1" x:Name="WorkPanes" Margin="6,0,6,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="TranscriptWidth" Width="0.9*" MinWidth="342"/>
-                        <ColumnDefinition Width="1"/>
-                        <ColumnDefinition Width="1.1*" MinWidth="385"/>
+                        <ColumnDefinition x:Name="SplitGap" Width="6"/>
+                        <ColumnDefinition x:Name="PreviewWidth" Width="1.1*" MinWidth="385"/>
                     </Grid.ColumnDefinitions>
-                    <Border x:Name="Transcript" PreviewMouseWheel="ZoomReading" Background="{DynamicResource Panel}">
+                    <Border x:Name="Transcript" CornerRadius="9" Padding="0,0,0,6" PreviewMouseWheel="ZoomReading" Background="{DynamicResource Panel}">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
                             <Border x:Name="TranscriptHeader" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1" Padding="20,14,17,0">
@@ -246,7 +247,7 @@
                                             <Button x:Name="ClearFind" Style="{StaticResource ActionIcon}" ToolTip="清空搜索   Esc" Content="{StaticResource Icon.Close}" Click="ClearSearch"/>
                                         </StackPanel>
                                         <Grid x:Name="FindBox" Margin="18,0,0,0">
-                                            <TextBox x:Name="Find" VerticalAlignment="Center" Height="33" FontSize="14" Padding="34,3,9,3"
+                                            <TextBox x:Name="Find" VerticalAlignment="Center" Height="32" FontSize="13" Padding="33,3,9,3" BorderBrush="Transparent"
                                                 TextChanged="SearchChanged" AutomationProperties.Name="查找双语、读稿、回听或句号" ToolTip="输入文字或 #句号，按 Enter 跳转，Shift+Enter 返回"/>
                                             <ContentControl Content="{StaticResource Icon.Find}" Style="{StaticResource Glyph}" Margin="10,0,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource Muted}"/>
                                             <DockPanel x:Name="FindHint" Margin="34,0,7,0" IsHitTestVisible="False">
@@ -257,7 +258,7 @@
                                             </DockPanel>
                                         </Grid>
                                     </DockPanel>
-                                    <DockPanel Margin="0,9,0,0" Height="38">
+                                    <DockPanel Margin="0,7,0,4" Height="34">
                                         <Button x:Name="NextReview" DockPanel.Dock="Right" Click="NextIssue" ToolTip="下一处待复核   F4" AutomationProperties.Name="下一处待复核" Style="{StaticResource Quiet}" Padding="5,0" Margin="0,0,0,4">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock x:Name="NextLabel" Text="下一处" Margin="0,0,5,0" FontSize="13"/>
@@ -265,10 +266,10 @@
                                             </StackPanel>
                                         </Button>
                                         <StackPanel Orientation="Horizontal">
-                                            <RadioButton x:Name="AllTab" Content="全部" Style="{StaticResource Underline}" GroupName="filter" IsChecked="True" Checked="FilterChanged" Tag="all"/>
-                                            <RadioButton x:Name="ReviewTab" Content="待复核" Style="{StaticResource Underline}" GroupName="filter" Checked="FilterChanged" Tag="review"/>
-                                            <RadioButton x:Name="EditTab" Content="已修改" Style="{StaticResource Underline}" GroupName="filter" Checked="FilterChanged" Tag="edited"/>
-                                            <RadioButton x:Name="DoneTab" Content="已核对" Style="{StaticResource Underline}" GroupName="filter" Checked="FilterChanged" Tag="marked" Margin="0"/>
+                                            <RadioButton x:Name="AllTab" Content="全部" Style="{StaticResource Choice}" GroupName="filter" IsChecked="True" Checked="FilterChanged" Tag="all"/>
+                                            <RadioButton x:Name="ReviewTab" Content="待复核" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="review"/>
+                                            <RadioButton x:Name="EditTab" Content="已修改" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="edited"/>
+                                            <RadioButton x:Name="DoneTab" Content="已核对" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="marked" Margin="0"/>
                                         </StackPanel>
                                     </DockPanel>
                                 </StackPanel>
@@ -284,6 +285,14 @@
                                     <DataTemplate><local:SentenceView/></DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
+                            <Button Grid.Row="1" x:Name="FollowButton" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                                Visibility="Collapsed" Click="ResumeFollow" ToolTip="回到播放位置，保留当前进度" Margin="0,0,0,12"
+                                Background="{DynamicResource Raised}" Foreground="{DynamicResource Accent}" Padding="11,5" MinHeight="30">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Focus}" FontSize="15" Margin="0,0,7,0"/>
+                                    <TextBlock Text="回到播放位置" FontSize="13"/>
+                                </StackPanel>
+                            </Button>
                             <StackPanel x:Name="EmptyList" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20" MaxWidth="300">
                                 <local:VoiceArt x:Name="PendingArt" Width="248" Height="82" Margin="0,0,0,18" IsHitTestVisible="False"/>
                                 <ContentControl x:Name="EmptyIcon" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Captions}" FontSize="32" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
@@ -293,9 +302,10 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                    <GridSplitter x:Name="TranscriptSplit" Panel.ZIndex="2" Grid.Column="1" Width="9" Margin="-4,0"
+                    <GridSplitter x:Name="TranscriptSplit" Panel.ZIndex="2" Grid.Column="1" Width="10" Margin="-2,0"
                         HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext"
-                        ShowsPreview="True" AutomationProperties.Name="调整校对区和预览区宽度">
+                        DragCompleted="RememberSplit" KeyUp="RememberSplit" MouseDoubleClick="ResetSplit"
+                        ToolTip="拖动改变校对栏宽度，双击还原" ShowsPreview="True" AutomationProperties.Name="调整校对区和预览区宽度">
                         <GridSplitter.Template>
                             <ControlTemplate TargetType="GridSplitter">
                                 <Grid Background="Transparent">
@@ -333,15 +343,23 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBox x:Name="JumpTime" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            FontFamily="{StaticResource Mono}" FontSize="13" Width="132" Height="30" MinHeight="30"
+                                            Background="#27282E" Foreground="#FAFAFF" Padding="8,2"
+                                            AutomationProperties.Name="跳到时间" ToolTip="输入分:秒或时:分:秒，可带毫秒。Enter 定位，Esc 取消。"
+                                            LostKeyboardFocus="EndJump"/>
+                                        <StackPanel x:Name="PositionGroup" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Border x:Name="AudioChoice" CornerRadius="7" Background="#0F0F13" Padding="2" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal">
                                                     <RadioButton x:Name="Original" Content="原片" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" IsChecked="True" ToolTip="切换至原片，保留播放位置"/>
                                                     <RadioButton x:Name="Dubbed" Content="配音" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" ToolTip="切换至配音，保留播放位置"/>
                                                 </StackPanel>
                                             </Border>
-                                            <TextBlock x:Name="PlayTime" FontFamily="{StaticResource Mono}" Foreground="#FAFAFF" FontSize="13" Margin="13,0,0,0" VerticalAlignment="Center" Text="00:00.000"/>
-                                            <TextBlock x:Name="TotalTime" FontFamily="{StaticResource Mono}" Foreground="#B7B6C2" FontSize="12" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                                            <Button x:Name="JumpButton" Click="StartJump" Style="{StaticResource Quiet}" Padding="3,1" Foreground="#FAFAFF"
+                                                ToolTip="跳到指定时间   Ctrl+G" AutomationProperties.Name="跳到时间">
+                                                <TextBlock x:Name="PlayTime" FontFamily="{StaticResource Mono}" FontWeight="Normal" FontSize="13" Text="00:00.000"/>
+                                            </Button>
+                                            <TextBlock x:Name="TotalTime" FontFamily="{StaticResource Mono}" Foreground="#B7B6C2" FontSize="12" VerticalAlignment="Center" Margin="2,0,0,0"/>
                                             <TextBlock x:Name="PreviewInfo" Style="{StaticResource Small}" Foreground="#C2C1CB" Margin="10,0,0,0"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -362,7 +380,8 @@
                         </Border>
                         <GridSplitter x:Name="EditorSplit" Grid.Row="1" Height="8" Margin="0,-3,0,-4" Panel.ZIndex="2"
                             VerticalAlignment="Center" HorizontalAlignment="Stretch" Background="Transparent"
-                            ResizeBehavior="PreviousAndNext" ShowsPreview="True" AutomationProperties.Name="调整画面和编辑区高度">
+                            ResizeBehavior="PreviousAndNext" DragCompleted="RememberSplit" KeyUp="RememberSplit" MouseDoubleClick="ResetSplit"
+                            ToolTip="拖动改变编辑区高度，双击还原" ShowsPreview="True" AutomationProperties.Name="调整画面和编辑区高度">
                             <GridSplitter.Template>
                                 <ControlTemplate TargetType="GridSplitter">
                                     <Grid Background="Transparent">
@@ -374,10 +393,10 @@
                                 </ControlTemplate>
                             </GridSplitter.Template>
                         </GridSplitter>
-                        <Border x:Name="EditorPanel" PreviewMouseWheel="ZoomReading" Grid.Row="2" Padding="18,8,16,12" Background="{DynamicResource Panel}">
+                        <Border x:Name="EditorPanel" CornerRadius="0,0,9,9" PreviewMouseWheel="ZoomReading" Grid.Row="2" Padding="18,8,16,12" Background="{DynamicResource Panel}">
                             <Grid>
                                 <Grid x:Name="Inspector">
-                                    <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition/><RowDefinition Height="39"/></Grid.RowDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/><RowDefinition Height="38"/></Grid.RowDefinitions>
                                     <DockPanel Margin="0,0,0,3">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                             <Button x:Name="UndoEdit" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Undo}" FontSize="16" ToolTip="撤销修改   Ctrl+Z" Click="Undo"/>
@@ -392,55 +411,55 @@
                                         </StackPanel>
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock x:Name="EditNumber" FontFamily="{StaticResource Mono}" FontSize="14" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="1,0,16,4"/>
-                                            <RadioButton x:Name="TextTab" GroupName="editor" Content="编辑译文" Style="{StaticResource Underline}" IsChecked="True" Checked="EditTabChanged"/>
-                                            <RadioButton x:Name="VoiceTab" GroupName="editor" Content="读稿与回听" Style="{StaticResource Underline}" Margin="0" Checked="EditTabChanged"/>
+                                            <RadioButton x:Name="TextTab" GroupName="editor" Content="编辑译文" Style="{StaticResource Choice}" IsChecked="True" Checked="EditTabChanged"/>
+                                            <RadioButton x:Name="VoiceTab" GroupName="editor" Content="读稿与回听" Style="{StaticResource Choice}" Margin="0" Checked="EditTabChanged"/>
                                         </StackPanel>
                                     </DockPanel>
-                                    <ScrollViewer Grid.Row="1" x:Name="EditScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-                                        <StackPanel Margin="0,3,2,0">
-                                            <Button x:Name="EvidenceBox" Visibility="Collapsed" Style="{StaticResource Quiet}" Background="{DynamicResource Caution}"
-                                                HorizontalContentAlignment="Stretch" Padding="9,4" Foreground="{DynamicResource Amber}" MinHeight="24" Margin="0,0,0,5"
-                                                ToolTip="查看本句需要复核的依据" Click="ShowEvidence">
-                                                <DockPanel>
-                                                    <ContentControl Content="{StaticResource Icon.Warn}" Style="{StaticResource Glyph}" FontSize="13" Margin="0,0,6,0"/>
-                                                    <ContentControl Content="{StaticResource Icon.Next}" Style="{StaticResource Glyph}" FontSize="10" DockPanel.Dock="Right" Margin="6,0,0,0"/>
-                                                    <TextBlock x:Name="EvidenceSummary" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                </DockPanel>
-                                            </Button>
-                                            <StackPanel x:Name="TextPanel">
-                                                <DockPanel x:Name="OriginalRow" Margin="1,0,0,5">
-                                                    <Button x:Name="EnglishEdit" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="修订对应的英文原稿" Click="EditEnglish" VerticalAlignment="Top"/>
-                                                    <TextBlock Style="{StaticResource Small}" FontWeight="SemiBold" Text="EN" VerticalAlignment="Top" Width="30" Margin="0,4,0,0"/>
-                                                    <TextBlock x:Name="EnglishText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" Margin="0,3,5,0"/>
-                                                </DockPanel>
-                                                <DockPanel>
-                                                    <TextBlock Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Text="ZH" Width="31" VerticalAlignment="Top" Margin="0,9,0,0"/>
-                                                    <TextBox x:Name="Chinese" TextWrapping="Wrap" AcceptsReturn="False" MinHeight="68" MaxHeight="150" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="12,7" TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
-                                                </DockPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="31,8,0,3" VerticalAlignment="Center">
-                                                    <Button Content="{StaticResource Icon.In}" x:Name="InButton" Style="{StaticResource ActionIcon}" ToolTip="将播放头设为本句起点   I" Click="SetIn"/>
-                                                    <TextBox x:Name="FromTime" TextChanged="TimeModified" Style="{StaticResource Stamp}" ToolTip="起点，可用 ↑ ↓ 微调" AutomationProperties.Name="起点时间" PreviewKeyDown="Nudge" LostKeyboardFocus="CommitTime"/>
-                                                    <TextBlock Text="—" Style="{StaticResource Small}" Margin="5,0"/>
-                                                    <TextBox x:Name="ToTime" TextChanged="TimeModified" Style="{StaticResource Stamp}" ToolTip="终点，可用 ↑ ↓ 微调" AutomationProperties.Name="终点时间" PreviewKeyDown="Nudge" LostKeyboardFocus="CommitTime"/>
-                                                    <Button Content="{StaticResource Icon.Out}" x:Name="OutButton" Style="{StaticResource ActionIcon}" ToolTip="将播放头设为本句终点   O" Click="SetOut"/>
-                                                    <TextBlock x:Name="DurationText" Margin="7,0,2,0" Style="{StaticResource Small}"/>
-                                                    <Button x:Name="UndoLine" Content="{StaticResource Icon.Reset}" Style="{StaticResource ActionIcon}" ToolTip="还原本句未保存的修改" Click="Revert"/>
-                                                </StackPanel>
-                                            </StackPanel>
-                                            <StackPanel x:Name="VoicePanel" Visibility="Collapsed">
-                                                <TextBlock x:Name="EvidenceText" TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Amber}" FontSize="13" Margin="0,0,0,6"/>
-                                                <DockPanel Margin="0,2,0,6">
-                                                    <Button x:Name="ReadingButton" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="只改本句读法，保留画面字幕   Ctrl+R" Click="EditSpoken" VerticalAlignment="Top"/>
-                                                    <TextBlock x:Name="ReadTitle" Text="读稿" Style="{StaticResource Small}" Width="46" Foreground="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,3,0,0"/>
-                                                    <TextBlock x:Name="Spoken" TextWrapping="Wrap"/>
-                                                </DockPanel>
-                                                <DockPanel>
-                                                    <TextBlock Text="回听" Style="{StaticResource Small}" Width="46" VerticalAlignment="Top" Margin="0,3,0,0"/>
-                                                    <TextBlock x:Name="Heard" TextWrapping="Wrap" Foreground="{DynamicResource Sub}"/>
-                                                </DockPanel>
-                                                <TextBlock x:Name="EditSummary" Style="{StaticResource Small}" Margin="46,8,0,4"/>
-                                            </StackPanel>
-                                            <TextBlock x:Name="LineWarning" Visibility="Collapsed" Foreground="{DynamicResource Amber}" Margin="31,2,0,4" FontSize="12" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                    <Grid x:Name="TextPanel" Grid.Row="1" Margin="0,2,0,0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Button x:Name="EvidenceBox" Visibility="Collapsed" Style="{StaticResource Quiet}" Background="{DynamicResource Caution}"
+                                            HorizontalContentAlignment="Stretch" Padding="9,4" Foreground="{DynamicResource Amber}" MinHeight="24" Margin="0,0,0,5"
+                                            ToolTip="查看本句需要复核的依据" Click="ShowEvidence">
+                                            <DockPanel>
+                                                <ContentControl Content="{StaticResource Icon.Warn}" Style="{StaticResource Glyph}" FontSize="13" Margin="0,0,6,0"/>
+                                                <ContentControl Content="{StaticResource Icon.Next}" Style="{StaticResource Glyph}" FontSize="10" DockPanel.Dock="Right" Margin="6,0,0,0"/>
+                                                <TextBlock x:Name="EvidenceSummary" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                        </Button>
+                                        <DockPanel Grid.Row="1" x:Name="OriginalRow" Margin="1,0,0,5">
+                                            <Button x:Name="EnglishEdit" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="修订对应的英文原稿" Click="EditEnglish" VerticalAlignment="Top"/>
+                                            <TextBlock Style="{StaticResource Small}" FontWeight="SemiBold" Text="EN" VerticalAlignment="Top" Width="30" Margin="0,4,0,0"/>
+                                            <TextBlock x:Name="EnglishText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" Margin="0,3,5,0"/>
+                                        </DockPanel>
+                                        <DockPanel Grid.Row="2">
+                                            <TextBlock Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Text="ZH" Width="31" VerticalAlignment="Top" Margin="0,9,0,0"/>
+                                            <TextBox x:Name="Chinese" FontWeight="Medium" BorderBrush="Transparent" TextWrapping="Wrap" AcceptsReturn="False" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="10,5" TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
+                                        </DockPanel>
+                                        <StackPanel Grid.Row="3" x:Name="TimeRow" Orientation="Horizontal" Margin="31,6,0,1" VerticalAlignment="Center">
+                                            <Button Content="{StaticResource Icon.In}" x:Name="InButton" Style="{StaticResource ActionIcon}" ToolTip="将播放头设为本句起点   I" Click="SetIn"/>
+                                            <TextBox x:Name="FromTime" TextChanged="TimeModified" Style="{StaticResource Stamp}" ToolTip="起点，可用 ↑ ↓ 微调" AutomationProperties.Name="起点时间" PreviewKeyDown="Nudge" LostKeyboardFocus="CommitTime"/>
+                                            <TextBlock Text="—" Style="{StaticResource Small}" Margin="5,0"/>
+                                            <TextBox x:Name="ToTime" TextChanged="TimeModified" Style="{StaticResource Stamp}" ToolTip="终点，可用 ↑ ↓ 微调" AutomationProperties.Name="终点时间" PreviewKeyDown="Nudge" LostKeyboardFocus="CommitTime"/>
+                                            <Button Content="{StaticResource Icon.Out}" x:Name="OutButton" Style="{StaticResource ActionIcon}" ToolTip="将播放头设为本句终点   O" Click="SetOut"/>
+                                            <TextBlock x:Name="DurationText" Margin="7,0,2,0" Style="{StaticResource Small}"/>
+                                            <Button x:Name="UndoLine" Content="{StaticResource Icon.Reset}" Style="{StaticResource ActionIcon}" ToolTip="还原本句未保存的修改" Click="Revert"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <ScrollViewer Grid.Row="1" x:Name="EditScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                        <StackPanel x:Name="VoicePanel" Margin="0,5,4,0">
+                                            <TextBlock x:Name="EvidenceText" TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Amber}" FontSize="13" Margin="0,0,0,6"/>
+                                            <DockPanel Margin="0,2,0,6">
+                                                <Button x:Name="ReadingButton" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="只改本句读法，保留画面字幕   Ctrl+R" Click="EditSpoken" VerticalAlignment="Top"/>
+                                                <TextBlock x:Name="ReadTitle" Text="读稿" Style="{StaticResource Small}" Width="46" Foreground="{DynamicResource Accent}" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                                                <TextBlock x:Name="Spoken" TextWrapping="Wrap"/>
+                                            </DockPanel>
+                                            <DockPanel>
+                                                <TextBlock Text="回听" Style="{StaticResource Small}" Width="46" VerticalAlignment="Top" Margin="0,3,0,0"/>
+                                                <TextBlock x:Name="Heard" TextWrapping="Wrap" Foreground="{DynamicResource Sub}"/>
+                                            </DockPanel>
+                                            <TextBlock x:Name="EditSummary" Style="{StaticResource Small}" Margin="46,8,0,4"/>
                                         </StackPanel>
                                     </ScrollViewer>
                                     <DockPanel Grid.Row="2" Margin="0,5,0,0">
@@ -461,7 +480,7 @@
                         </Border>
                     </Grid>
                 </Grid>
-                <Border x:Name="WavePanel" Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Background="{DynamicResource Rail}" Padding="20,2,20,8">
+                <Border x:Name="WavePanel" Grid.Row="2" Background="{DynamicResource Rail}" Padding="20,2,20,8">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
                         <DockPanel>
@@ -478,17 +497,16 @@
                             </StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <ContentControl Style="{StaticResource Glyph}" Foreground="{DynamicResource Accent}" Content="{StaticResource Icon.Wave}" FontSize="18" Margin="0,0,7,0"/>
-                                <TextBlock Text="时间轴" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" Margin="0,0,15,0"/>
+                                <TextBlock Text="时间轴" FontWeight="Medium" FontSize="13" VerticalAlignment="Center" Margin="0,0,15,0"/>
                                 <Rectangle Height="2" Width="12" Fill="{DynamicResource Wave}"/>
                                 <TextBlock Text="人声" Margin="6,0,15,0" Style="{StaticResource Small}"/>
                                 <Ellipse Width="6" Height="6" Fill="{DynamicResource Accent}"/>
                                 <TextBlock Text="当前句" Margin="6,0,15,0" Style="{StaticResource Small}"/>
                                 <Ellipse Width="6" Height="6" Fill="{DynamicResource Amber}"/>
                                 <TextBlock Text="待复核" Margin="6,0,15,0" Style="{StaticResource Small}"/>
-                                <TextBlock x:Name="TimelineHint" Text="拖动边界调整时间，滚轮缩放" Style="{StaticResource Small}" Margin="14,0"/>
                             </StackPanel>
                         </DockPanel>
-                        <local:Timeline Grid.Row="1" Margin="0,1,0,0" x:Name="Track" AutomationProperties.Name="人声波形与字幕时间轴" AutomationProperties.HelpText="方向键左右定位，Shift 加方向键移动一秒，I 和 O 设置起止时间"/>
+                        <local:Timeline Grid.Row="1" Margin="0,1,0,0" ToolTip="拖动边界调整时间，滚轮缩放，Shift + 滚轮横移" ToolTipService.InitialShowDelay="1600" x:Name="Track" AutomationProperties.Name="人声波形与字幕时间轴" AutomationProperties.HelpText="方向键左右定位，Shift 加方向键移动一秒，I 和 O 设置起止时间"/>
                     </Grid>
                 </Border>
             </Grid>

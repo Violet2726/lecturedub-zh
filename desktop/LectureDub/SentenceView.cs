@@ -141,7 +141,7 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row) return;
-        dc.DrawText(Text(row.Time, mono, 12, "Sub"), new Point(20, stacked ? 11 : 16));
+        dc.DrawText(Text(row.Time, mono, 12, "Muted"), new Point(20, stacked ? 11 : 16));
         var number = Text("#" + row.Number, mono, 12, "Muted");
         double numberX = stacked ? 96 : 20, badgeY = stacked ? 11 : 20 + Leading(TextElement.GetFontSize(this) - 2);
         dc.DrawText(number, new Point(numberX, badgeY));

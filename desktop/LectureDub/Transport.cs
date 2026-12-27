@@ -103,6 +103,39 @@ public partial class MainWindow
         }
     }
 
+    private void StartJump(object sender, RoutedEventArgs e)
+    {
+        if (playback == null || active == null || busy) return;
+        playback.Pause();
+        JumpTime.Text = PlayTime.Text;
+        PositionGroup.Visibility = Visibility.Collapsed;
+        JumpTime.Visibility = Visibility.Visible;
+        JumpTime.Focus();
+        JumpTime.SelectAll();
+    }
+
+    private void EndJump(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        PositionGroup.Visibility = Visibility.Visible;
+        JumpTime.Visibility = Visibility.Collapsed;
+    }
+
+    private void Jump(bool commit)
+    {
+        if (commit && active != null)
+        {
+            if (!Format.TryTime(JumpTime.Text, out int ms) || ms >= active.Media.Duration)
+            {
+                Status.Text = $"请输入早于 {active.Duration} 的时间，例如 00:12.500";
+                JumpTime.SelectAll();
+                return;
+            }
+            SeekTo(ms);
+            Status.Text = "已定位到 " + Format.Clock(ms, true);
+        }
+        SeekBar.Focus();
+    }
+
     private bool syncingPosition, resumeScrub;
 
     private void SetSeekRange(int duration, int position)
@@ -170,7 +203,7 @@ public partial class MainWindow
         PlayTime.Text = Format.Clock(ms, true);
         if (expanded) ShowCaption(ms);
         if (!Track.IsMouseCaptured) Track.Move(ms);
-        if (playback?.Playing != true || playback.Auditioning || binding || busy || Chinese.IsKeyboardFocusWithin ||
+        if (playback?.Playing != true || playback.Auditioning || !anchorSelection || binding || busy || Chinese.IsKeyboardFocusWithin ||
             FromTime.IsKeyboardFocusWithin || ToTime.IsKeyboardFocusWithin) return;
         int i = ReviewRow.At(rows, ms);
         if (i >= 0 && rows[i] != current && view?.Contains(rows[i]) == true)
@@ -183,6 +216,7 @@ public partial class MainWindow
         int i = ReviewRow.At(rows, ms);
         if (i >= 0)
         {
+            Anchor(true);
             if (view?.Contains(rows[i]) != true) ShowAll();
             SelectRow(rows[i], follow: true);
         }
@@ -283,6 +317,15 @@ public partial class MainWindow
         if (!initialized || busy || e.Handled) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
         bool edit = Keyboard.FocusedElement is TextBoxBase;
+        if (JumpTime.IsKeyboardFocusWithin)
+        {
+            if (key is Key.Enter or Key.Escape)
+            {
+                Jump(key == Key.Enter);
+                e.Handled = true;
+            }
+            return;
+        }
         if (key == Key.Escape && SeekBar.IsMouseCaptured)
         {
             bool resume = resumeScrub;
@@ -299,7 +342,7 @@ public partial class MainWindow
         }
         if (TimePending && (key is Key.F3 or Key.F4 ||
             Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down ||
-            Keyboard.Modifiers == ModifierKeys.Control && key is Key.Enter or Key.S or Key.R or Key.D1 or Key.D2))
+            Keyboard.Modifiers == ModifierKeys.Control && key is Key.Enter or Key.S or Key.R or Key.G or Key.D1 or Key.D2))
         {
             if (!ReadTime()) { e.Handled = true; return; }
         }
@@ -331,7 +374,8 @@ public partial class MainWindow
                 case Key.Z when !edit || Chinese.IsKeyboardFocusWithin: HistoryStep(false); break;
                 case Key.Y when !edit || Chinese.IsKeyboardFocusWithin: HistoryStep(true); break;
                 case Key.E when ExportButton.IsEnabled: Export(sender, e); break;
-                case Key.F: SetExpanded(false); Find.Focus(); Find.SelectAll(); break;
+                case Key.F when rows.Count > 0: SetExpanded(false); Find.Focus(); Find.SelectAll(); break;
+                case Key.G: StartJump(sender, e); break;
                 case Key.Enter when Editable: Mark(sender, e); break;
                 case Key.R when Editable: EditSpoken(sender, e); break;
                 case Key.D1: Segment(false); break;

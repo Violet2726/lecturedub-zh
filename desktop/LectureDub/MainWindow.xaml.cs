@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         }
         Palette.Apply(preferences.Light);
         InitializeComponent();
+        RestoreWidth();
         SetReadingSize(preferences.ReadingSize);
         LabelAppearance();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
@@ -241,6 +242,7 @@ public partial class MainWindow : Window
         GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning;
         ModeButton.IsEnabled = GenerateButton.IsEnabled && !active.IsBusy;
         SettingsButton.IsEnabled = !busy && !active.IsBusy;
+        JumpButton.IsEnabled = !busy;
         DetailsButton.IsEnabled = !busy;
         Inspector.IsEnabled = Editable;
         Track.CanEdit = Editable && current != null;
@@ -261,9 +263,9 @@ public partial class MainWindow : Window
         Dubbed.ToolTip = CanHear ? (document?.Stage == "align" ? "预听未混音的中文人声" : "切换到中文成片")
             : "生成配音预览或成片后可用";
         bool primary = !CanExport && Ready && !active.IsBusy;
-        GenerateGroup.Background = BrushAt(primary ? "Brand" : "Panel");
-        GenerateGroup.BorderBrush = BrushAt(primary ? "Brand" : "Edge");
-        ModeButton.Foreground = primary ? Brushes.White : BrushAt("Text");
+        GenerateGroup.Background = BrushAt(primary ? "Text" : "Raised");
+        GenerateGroup.BorderBrush = BrushAt(primary ? "Text" : "Edge");
+        ModeButton.Foreground = BrushAt(primary ? "Panel" : "Text");
         ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
         EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
@@ -529,7 +531,6 @@ public partial class MainWindow : Window
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 
     private bool overlayOpen;
-    private bool? showWave;
     private bool Narrow => ActualWidth < 1130;
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
@@ -561,8 +562,45 @@ public partial class MainWindow : Window
 
     private void ToggleWave(object sender, RoutedEventArgs e)
     {
-        showWave = WavePanel.Visibility != Visibility.Visible;
+        preferences = preferences with { Timeline = WavePanel.Visibility != Visibility.Visible };
         LayoutWave();
+    }
+
+    // Keep the reading column proportional. The editor needs enough room for a
+    // known number of text lines, so its preferred height is in logical pixels.
+    private void RestoreWidth()
+    {
+        double part = preferences.TranscriptShare is > 0 and < 1 ? preferences.TranscriptShare.Value : .45;
+        TranscriptWidth.Width = new GridLength(part, GridUnitType.Star);
+        PreviewWidth.Width = new GridLength(1 - part, GridUnitType.Star);
+    }
+
+    private void RememberSplit(object sender, RoutedEventArgs e)
+    {
+        if (e is DragCompletedEventArgs { Canceled: true } ||
+            e is KeyEventArgs { Key: not (Key.Left or Key.Right or Key.Up or Key.Down) }) return;
+        if (sender == TranscriptSplit)
+        {
+            double share = TranscriptWidth.Width.Value / (TranscriptWidth.Width.Value + PreviewWidth.Width.Value);
+            preferences = preferences with { TranscriptShare = share };
+        }
+        else preferences = preferences with { EditorHeight = InspectorHeight.Height.Value };
+    }
+
+    private void ResetSplit(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        if (sender == TranscriptSplit)
+        {
+            preferences = preferences with { TranscriptShare = null };
+            RestoreWidth();
+        }
+        else
+        {
+            preferences = preferences with { EditorHeight = null };
+            LayoutWave();
+        }
+        e.Handled = true;
     }
 
     private void LayoutWave()
@@ -571,11 +609,15 @@ public partial class MainWindow : Window
             - (Banner.Visibility == Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
         // Keep enough space for the ruler, a usable waveform and the overview together.
         bool fits = rows.Count > 0 && free >= 536;
-        bool visible = fits && (showWave ?? free >= 605);
+        bool visible = fits && (preferences.Timeline ?? free >= 605);
         double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 133 : 162;
-        double panes = free - track - 89;
+        double panes = free - track - 85;
         PreviewHeight.MinHeight = Math.Clamp(panes - 196, 94, 136);
         InspectorHeight.MaxHeight = Math.Max(160, panes - PreviewHeight.MinHeight);
+        InspectorHeight.MinHeight = Math.Min(200, InspectorHeight.MaxHeight);
+        double standard = free < 655 ? 210 : free < 740 ? 230 : free < 875 ? 250 : 283;
+        InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
+            InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
         WaveToggle.Visibility = ShowIf(active != null && rows.Count > 0);
         WavePanel.Visibility = ShowIf(visible);
@@ -587,16 +629,12 @@ public partial class MainWindow : Window
         if (RailWidth == null || TimelineHeight == null || EnglishText == null) return;
         if (!Narrow) overlayOpen = false;
         LayoutRail();
-        bool slim = ActualHeight < 740;
         bool tight = ActualWidth < 940;
-        LayoutReading();
-        Chinese.MinHeight = slim ? 50 : 60;
+        WorkPanes.Margin = tight ? default : new Thickness(6, 0, 6, 0);
+        SplitGap.Width = new GridLength(tight ? 1 : 6);
         if (e.HeightChanged)
         {
             WelcomeArt.Height = ActualHeight < 610 ? 104 : ActualHeight < 730 ? 148 : 196;
-            PreviewHeight.Height = new GridLength(1, GridUnitType.Star);
-            InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 210 : slim ? 230 :
-                ActualHeight < 875 ? 250 : 283);
             LayoutWave();
         }
         ImportLabel.Visibility = ShowIf(ActualWidth >= 1140);
@@ -606,7 +644,6 @@ public partial class MainWindow : Window
         MediaDetails.Visibility = ShowIf(ActualWidth >= 1290);
         DeviceLabel.Visibility = ShowIf(!tight);
         DetailsLabel.Visibility = ShowIf(!tight);
-        TimelineHint.Visibility = ShowIf(ActualWidth >= 1050);
         UpdateViewingPane();
     }
 
@@ -617,15 +654,18 @@ public partial class MainWindow : Window
         bool tight = width < 480;
         bool hours = active?.Media.Duration >= 3600000;
         Original.Padding = Dubbed.Padding = new Thickness(tight ? 4 : 10, 4, tight ? 4 : 10, 4);
-        PlayTime.Margin = new Thickness(tight ? 6 : 13, 0, 0, 0);
+        JumpButton.Margin = new Thickness(tight ? 2 : 9, 0, 0, 0);
         PlayTime.FontSize = hours && tight ? 11.5 : 13;
         Sound.Visibility = ShowIf(width >= 584);
         TotalTime.Visibility = ShowIf(width >= 655);
         PreviewInfo.Visibility = ShowIf(width >= 770);
         PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= (hours ? 560 : 508) && rows.Count > 0);
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
-        DurationText.Visibility = ShowIf(width >= 418);
-        EditNumber.Visibility = ShowIf(width >= 442);
+        DurationText.Visibility = ShowIf(width >= (hours ? 482 : 454));
+        TimeRow.Margin = new Thickness(width < 442 ? 0 : 31, 6, 0, 1);
+        EditNumber.Visibility = ShowIf(width >= 465);
+        MarkText.Visibility = ShowIf(width >= 412);
+        Context.Content = width >= 430 ? "连听上下句" : "连听";
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

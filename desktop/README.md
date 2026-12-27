@@ -12,9 +12,10 @@
 
 ## 布置工作区
 
-- 单个任务默认留出更多空间给双语稿。点左上角 **任务库** 或按 Ctrl+B 查看其他任务。可以拖动校对栏与视频间的分隔条，也可以调整视频与编辑区的高度。
+- 单个任务默认留出更多空间给双语稿。点左上角 **任务库** 或按 Ctrl+B 查看其他任务。拖动分隔条调整左右栏比例和编辑区高度，双击分隔条还原。正常退出时保存分栏和时间轴显示偏好。窗口较小时暂时限制编辑区高度。
 - 右下角的太阳或月亮切换浅色和深色。播放控制区保持深色。点击 **Aa**，选择 14、16、18 或 20 的中文校对字号，英文和行距随之调整。外观与字号在正常关闭后保存，只影响工作站。导出的字幕样式、文字和时码保持不变。
 - 窄栏会把时间和编号排在文字上方。高度不足时收起时间轴，复核依据仍可从 **复核 · 读稿** 进入。鼠标停在省略的英文上可以阅读完整内容。
+- 播放中滚离当前句可以独立阅读，点 **回到播放位置** 重新跟随，不打断播放。点击播放器时间或按 Ctrl+G，输入分:秒或时:分:秒，可带毫秒。Enter 定位，Esc 取消。
 - 播放进度条负责全片定位。拖动时显示目标时间，松手后寻帧，按 Esc 放弃。原片和配音可在同一时间点切换。没有双语稿时可先预览原片，译稿就绪后打开编辑区和时间轴。
 
 ## 做完一节课
@@ -69,6 +70,6 @@ dotnet run --project desktop/Tests -c Release -- --workflow "安装目录" "短�
 - 流程验收使用临时任务库，借用短片的中英字幕和原片，检查导入、停止、继续、排队、保存和交付。请使用可直接播放、已生成普通话成片的完整本地任务。
 - 工作区图像按实际 DPI 从 WPF 控件渲染。原生子窗口内的视频由 LibVLC 实际解码，再按控件位置合成。它们不能验证桌面窗口遮挡、系统菜单和显示器切换行为。
 
-界面内嵌 [Geist](https://github.com/vercel/geist-font/tree/d07fbc10040381664adb11ca590ba9402ee1914c/fonts/Geist/ttf) 的三档原始静态字重，按 SIL OFL 1.1 分发，见安装目录 `Fonts/Geist-OFL.txt`。中文优先使用本机 Noto Sans SC，其次为微软雅黑。时间码使用 Cascadia Mono 或 Consolas。无需手动安装界面字体。成片字幕使用单独的渲染资源。
+界面内嵌 [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) 的三档原始静态字重，按 SIL OFL 1.1 分发，见安装目录 `Fonts/Inter-OFL.txt`。中文优先使用本机 Noto Sans SC，其次为微软雅黑。时间码使用 Cascadia Mono 或 Consolas。无需手动安装界面字体。成片字幕使用单独的渲染资源。
 
 播放器采用 [LibVLCSharp 3.10.2](https://www.nuget.org/packages/LibVLCSharp.WPF/3.10.2) 和 [VideoLAN.LibVLC.Windows 3.0.24](https://www.nuget.org/packages/VideoLAN.LibVLC.Windows/3.0.24)，按 LGPL-2.1-or-later 动态加载，许可见 LGPL-2.1.txt。相关源代码见 [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp)、[VLC](https://code.videolan.org/videolan/vlc) 和 [打包脚本](https://code.videolan.org/videolan/libvlc-nuget)。.NET 与 Python 随附各自许可。推理组件和模型见 MODELS.md。对外分发前须另行审阅适用许可、对应源码提供义务和代码签名。

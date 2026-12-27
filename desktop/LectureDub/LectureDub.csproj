@@ -21,8 +21,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Resource Include="Fonts/Geist-*.ttf" />
-    <None Update="Fonts/Geist-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Resource Include="Fonts/Inter-*.ttf" />
+    <None Update="Fonts/Inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="LectureDub.Tests" />
     <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />

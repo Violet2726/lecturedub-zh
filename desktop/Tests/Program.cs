@@ -134,6 +134,8 @@ static partial class Program
 
     private static async Task Capture(FrameworkElement page, string output, string name, MainWindow? player = null)
     {
+        // Rendering a child alone bypasses text rendering settings on its
+        // visual ancestors. Full-window captures must start at the Window.
         page.UpdateLayout();
         var dpi = VisualTreeHelper.GetDpi(page);
         var frame = new RenderTargetBitmap((int)Math.Ceiling(page.ActualWidth * dpi.DpiScaleX),
@@ -199,7 +201,7 @@ static partial class Program
         await Wait(() => first.WelcomeButton.IsEnabled, "first run without runtime");
         Require(!first.ImportButton.IsEnabled && first.WelcomeAction.Text == "准备引擎",
             "first use points to offline installation");
-        await Capture(first.Frame, output, "first-run");
+        await Capture(first, output, "first-run");
         _ = first.Dispatcher.InvokeAsync(() => Click(first.WelcomeButton));
         var setup = await Panel("本地引擎与存储");
         await Capture(setup, output, "prepare");
@@ -210,10 +212,10 @@ static partial class Program
         var win = new MainWindow(store, engine) { ShowActivated = false, Width = 1460, Height = 935 };
         win.Show();
         await Wait(() => win.WelcomeButton.IsEnabled, "initial environment check returned");
-        await Capture(win.Frame, output, "welcome");
+        await Capture(win, output, "welcome");
         Click(win.AppearanceButton);
         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
-        await Capture(win.Frame, output, "welcome-light");
+        await Capture(win, output, "welcome-light");
         var import = new ProjectDialog([source], media) { Owner = win, ShowActivated = false };
         import.Show();
         await Capture(import, output, "import");
@@ -267,12 +269,12 @@ static partial class Program
             "selection and delivery follow the verified report");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(() => player.State == VLCState.Playing && player.Time > cue.Start + 260, "preview clock advances");
-        await Capture(win.Frame, output, "review", win);
+        await Capture(win, output, "review", win);
         Click(win.AppearanceButton);
         await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
         Click(win.PlayButton);
         await Wait(() => player.State == VLCState.Playing && player.Time > cue.Start + 350, "preview after appearance change");
-        await Capture(win.Frame, output, "night", win);
+        await Capture(win, output, "night", win);
         var container = win.Lines.ItemContainerGenerator.ContainerFromIndex(index) as ListBoxItem;
         Require(container != null && container.IsSelected &&
             container.TranslatePoint(new Point(), win.Lines).Y is double top && top > -2 && top < win.Lines.ActualHeight,
@@ -296,10 +298,16 @@ static partial class Program
             "expanded original keeps the decoder and shows both working captions");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(() => player.State == VLCState.Playing && player.Time > position + 250, "expanded playback");
-        await Capture(win.Frame, output, "focus", win);
+        await Capture(win, output, "focus", win);
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         win.UpdateLayout();
         Require(Math.Abs(win.Screen.ActualWidth - small) < 1, "preview splitter restored");
+        win.SeekBar.Value = Math.Max(0, doc.Media.Duration - 720);
+        Click(win.PlayButton);
+        await Wait(() => player.State == VLCState.Ended && win.SeekBar.Value == doc.Media.Duration, "reached EOF");
+        win.SeekBar.Value = cue.Start;
+        await Wait(() => player.State == VLCState.Paused && player.VoutCount > 0 && Math.Abs(player.Time - cue.Start) < 250,
+            "seeking from EOF restores a paused video output without Play");
         var beforeSearch = win.PlayTime.Text;
         win.Find.Text = "#2";
         Require(win.Lines.Items.Count == doc.Lines.Length && win.PlayTime.Text == beforeSearch && win.FindCount.Text == "1 处",
@@ -320,7 +328,7 @@ static partial class Program
             "source seek after editing");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(() => player.State == VLCState.Playing && player.Time > doc.Lines[1].Start + 260, "source playback");
-        await Capture(win.Frame, output, "compact", win);
+        await Capture(win, output, "compact", win);
         win.Close();
         Require(store.GetDraft(project)?.Cues[1].Text == doc.Lines[1].Chinese + "。", "draft retained without touching real SRT");
         var reopen = new MainWindow(store, engine) { ShowActivated = false, Width = 1230, Height = 820 };

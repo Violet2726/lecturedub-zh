@@ -93,7 +93,7 @@ public partial class MainWindow
         try
         {
             current = row;
-            anchorSelection = true;
+            Anchor(true);
             ShowHitNumber();
             Inspector.Visibility = ShowIf(row != null);
             NoSelection.Visibility = ShowIf(row == null);
@@ -137,16 +137,15 @@ public partial class MainWindow
         var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
         EvidenceText.Text = row.Dirty ? "" : string.Join("\n", evidence.Concat(other));
         EvidenceSummary.Text = line.Notes.FirstOrDefault() + (line.Notes.Length > 1 ? $"  +{line.Notes.Length - 1}" : "");
+        if (line.CustomSpoken && row.Dirty)
+        {
+            EvidenceSummary.Text = "文字或时间已修改，请重新确认读法";
+            EvidenceText.Text = "原句的指定读稿已保留。文字或时间改变后，请重新确认读法。";
+        }
         EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length > 0);
         UpdateEvidence();
         ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定" : "读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
-        if (line.CustomSpoken && row.Dirty)
-        {
-            LineWarning.Text = "原句的指定读稿会单独保留。文字或时间改变后，请重新确认读法。";
-            LineWarning.Visibility = Visibility.Visible;
-        }
-        else LineWarning.Visibility = Visibility.Collapsed;
         Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "生成配音后显示";
     }
 
@@ -159,14 +158,15 @@ public partial class MainWindow
         VoiceTab.ToolTip = flagged ? EvidenceText.Text : "核对实际读法和回听结果";
         if (flagged && compact) VoiceTab.Foreground = BrushAt("Amber");
         else VoiceTab.ClearValue(ForegroundProperty);
+        LayoutReading();
     }
 
     private void EditTabChanged(object sender, RoutedEventArgs e)
     {
-        if (VoicePanel == null) return;
+        if (EditScroll == null) return;
         bool text = TextTab.IsChecked == true;
         TextPanel.Visibility = ShowIf(text);
-        VoicePanel.Visibility = ShowIf(!text);
+        EditScroll.Visibility = ShowIf(!text);
         UpdateEvidence();
         EditScroll.ScrollToHome();
     }
@@ -185,7 +185,21 @@ public partial class MainWindow
         item.BringIntoView(new Rect(0, -margin, 1, item.ActualHeight + 2 * margin));
     }
 
-    private bool anchorSelection = true;
+    private bool anchorSelection = true, revealQueued;
+
+    private void Anchor(bool follow)
+    {
+        anchorSelection = follow;
+        FollowButton.Visibility = ShowIf(!follow);
+    }
+
+    private void ResumeFollow(object sender, RoutedEventArgs e)
+    {
+        int at = ReviewRow.At(rows, playback?.Position ?? 0);
+        var row = at >= 0 && view?.Contains(rows[at]) == true ? rows[at] : current;
+        Anchor(true);
+        if (row != null) SelectRow(row, follow: true);
+    }
 
     // Remember whether the user left the selected cue in view. By the time
     // wrapping finishes its container may already have been recycled.
@@ -193,17 +207,21 @@ public partial class MainWindow
     {
         if (current == null || expanded) return;
         if (e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0) RevealAfterLayout();
-        else if (e.VerticalChange != 0)
-            anchorSelection = Lines.ItemContainerGenerator.ContainerFromItem(current) is ListBoxItem item &&
-                item.TranslatePoint(new Point(), Lines).Y is double y && y < Lines.ActualHeight && y + item.ActualHeight > 0;
+        else if (e.VerticalChange != 0 && !revealQueued)
+            Anchor(Lines.ItemContainerGenerator.ContainerFromItem(current) is ListBoxItem item &&
+                item.TranslatePoint(new Point(), Lines).Y is double y && y < Lines.ActualHeight && y + item.ActualHeight > 0);
     }
 
     private void RevealAfterLayout()
     {
-        if (!anchorSelection || current is not { } row) return;
+        // Recycling variable-height rows can change the extent and offset several
+        // times in one layout pass. Those changes are not manual navigation.
+        if (!anchorSelection || current == null || revealQueued) return;
+        revealQueued = true;
         Dispatcher.InvokeAsync(() =>
         {
-            if (Lines.IsVisible && Lines.SelectedItem == row) Lines.ScrollIntoView(row);
+            revealQueued = false;
+            if (Lines.IsVisible && current != null && Lines.SelectedItem == current) Lines.ScrollIntoView(current);
         }, System.Windows.Threading.DispatcherPriority.Background);
     }
 
@@ -308,14 +326,25 @@ public partial class MainWindow
         RevealAfterLayout();
     }
 
-    private void LayoutReading() =>
-        EnglishText.MaxHeight = EnglishText.LineHeight * (ActualHeight < 740 ? 1 : ActualHeight < 875 ? 2 : 3);
+    private void LayoutReading()
+    {
+        // Reserve the time controls and two lines for translation before giving
+        // more height to the source. Only the text field scrolls while typing.
+        double height = EditorPanel.ActualHeight;
+        bool compact = height < 245;
+        EditorPanel.Padding = compact ? new Thickness(14, 3, 13, 6) : new Thickness(18, 8, 16, 12);
+        Chinese.Padding = new Thickness(10, compact ? 2 : 7, 10, compact ? 2 : 7);
+        double available = height - (compact ? 137 : 154) - 2 * SentenceView.Leading(Chinese.FontSize)
+            - (EvidenceBox.Visibility == Visibility.Visible ? 31 : 0);
+        int lines = Math.Clamp((int)(available / EnglishText.LineHeight), 1, 6);
+        EnglishText.MaxHeight = EnglishText.LineHeight * lines;
+    }
 
     private void LayoutSearch()
     {
         bool compact = Transcript.ActualWidth < 535 && Find.Text.Length > 0;
         NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 490);
-        double gap = Transcript.ActualWidth < 420 ? 10 : 18;
+        double gap = Transcript.ActualWidth < 420 ? 1 : 5;
         AllTab.Margin = ReviewTab.Margin = EditTab.Margin = new Thickness(0, 0, gap, 0);
         TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
         FindBox.Margin = new Thickness(compact ? 0 : 18, 0, 0, 0);
@@ -511,10 +540,7 @@ public partial class MainWindow
             || from < min || to > max || from >= to)
         {
             SetTimeText(current);
-            LineWarning.Text = $"时间未修改。请在 {Format.Clock(min, true)} 至 {Format.Clock(max, true)} 内输入起止时间。";
-            LineWarning.Visibility = Visibility.Visible;
-            LineWarning.BringIntoView();
-            Status.Text = LineWarning.Text;
+            Warn($"时间未修改。请在 {Format.Clock(min, true)} 至 {Format.Clock(max, true)} 内输入起止时间，起点需早于终点。");
             return false;
         }
         ChangeCue(current.Value with { Start = from, End = to });

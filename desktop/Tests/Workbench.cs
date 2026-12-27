@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using System.Windows.Threading;
 using LectureDub;
 using LibVLCSharp.Shared;
@@ -27,7 +28,7 @@ static partial class Program
             while (run is DrawingGroup group) run = group.Children.First();
             var glyph = ((GlyphRunDrawing)run).GlyphRun.GlyphTypeface;
             Console.WriteLine($"UI {weight}  {glyph.FontUri}   {glyph.Weight}  {glyph.StyleSimulations}");
-            Require(glyph.FontUri.Scheme == "pack" && glyph.FontUri.AbsolutePath.Contains("Geist-", StringComparison.OrdinalIgnoreCase)
+            Require(glyph.FontUri.Scheme == "pack" && glyph.FontUri.AbsolutePath.Contains("Inter-", StringComparison.OrdinalIgnoreCase)
                 && glyph.Weight == weight && glyph.StyleSimulations == StyleSimulations.None, "private font " + weight);
         }
         var mono = App.Face("Mono");
@@ -54,6 +55,17 @@ static partial class Program
                 Require(Contrast(pair.Item1, pair.Item2) >= 4.5, $"text contrast {pair} light={light}");
             Require(Contrast("Wave", "Rail") >= 3 && Contrast("Playhead", "Rail") >= 3 &&
                 Contrast("ActiveLine", "Selection") >= 3, $"timeline contrast light={light}");
+        }
+    }
+
+    private static void Press(FrameworkElement target, Key key)
+    {
+        foreach (var type in new[] { Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent, Keyboard.KeyUpEvent })
+        {
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), Environment.TickCount, key)
+                { RoutedEvent = type };
+            target.RaiseEvent(args);
+            if (type == Keyboard.PreviewKeyDownEvent && args.Handled) break;
         }
     }
 
@@ -92,6 +104,9 @@ static partial class Program
         Record("startup_to_controls_ms", timer.ElapsedMilliseconds);
         Record("dpi", VisualTreeHelper.GetDpi(win).PixelsPerDip);
         var total = win.Lines.Items.Count;
+        Require(TextOptions.GetTextRenderingMode(win) == TextRenderingMode.Grayscale &&
+            TextOptions.GetTextRenderingMode(win.Chinese) == TextRenderingMode.Grayscale,
+            "consistent grayscale rendering across the window and editor");
         Record("lines", total);
         Record("duration_ms", media.Duration);
         Record("working_set_mib", Environment.WorkingSet / 1048576);
@@ -176,7 +191,7 @@ static partial class Program
         {
             win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Wait(() => player.State == VLCState.Playing && player.Time > target + 250, "AV clock advances");
-            await Capture(win.WindowState == WindowState.Maximized ? win : win.Frame, output, name, win);
+            await Capture(win, output, name, win);
         }
         await Picture("review");
         if (win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) is ListBoxItem visible)
@@ -227,6 +242,16 @@ static partial class Program
             "clock fits beside the play control");
         Require(win.Chinese.ActualWidth >= 230 && win.Chinese.IsVisible && win.MarkButton.IsVisible,
             "large editor fits the narrowest preview pane");
+        bool Fits(FrameworkElement element, FrameworkElement parent)
+        {
+            var origin = element.TranslatePoint(new Point(), parent);
+            return element.IsVisible && origin.X >= -1 && origin.Y >= -1 &&
+                origin.X + element.ActualWidth <= parent.ActualWidth + 1 &&
+                origin.Y + element.ActualHeight <= parent.ActualHeight + 1;
+        }
+        Require(Fits(win.Context, win.Frame) && Fits(win.ExpandButton, win.Frame) &&
+            Fits(win.FromTime, win.EditorPanel) && Fits(win.ToTime, win.EditorPanel) && Fits(win.TimeRow, win.EditorPanel),
+            "time inputs, listening and preview controls inside minimum bounds");
         bool SelectionVisible()
         {
             if (win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) is not ListBoxItem cell)
@@ -271,6 +296,7 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Find.ActualWidth >= 135 && win.Chinese.ActualHeight >= 40 &&
             win.Track.IsVisible && win.Screen.ActualHeight >= 78, "compact search and timeline remain usable");
+        Require(Fits(win.TimeRow, win.EditorPanel) && Fits(win.Chinese, win.EditorPanel), "timing visible next to compact search");
         await Picture("compact-search");
         Click(win.WaveToggle);
         win.Width = 1480; win.Height = 960;
@@ -307,6 +333,22 @@ static partial class Program
         win.Width -= 88;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Lines.SelectedIndex == parked && !SelectionVisible(), "resizing preserves an independent scroll");
+        Require(win.FollowButton.IsVisible, "a way back to the playing sentence");
+        win.SeekBar.Value = doc.Lines[parked].End - 350;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        int pageAway = parked > total / 2 ? 0 : 1;
+        scroll.ScrollToVerticalOffset(pageAway * scroll.ScrollableHeight);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Click(win.PlayButton);
+        await Wait(() => win.SeekBar.Value > doc.Lines[parked + 1].Start + 150, "player crossed a cue boundary");
+        Require(!SelectionVisible() && win.FollowButton.IsVisible && win.Lines.SelectedIndex == parked,
+            "continuous playback respects reading ahead");
+        await Capture(win.Transcript, output, "detached");
+        Click(win.FollowButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(SelectionVisible() && !win.FollowButton.IsVisible && player.State == VLCState.Playing &&
+            win.Lines.SelectedIndex > parked, "resume following without seeking or pausing");
+        Click(win.PlayButton);
         win.Width += 88;
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
@@ -354,6 +396,37 @@ static partial class Program
         }
         Click(win.PlayButton);
         await Wait(() => player.State == VLCState.Paused, "pause after following the transcript");
+        double parkedTime = win.SeekBar.Value;
+        Click(win.JumpButton);
+        win.JumpTime.Text = "99:99";
+        Press(win.JumpTime, Key.Enter);
+        Require(win.JumpTime.IsVisible && win.SeekBar.Value == parkedTime, "invalid jump cannot move playback");
+        Press(win.JumpTime, Key.Escape);
+        Require(!win.JumpTime.IsVisible && win.SeekBar.Value == parkedTime, "escape cancels time entry");
+        Click(win.JumpButton);
+        int jump = row.Start + 275;
+        win.JumpTime.Text = Format.Clock(jump, true);
+        Press(win.JumpTime, Key.Enter);
+        await Wait(() => player.State == VLCState.Paused && Math.Abs(player.Time + media.VideoShiftUs / 1000 - jump) < 200,
+            "paused decoder lands at requested time");
+        Require(!win.JumpTime.IsVisible && win.SeekBar.Value == jump && win.Lines.SelectedIndex == index,
+            "time jump keeps the interior offset");
+
+        double startWidth = win.Transcript.ActualWidth, startHeight = win.EditorPanel.ActualHeight;
+        Press(win.TranscriptSplit, Key.Right);
+        Press(win.EditorSplit, Key.Up);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        double widthSet = win.Transcript.ActualWidth, heightSet = win.EditorPanel.ActualHeight;
+        Require(widthSet > startWidth && heightSet > startHeight, "splitters accept keyboard adjustment");
+        Click(win.WaveToggle);
+        win.Height = 520;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(!win.WavePanel.IsVisible && Fits(win.Chinese, win.Frame) && Fits(win.Screen, win.Frame),
+            "custom editor height adapts to limited space");
+        win.Height = 960;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(Math.Abs(win.EditorPanel.ActualHeight - heightSet) <= 1, "height restored after temporary constraint");
+
         win.SeekBar.Value = doc.Lines[total - 2].Start;
         Require(win.Lines.SelectedIndex == total - 2, "seeking through the player selects the timed caption");
         string draft = win.Chinese.Text + "（草稿）";
@@ -372,6 +445,10 @@ static partial class Program
             "reopening in a compact window fits the project controls");
         Require(reopen.Chinese.FontSize == 18, "reading size survives restart");
         Require(reopen.Chinese.Text == draft, "selected sentence restored with its draft");
+        reopen.Width = 1480; reopen.Height = 960;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(!reopen.WavePanel.IsVisible && Math.Abs(reopen.Transcript.ActualWidth - widthSet) <= 1 &&
+            Math.Abs(reopen.EditorPanel.ActualHeight - heightSet) <= 1, "panel preferences survive compact restart");
         reopen.UndoLine.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(!reopen.SaveButton.IsEnabled && store.GetDraft(project) == null, "revert clears just this draft");
         reopen.Close();

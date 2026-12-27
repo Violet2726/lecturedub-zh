@@ -100,6 +100,13 @@ internal sealed class Playback : IDisposable
 
     public void Seek(int ms)
     {
+        // VLC has released the video output at EOF. A paused seek must prime
+        // the source again even when the user has not pressed Play yet.
+        if (file != null && !loading && player.State == VLCState.Ended)
+        {
+            Show(file, ms, length, shift * 1000L);
+            return;
+        }
         stop = null;
         Loop = false;
         PositionAt(ms);

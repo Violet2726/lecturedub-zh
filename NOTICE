@@ -2,7 +2,7 @@ LectureDub-ZH
 Copyright 2026 LectureDub-ZH contributors
 
 LectureDub-ZH source code is available under the Apache License, Version 2.0.
-The Windows interface includes unmodified Geist fonts under SIL OFL 1.1.
-See desktop/LectureDub/Fonts/Geist-OFL.txt (installed as Fonts/Geist-OFL.txt).
+The Windows interface includes unmodified Inter fonts under SIL OFL 1.1.
+See desktop/LectureDub/Fonts/Inter-OFL.txt (installed as Fonts/Inter-OFL.txt).
 No model weights, reference voices, subtitle fonts, media files, FFmpeg builds
 or CUDA runtimes are included in the source release. See MODELS.md.

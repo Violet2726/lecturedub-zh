@@ -90,7 +90,7 @@ static partial class Program
         {
             Click(win.PlayButton);
             await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "preview " + name);
-            await Capture(win.Frame, output, name, win);
+            await Capture(win, output, name, win);
         }
         Require(!win.EditorPanel.IsVisible && !win.TranscriptHeader.IsVisible &&
             !win.WavePanel.IsVisible && win.EmptyAction.IsEnabled, "only useful controls before translation");
@@ -102,7 +102,7 @@ static partial class Program
         var translate = win.ModeButton.ContextMenu!.Items.OfType<MenuItem>().First();
         void RunDraft() => translate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         RunDraft();
-        await Capture(win.Frame, output, "processing");
+        await Capture(win, output, "processing");
         await Wait(() => p.State == "running" && win.StopButton.IsEnabled && Directory.Exists(Path.Combine(p.Output, "runs")),
             "draft generation started");
         Console.WriteLine("Stopping at " + win.RunStage.Text + " / " + p.State);
@@ -160,7 +160,7 @@ static partial class Program
         Click(win.SaveButton);
         await Wait(() => win.Projects.IsEnabled && win.RecoveryButton.IsVisible, "external conflict offers recovery");
         Require(File.ReadAllBytes(workText).SequenceEqual(external), "external version not overwritten");
-        await Capture(win.Frame, output, "conflict");
+        await Capture(win, output, "conflict");
         Click(win.RecoveryButton);
         await Wait(() => win.Projects.IsEnabled && win.Chinese.Text == text, "reloaded working edition");
         var archived = Directory.GetFiles(Path.Combine(store.Root, "Drafts"), "*.srt");
