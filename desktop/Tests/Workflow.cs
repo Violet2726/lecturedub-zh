@@ -78,8 +78,10 @@ static partial class Program
         await Wait(()=>p.State=="running" && win.StopButton.IsEnabled && Directory.Exists(Path.Combine(p.Output,"runs")),
             "draft generation started");
         await Capture(win.Frame,output,"processing");
+        Console.WriteLine("Stopping at " + win.RunStage.Text + " / " + p.State);
         Click(win.StopButton);
-        await Wait(()=>p.State=="interrupted" && win.GenerateButton.IsEnabled,"stop and retain progress");
+        await Wait(()=>!p.IsBusy && win.GenerateButton.IsEnabled,"control returned after stopping");
+        Require(p.State=="interrupted", $"stop and retain progress ({p.State}, {p.Error})");
         await Capture(win.Frame,output,"stopped");
         Click(win.GenerateButton);
         await Wait(()=>p.State=="running" && win.Projects.IsEnabled,"resume from controls");
@@ -97,12 +99,19 @@ static partial class Program
         Require(p.State=="translate","requested stop point survived interruption: "+p.Error);
         win.Projects.SelectedItem=p;
         await Wait(()=>win.Projects.IsEnabled && win.Lines.Items.Count>1,"imported working subtitles available");
+        Click(win.MarkButton);
+        Click(win.MarkButton);
+        win.DoneTab.IsChecked=true;
+        Require(win.Lines.Items.Count==2,"filter two reviewed sentences");
+        win.Lines.SelectedIndex=0;
         string text=win.Chinese.Text+"（校订）";
         win.Chinese.Text=text;
         Click(win.SaveButton);
         await Wait(()=>win.Projects.IsEnabled && !win.SaveButton.IsEnabled && p.State=="edited","committed an actual text edit");
         Require(File.ReadAllText(Path.Combine(p.Output,"zh.srt")).Contains(text) &&
             Directory.GetFiles(Path.Combine(p.Output,"edits"),"*-zh.srt").Length==1,"working text and original backup");
+        Require(win.Chinese.Text==text && ((ReviewRow)win.Lines.SelectedItem).Index==1,
+            "saving a revised line in the reviewed filter preserves the target");
         string pending=text+"待合并";
         win.Chinese.Text=pending;
         string workText=Path.Combine(p.Output,"zh.srt");
@@ -118,6 +127,19 @@ static partial class Program
         Require(archived.Length==1 && File.ReadAllText(archived[0]).Contains(pending),"conflicting draft preserved independently");
         win.Projects.SelectedItem=win.Projects.Items.Cast<Project>().Single(item=>item.Output==completed.Output);
         await Wait(()=>win.Projects.IsEnabled && win.ExportButton.IsEnabled,"return to finished job");
+        async Task ToggleTrack()
+        {
+            _=win.Dispatcher.InvokeAsync(()=>Click(win.SettingsButton));
+            var panel=await Panel("生成设置");
+            var toggle=Controls<CheckBox>(panel).Single(c=>c.Content?.ToString()?.Contains("原声音轨")==true);
+            toggle.IsChecked=!toggle.IsChecked;
+            Accept(panel);
+            await Wait(()=>win.Projects.IsEnabled,"saved output settings");
+        }
+        await ToggleTrack();
+        Require(!win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled,"changed settings cannot deliver stale media");
+        await ToggleTrack();
+        Require(win.ExportButton.IsEnabled && win.Dubbed.IsEnabled,"restoring verified options recovers delivery");
         _=win.Dispatcher.InvokeAsync(()=>Click(win.ExportButton));
         var cancel=await Panel("导出成片");
         Field(cancel,"保存到").Text=store.Root;

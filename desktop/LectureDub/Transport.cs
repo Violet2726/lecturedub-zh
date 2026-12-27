@@ -86,7 +86,7 @@ public partial class MainWindow
         PlayTime.Text = Format.Clock(ms, true);
         if (expanded) ShowCaption(ms);
         if (!Track.IsMouseCaptured) Track.Move(ms);
-        if (playback?.Playing != true || playback.Auditioning || binding || Chinese.IsKeyboardFocusWithin ||
+        if (playback?.Playing != true || playback.Auditioning || binding || busy || Chinese.IsKeyboardFocusWithin ||
             FromTime.IsKeyboardFocusWithin || ToTime.IsKeyboardFocusWithin) return;
         int i = ReviewRow.At(rows, ms);
         if (i >= 0 && rows[i] != current && view?.Contains(rows[i]) == true)
@@ -175,6 +175,26 @@ public partial class MainWindow
     private void FocusCue(object sender, RoutedEventArgs e) => Track.FocusSelection();
     private void ZoomIn(object sender, RoutedEventArgs e) => Track.Zoom(2);
 
+    private void CycleFocus(bool backwards)
+    {
+        // Skip collapsed panels and keep focus inside the current workspace.
+        (FrameworkElement panel, FrameworkElement target)[] stops =
+        [
+            (RailPanel, Projects),
+            (Transcript, Lines.HasItems ? Lines : AllTab),
+            (VideoPanel, PlayButton),
+            (EditorPanel, TextTab.IsChecked == true ? Chinese : VoiceTab),
+            (WavePanel, Track)
+        ];
+        int at = Array.FindIndex(stops, stop => stop.panel.IsKeyboardFocusWithin);
+        for (int n = 0; n < stops.Length; n++)
+        {
+            at = (at + (backwards ? -1 : 1) + stops.Length) % stops.Length;
+            var target = stops[at].target;
+            if (target.IsVisible && target.IsEnabled && target.Focus()) return;
+        }
+    }
+
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
         if (!initialized || busy || e.Handled) return;
@@ -197,6 +217,8 @@ public partial class MainWindow
         else if (key==Key.B && Keyboard.Modifiers==ModifierKeys.Control) ToggleLibrary(sender,e);
         else if (overlayOpen && key==Key.Escape) DismissLibrary();
         else if (active == null) return;
+        else if (key == Key.F6 && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+            CycleFocus(Keyboard.Modifiers == ModifierKeys.Shift);
         else if ((key == Key.F3 || key == Key.Enter && Find.IsKeyboardFocusWithin)
             && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
         {

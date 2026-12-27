@@ -27,11 +27,16 @@ internal sealed class EnvironmentDialog : Dialogs
         this.workspace = workspace;
         Storage = storage;
         summary = Add("", "Text", 15, true);
-        Add("分离 HTDemucs    ·    识别 Whisper large-v2 INT8\n翻译 Hy-MT3 Q8    ·    配音 VoxCPM2 Q8", "Sub", 13);
-        Add("Windows x64 版使用本地 NVIDIA CUDA，推理无需登录或联网。","Muted",13);
-        Section("资源管理");
-        Add("离线导入请选择完整资源目录。仅点击“联网准备”时，安装器才会从清单中的公开来源下载。下载和解压共建议预留 30 GB。","Sub",13);
-        var offline = ActionButton("导入离线资源");
+        Add("HTDemucs   /   Whisper large-v2 INT8   /   Hy-MT3 Q8   /   VoxCPM2 Q8", "Muted", 13);
+        Add("在本机使用 NVIDIA CUDA 进行推理，无需登录。仅主动选择联网准备时会下载资源。","Sub",13);
+        Section("引擎资源");
+        Add("已有离线包时，选择包含 models、windows 和 wheelhouse 的文件夹。","Sub",13);
+        var drive = new DriveInfo(Path.GetPathRoot(workspace.Root)!);
+        string free = "";
+        try { free = $"    ·    {drive.Name} 可用 {drive.AvailableFreeSpace / 1073741824d:N1} GiB"; }
+        catch (IOException) { }
+        Add("首次下载和展开建议预留 30 GB" + free, "Muted",12);
+        var offline = ActionButton("导入离线资源",status is {Missing.Length:0} ? null : "Primary");
         var online = ActionButton("联网准备");
         var verify = ActionButton("完整校验");
         tools.Children.Add(offline);
@@ -41,7 +46,9 @@ internal sealed class EnvironmentDialog : Dialogs
         tools.IsEnabled = available;
         Body.Children.Add(progress);
         message = Add("","Muted",12);
-        message.MaxHeight=92;
+        message.Margin=new Thickness(0,10,0,0);
+        message.MaxHeight=72;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(message, System.Windows.Automation.AutomationLiveSetting.Polite);
         message.TextTrimming = TextTrimming.CharacterEllipsis;
         ShowHealth(status);
         if (!available) message.Text = "正在生成，请在任务结束后校验或修复运行库。";
@@ -99,10 +106,11 @@ internal sealed class EnvironmentDialog : Dialogs
         string gpu = health.Device;
         if (health.FreeMib is long free) gpu += $"    ·    空闲 {free:N0} MiB";
         summary.Text = $"LectureDub  {health.Version}    /    {gpu}";
-        message.Text = health.Missing.Length == 0 ? "模型与本地组件已就绪" :
-            "待准备    " + string.Join("、",health.Missing.Take(5)) +
-            (health.Missing.Length > 5 ? $" 等 {health.Missing.Length} 项" : "");
-        message.ToolTip = string.Join("\n", health.Missing);
+        bool ready=health.Missing.Length == 0;
+        message.Foreground=(System.Windows.Media.Brush)FindResource(ready ? "Accent" : "Amber");
+        message.Text = ready ? "模型与运行库已就绪    ·    可离线生成" :
+            $"缺少 {health.Missing.Length} 项资源    ·    请选择离线导入或联网准备。悬停查看清单。";
+        message.ToolTip = ready ? null : string.Join("\n", health.Missing);
     }
 
     private async Task PrepareAsync(string? source, bool online)
@@ -111,7 +119,10 @@ internal sealed class EnvironmentDialog : Dialogs
         processing = true;
         cancelled = false;
         Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = false;
+        progress.IsIndeterminate = true;
         progress.Visibility = Visibility.Visible;
+        message.Foreground=(System.Windows.Media.Brush)FindResource("Sub");
+        message.ToolTip=null;
         ShowError(null);
         try
         {
@@ -133,7 +144,15 @@ internal sealed class EnvironmentDialog : Dialogs
                 stop.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
                 while (await proc.StandardOutput.ReadLineAsync() is { } line)
                 {
-                    if (line.StartsWith("核验资源", StringComparison.Ordinal)) stop.Visibility=Visibility.Collapsed;
+                    if (line.Split(' ',3) is ["核验资源", var step, _] &&
+                        step.Split('/') is [var i,var n] && int.TryParse(i,out int current) &&
+                        int.TryParse(n,out int total) && total>0)
+                    {
+                        stop.Visibility=Visibility.Collapsed;
+                        progress.IsIndeterminate=false;
+                        progress.Value=100d*(current-1)/total;
+                    }
+                    else progress.IsIndeterminate=true;
                     if (!string.IsNullOrWhiteSpace(line))
                     {
                         detail=line;
@@ -150,6 +169,7 @@ internal sealed class EnvironmentDialog : Dialogs
                     throw new IOException(log.Length < 380 ? log : log[^380..]);
                 }
             }
+            progress.IsIndeterminate=true;
             message.Text = "正在核对模型与运行库摘要…";
             var result = await engine.Request<Health>(new { op="health", verify=true });
             Verified = result;

@@ -178,6 +178,21 @@ static partial class Program
         Require(doc.Stage is "mux" or "align" && doc.Lines.Length > 1 && doc.Waveform.Length > 0, "verified document over UTF-8 process pipes");
         project.Options = doc.Options;
         project.State = doc.Stage;
+        // The engine package can report missing dependencies without any model or private Python packages.
+        var empty = new Engine(store,Path.GetFullPath(install));
+        var first = new MainWindow(store,empty) {ShowActivated=false,Width=840,Height=500};
+        first.Show();
+        await Wait(()=>first.WelcomeButton.IsEnabled,"first run without runtime");
+        Require(!first.ImportButton.IsEnabled && first.WelcomeButton.Content?.ToString()=="准备引擎",
+            "first use points to offline installation");
+        await Capture(first.Frame,output,"first-run");
+        _=first.Dispatcher.InvokeAsync(()=>Click(first.WelcomeButton));
+        var setup=await Panel("本地引擎与存储");
+        await Capture(setup,output,"prepare");
+        setup.Close();
+        await Wait(()=>first.WelcomeButton.IsEnabled,"closed first-run environment");
+        first.Close();
+
         var win = new MainWindow(store,engine) { ShowActivated=false,Width=1460,Height=935 };
         win.Show();
         await Wait(()=>win.WelcomeButton.IsEnabled,"initial environment check returned");

@@ -45,7 +45,7 @@ public partial class MainWindow
                 {
                     if (draft.Revision == doc.Revision && draft.Cues.Length == rows.Count)
                     {
-                        for (int i = 0; i < rows.Count; i++) rows[i].Change(draft.Cues[i]);
+                        for (int n = 0; n < rows.Count; n++) rows[n].Change(draft.Cues[n]);
                     }
                     else if (draft.Cues.SequenceEqual(DraftCues)) workspace.ClearDraft(active);
                     else
@@ -57,19 +57,22 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(doc.Warning)) Warn(doc.Warning);
                 workspace.Save(active);
             }
+            int position = active?.Position ?? 0;
+            int i = ReviewRow.At(rows, position);
+            if (i < 0) i = rows.FindIndex(r => r.Value.Start >= position);
+            // A save may remove the selected sentence from a review filter. Subsequent
+            // actions (mark, edit reading, edit source) must still target that sentence.
+            if (i >= 0 && !rows[i].Matches(filter, "")) AllTab.IsChecked = true;
             view = CollectionViewSource.GetDefaultView(rows);
             view.Filter = item => ((ReviewRow)item).Matches(filter, "");
             Lines.ItemsSource = view;
             FindMatches();
             var media = active?.Media;
-            int position = active?.Position ?? 0;
             Track.Reset(media?.Duration ?? 0, doc?.Waveform ?? [], rows);
             PlayTime.Text = Format.Clock(position, true);
             if (active != null)
             {
-                int i = ReviewRow.At(rows, position);
-                if (i < 0) i = rows.FindIndex(r => r.Value.Start >= position);
-                var row = i >= 0 && view.Contains(rows[i]) ? rows[i] : view.Cast<ReviewRow>().FirstOrDefault();
+                var row = i >= 0 ? rows[i] : view.Cast<ReviewRow>().FirstOrDefault();
                 Lines.SelectedItem = row;
                 if (row != null)
                     Dispatcher.InvokeAsync(() =>
@@ -174,11 +177,10 @@ public partial class MainWindow
     {
         if (binding) return;
         var row = Lines.SelectedItem as ReviewRow;
+        if (!following && row != null && playback?.Playing == true) playback.Pause();
         SetEditor(row);
         if (row != null) Lines.ScrollIntoView(row);
-        if (following || row == null) return;
-        playback?.Pause();
-        playback?.Seek(row.Value.Start);
+        if (!following && row != null) playback?.Seek(row.Value.Start);
     }
 
     private void RefreshCounts()
@@ -238,7 +240,18 @@ public partial class MainWindow
         finally { following = false; }
     }
 
-    private void SearchChanged(object sender, TextChangedEventArgs e) => FindMatches();
+    private void LayoutSearch()
+    {
+        bool compact = Transcript.ActualWidth < 510 && Find.Text.Length > 0;
+        TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
+        FindBox.Margin = new Thickness(compact ? 0 : 18, 0, 0, 0);
+    }
+
+    private void SearchChanged(object sender, TextChangedEventArgs e)
+    {
+        LayoutSearch();
+        FindMatches();
+    }
 
     // Finding a word never moves the playhead. Only explicit navigation seeks.
     private void FindMatches()
@@ -479,8 +492,8 @@ public partial class MainWindow
         project.Position = current?.Value.Start ?? 0;
         var doc = await engine.Save(project, document.Revision, "zh", DraftCues);
         workspace.ClearDraft(project);
-        project.State = doc.Stage;
-        project.Error = null;
+        project.State = project.Edition(doc);
+        project.Error = project.ErrorKind = null;
         Warn(null);
         Bind(doc);
         Status.Text = $"已保存 {count} 处修改。点击更新成片，未修改的录音将自动复用。";
@@ -499,7 +512,9 @@ public partial class MainWindow
         if (!Dialogs.English(this, cues, indices)) return;
         active.Position = current.Value.Start;
         var doc = await engine.Save(active, document.Revision, "en", cues);
-        active.State = doc.Stage;
+        active.State = active.Edition(doc);
+        active.Error = active.ErrorKind = null;
+        Warn(null);
         Bind(doc);
         Status.Text = "英文稿已保存。更新时自动重译相关语段，人工校订将保留。";
     });
@@ -514,8 +529,8 @@ public partial class MainWindow
         {
             op = "spoken", active.Output, document.Revision, current.Index, spoken = reading
         });
-        active.State = doc.Stage;
-        active.Error = null;
+        active.State = active.Edition(doc);
+        active.Error = active.ErrorKind = null;
         Warn(null);
         Bind(doc);
         Status.Text = "已保存本句读法，画面字幕保持不变。更新成片后可回听。";

@@ -41,6 +41,7 @@ public partial class MainWindow : Window
             MaxButton.Content = large ? "\uE923" : "\uE922";
         };
         Projects.ItemsSource = projects;
+        Transcript.SizeChanged += (_,_) => LayoutSearch();
         ViewingPane.SizeChanged += (_,_) => UpdateViewingPane();
         EditorPanel.SizeChanged += (_,_) => UpdateEvidence();
         PreviewMouseDown += (_,_) =>
@@ -60,7 +61,8 @@ public partial class MainWindow : Window
     private bool Ready => health is { Missing.Length: 0 };
     private string Storage => preferences.Storage ?? workspace.DefaultStorage;
     private bool Editable => active is { IsBusy: false } && !busy && document != null;
-    private bool CanHear => active?.State is "mux" or "align" && document?.Stage == active.State && !Dirty;
+    private bool CanHear => active?.State is "mux" or "align" && document?.Stage == active.State &&
+        active.Options == document.Options && !Dirty;
     private bool CanExport => CanHear && active?.State == "mux" && !TimePending;
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -99,7 +101,7 @@ public partial class MainWindow : Window
             WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。\n也可以先检查译稿，再生成配音。"  :
                 "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
             WelcomeButton.Content = Ready ? "选择视频    Ctrl+O" : "准备引擎";
-            WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "已安装的任务可直接打开检查工作稿";
+            WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "资源准备期间，原片和稿件保留在本机";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
             UpdateControls();
@@ -147,36 +149,30 @@ public partial class MainWindow : Window
         Status.Text = "操作未完成";
     }
 
-    private void Warn(string? message,string? kind=null)
+    private RoutedEventHandler? remedy;
+
+    private void Warn(string? message, string? kind = null)
     {
-        string? remedy=kind switch
+        (string? label, RoutedEventHandler? action) = kind switch
         {
-            "conflict" or "cache" => "重新载入",
-            "dependency" or "device" or "gpu_memory" => "检查引擎",
-            "input" when active!=null && !File.Exists(active.Input) && File.Exists(Path.Combine(active.Output,"job.json")) => "定位原片",
-            "input" => "生成设置",
-            "disk_full" or "permission" or "io" => "任务目录",
-            _ => null
+            "conflict" or "cache" => ("重新载入", Reload),
+            "dependency" or "device" or "gpu_memory" => ("检查引擎", EnvironmentMenu),
+            "input" when active != null && !File.Exists(active.Input) &&
+                File.Exists(Path.Combine(active.Output, "job.json")) => ("定位原片", Relink),
+            "input" => ("生成设置", Configure),
+            "disk_full" or "permission" or "io" => ("任务目录", Reveal),
+            _ => ((string?)null, (RoutedEventHandler?)null)
         };
-        RecoveryButton.Content=remedy;
-        RecoveryButton.Visibility=ShowIf(remedy!=null && !string.IsNullOrWhiteSpace(message));
+        remedy = action;
+        RecoveryButton.Content = label;
+        RecoveryButton.Visibility = ShowIf(action != null);
         Warning.Text = message;
         Warning.ToolTip = message;
         Banner.Visibility = ShowIf(!string.IsNullOrWhiteSpace(message));
         LayoutWave();
     }
 
-    private void Recover(object sender,RoutedEventArgs e)
-    {
-        switch (RecoveryButton.Content)
-        {
-            case "重新载入": Reload(sender,e); break;
-            case "检查引擎": EnvironmentMenu(sender,e); break;
-            case "定位原片": Relink(sender,e); break;
-            case "生成设置": Configure(sender,e); break;
-            case "任务目录": Reveal(sender,e); break;
-        }
-    }
+    private void Recover(object sender, RoutedEventArgs e) => remedy?.Invoke(sender, e);
 
     private void Inform(string title, string body) =>
         MessageBox.Show(this, body, title, MessageBoxButton.OK, MessageBoxImage.Information);
@@ -285,11 +281,11 @@ public partial class MainWindow : Window
             {
                 var doc = opened ?? await engine.Open(project);
                 if (active != project) return;
-                if (project.State is not ("failed" or "interrupted" or "edited") && !project.IsBusy)
-                    project.State = doc.Stage;
+                if (project.State is not ("failed" or "interrupted") && !project.IsBusy)
+                    project.State = project.Edition(doc);
                 Bind(doc);
             }
-            catch (Exception ex) { Warn(ex.Message); }
+            catch (Exception ex) { Warn(ex.Message, (ex as EngineException)?.Kind); }
         }
         if (!string.IsNullOrEmpty(project.Error)) Warn(project.Error,project.ErrorKind);
         if (document == null)
@@ -299,6 +295,7 @@ public partial class MainWindow : Window
             RefreshCounts();
         }
         Status.Text = project.IsBusy ? "任务执行期间，本项目暂时只读" :
+            document == null ? (project.State == "ready" ? "素材已导入，可选择生成方式" : "请检查上方提示或任务详情") :
             Dirty ? "已恢复未保存的本地草稿" : "本地工作稿已载入";
     }
 
@@ -402,14 +399,17 @@ public partial class MainWindow : Window
         if (active is not { IsBusy: false } p) return;
         var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output,"job.json"))) { Owner = this };
         if (edit.ShowDialog() != true || edit.Options == p.Options) return;
+        var original = (p.Options, p.State);
         p.Options = edit.Options;
-        if (document != null)
+        if (document != null) p.State = p.Edition(document);
+        try { workspace.Save(p); }
+        catch
         {
-            p.State = "edited";
-            ShowPreview(false, playback?.Position ?? 0);
+            (p.Options, p.State) = original;
+            throw;
         }
-        workspace.Save(p);
-        Status.Text = "已保存生成设置，更新成片后生效";
+        if (!CanHear && Dubbed.IsChecked == true) ShowPreview(false, playback?.Position ?? 0);
+        Status.Text = CanHear ? "已恢复当前版本的生成设置" : "已保存生成设置，下次生成时生效";
         await Task.CompletedTask;
     });
 
@@ -457,12 +457,14 @@ public partial class MainWindow : Window
     private async void Forget(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (active is not { IsBusy: false } p) return;
-        if (Dirty) { Warn("请先保存或还原校订，避免丢失草稿。"); return; }
+        if (TimePending || Dirty || p.HasDraft) { Warn("请先保存或还原校订，避免丢失草稿。"); return; }
         if (!Confirm("从任务库移除", $"仅移除“{p.Name}”的任务库记录。原片、字幕和工作目录会保留。\n{p.Output}")) return;
         var other = projects.FirstOrDefault(item => item != p);
         await SelectProject(other);
+        if (active == p) return;
         workspace.Forget(p);
         projects.Remove(p);
+        LayoutRail();
     });
 
     private void ShowMenu(object sender, RoutedEventArgs e)
@@ -519,8 +521,10 @@ public partial class MainWindow : Window
     private void LayoutWave()
     {
         double free = ActualHeight - (RunCard.Visibility==Visibility.Visible ? 50 : 0)
-            - (Banner.Visibility==Visibility.Visible ? 56 : 0);
-        bool fits=free>=545;
+            - (Banner.Visibility==Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
+        bool fits=free>=556;
+        PreviewHeight.MinHeight = Math.Clamp(free-311, 78, 136);
+        InspectorHeight.MaxHeight = Math.Max(160, free-PreviewHeight.MinHeight-147);
         bool visible=fits && (showWave ?? free>=605);
         WaveToggle.IsEnabled=fits;
         WaveToggle.Visibility=ShowIf(active!=null);
@@ -540,6 +544,7 @@ public partial class MainWindow : Window
         Chinese.MinHeight = slim ? 50 : 60;
         if (e.HeightChanged)
         {
+            WelcomeArt.Height = ActualHeight < 590 ? 64 : 130;
             PreviewHeight.Height = new GridLength(1,GridUnitType.Star);
             InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 178 : slim ? 215 :
                 ActualHeight < 875 ? 237 : 267);
@@ -568,8 +573,9 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (!initialized || closing) return;
+        if (closing) return;
         if (busy) { e.Cancel = true; Status.Text = "当前操作完成后即可退出"; return; }
+        if (!initialized) return;
         if (TimePending && !ReadTime()) { e.Cancel = true; return; }
         if (running != null)
         {

@@ -105,6 +105,9 @@ internal sealed class Project : Observable
         }
     }
 
+    // Preview and delivery are valid only for the rendering options used for this edition.
+    public string Edition(Document doc) => doc.Stage is "mux" or "align" && Options != doc.Options ? "edited" : doc.Stage;
+
     public void RefreshName() => Raise(nameof(Name));
 }
 

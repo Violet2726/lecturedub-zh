@@ -73,7 +73,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
             var cue = rows[i].Value;
             if (cue.Start < end) return i > 0 && rows[i-1].Dirty && !rows[i].Dirty ? i-1 : i;
             if (cue.End > duration || cue.End <= cue.Start ||
-                string.IsNullOrWhiteSpace(cue.Text) || cue.Text.Contains("-->")) return i;
+                string.IsNullOrWhiteSpace(cue.Text) || cue.Text.Contains("-->") || cue.Text.AsSpan().ContainsAny('\r', '\n', '\0')) return i;
             end = cue.End;
         }
         return null;

@@ -251,7 +251,7 @@ public partial class MainWindow
             preferences = preferences with { Storage = panel.Storage };
             workspace.Settings = preferences;
         }
-        await RefreshHealth(panel.Verified ?? health);
+        await RefreshHealth(panel.Verified);
         if (Ready && active == null && projects.Count > 0) await SelectProject(projects[0]);
     });
 }
