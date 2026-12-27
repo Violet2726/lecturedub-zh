@@ -27,16 +27,18 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <Style x:Key="WindowStyle" TargetType="Window">
-        <Setter Property="Background" Value="{DynamicResource Background}"/>
-        <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+    <Style x:Key="Typography" TargetType="Control">
         <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
-        <Setter Property="FontSize" Value="14"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
-        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+        <Setter Property="TextOptions.TextRenderingMode" Value="{DynamicResource TextRaster}"/>
+    </Style>
+    <Style x:Key="WindowStyle" TargetType="Window" BasedOn="{StaticResource Typography}">
+        <Setter Property="Background" Value="{DynamicResource Background}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+        <Setter Property="FontSize" Value="14"/>
     </Style>
     <Style x:Key="Small" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
@@ -280,12 +282,7 @@
             </Setter.Value>
         </Setter>
     </Style>
-    <Style TargetType="ToolTip">
-        <Setter Property="UseLayoutRounding" Value="True"/>
-        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
-        <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
-        <Setter Property="FontFamily" Value="{DynamicResource Body}"/>
+    <Style TargetType="ToolTip" BasedOn="{StaticResource Typography}">
         <Setter Property="Background" Value="{DynamicResource Panel}"/>
         <Setter Property="Foreground" Value="{DynamicResource Text}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>

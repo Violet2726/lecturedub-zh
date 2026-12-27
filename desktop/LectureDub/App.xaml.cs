@@ -22,6 +22,10 @@ public partial class App : Application
         if (family.Equals(Body?.FontFamily)) return;
         Body = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         Current.Resources["Body"] = family;
+        // WPF 10 glyphrunslave.cpp: Ideal + Aliased selects the font's recommended
+        // DirectWrite rasterizer and blends in grayscale. Display + Aliased would
+        // be bilevel. Keep the metric and rendering modes paired on every surface.
+        Current.Resources["TextRaster"] = system ? TextRenderingMode.Auto : TextRenderingMode.Aliased;
     }
 
     protected override void OnStartup(StartupEventArgs e)

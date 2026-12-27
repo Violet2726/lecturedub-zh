@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Input;
 using System.Windows.Threading;
 using LectureDub;
@@ -30,6 +31,34 @@ static partial class Program
             Console.WriteLine($"UI {weight}  {glyph.FontUri}   {glyph.Weight}  {glyph.StyleSimulations}");
             Require(glyph.FontUri.Scheme == "pack" && glyph.FontUri.AbsolutePath.Contains("Inter-", StringComparison.OrdinalIgnoreCase)
                 && glyph.Weight == weight && glyph.StyleSimulations == StyleSimulations.None, "private font " + weight);
+        }
+        // The self-contained WPF runtime must actually draw graded, neutral
+        // edges. A future change to Ideal + Aliased must not ship bilevel text.
+        App.ApplyFont(false);
+        foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
+        {
+            var sample = new ContentControl
+            {
+                Style = (Style)app.FindResource("Typography"), FontSize = 16, Foreground = Brushes.Black,
+                Content = new TextBlock { Text = "Aa 译文 01:23", Background = Brushes.White }
+            };
+            var size = new Size(160, 32);
+            sample.Measure(size); // Create the template before propagating the target DPI.
+            VisualTreeHelper.SetRootDpi(sample, new DpiScale(scale, scale));
+            Require(VisualTreeHelper.GetDpi((TextBlock)sample.Content).PixelsPerDip == scale, "text probe DPI");
+            sample.Measure(size);
+            sample.Arrange(new Rect(size));
+            sample.UpdateLayout();
+            var image = new RenderTargetBitmap((int)(size.Width * scale), (int)(size.Height * scale),
+                96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            image.Render(sample);
+            var pixels = new int[image.PixelWidth * image.PixelHeight];
+            image.CopyPixels(pixels, image.PixelWidth * 4, 0);
+            // Software compositing may round edge alpha to 254 even over white.
+            var ink = pixels.Select(p => p & 0xffffff).Distinct().ToArray();
+            Require(ink.Any(rgb => rgb is > 0x101010 and < 0xefefef) &&
+                ink.All(rgb => (rgb & 255) * 0x010101 == rgb),
+                $"antialiased grayscale text at {scale * 100}% ({ink.Length} levels)");
         }
         var list = new ListBox { Style = (Style)app.FindResource(typeof(ListBox)), IsEnabled = false };
         list.ApplyTemplate();
@@ -116,9 +145,12 @@ static partial class Program
         Record("startup_to_controls_ms", timer.ElapsedMilliseconds);
         Record("dpi", VisualTreeHelper.GetDpi(win).PixelsPerDip);
         var total = win.Lines.Items.Count;
-        Require(TextOptions.GetTextRenderingMode(win) == TextRenderingMode.Grayscale &&
-            TextOptions.GetTextRenderingMode(win.Chinese) == TextRenderingMode.Grayscale,
-            "consistent grayscale rendering across the window and editor");
+        static bool Typography(DependencyObject target, TextRenderingMode mode) =>
+            TextOptions.GetTextFormattingMode(target) == TextFormattingMode.Ideal &&
+            TextOptions.GetTextRenderingMode(target) == mode;
+        Require(new DependencyObject[] { win, win.Lines, win.Chinese, win.Status, win.Track, win.PlayTime }
+            .All(control => Typography(control, TextRenderingMode.Aliased)),
+            "font-directed grayscale requires Ideal metrics on every surface");
         Require(TextOptions.GetTextHintingMode(win) == TextHintingMode.Fixed && win.UseLayoutRounding &&
             win.SnapsToDevicePixels && win.Chinese.FontWeight == FontWeights.Normal &&
             TextBlock.GetLineHeight(win.Chinese) == SentenceView.Leading(win.Chinese.FontSize),
@@ -248,7 +280,7 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         var sizeMenu = win.ReviewSizeButton.ContextMenu!;
         Require(sizeMenu.IsOpen && sizeMenu.Items.OfType<MenuItem>().Count(item => item.Tag != null && item.IsChecked) == 1 &&
-            win.StudioType.IsChecked && !win.WindowsType.IsChecked,
+            win.StudioType.IsChecked && !win.WindowsType.IsChecked && Typography(sizeMenu, TextRenderingMode.Aliased),
             "font menu marks exactly one size");
         await Capture(sizeMenu, output, "font-menu");
         sizeMenu.IsOpen = false;
@@ -256,11 +288,13 @@ static partial class Program
         win.WindowsType.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.WindowsType.IsChecked && !win.StudioType.IsChecked && win.Chinese.FontFamily.Equals(SystemFonts.MessageFontFamily)
+            && Typography(win, TextRenderingMode.Auto) && Typography(win.Chinese, TextRenderingMode.Auto)
             && win.PlayTime.Text == pausedClock && win.Lines.SelectedIndex == selectedIndex, "native type preserves cue and clock");
         await Picture("system-type");
         win.StudioType.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
-        Require(win.Chinese.FontFamily.Equals(win.FindResource("StudioFont")), "return to bundled typography");
+        Require(win.Chinese.FontFamily.Equals(win.FindResource("StudioFont")) &&
+            Typography(win.Chinese, TextRenderingMode.Aliased), "return to bundled typography");
         Record("windows_type", SystemFonts.MessageFontFamily.Source);
         win.Width = win.MinWidth; win.Height = win.MinHeight;
         var split = win.TranscriptWidth.Width;
@@ -579,7 +613,9 @@ static partial class Program
         Require(!reopen.WavePanel.IsVisible && Math.Abs(reopen.Transcript.ActualWidth - widthSet) <= 1 &&
             Math.Abs(reopen.EditorPanel.ActualHeight - heightSet) <= 1, "panel preferences survive compact restart");
         reopen.UndoLine.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Require(!reopen.SaveButton.IsEnabled && store.GetDraft(project) == null, "revert clears just this draft");
+        Require(!reopen.SaveButton.IsEnabled && store.GetDraft(project) == null &&
+            reopen.Projects.SelectedItem is Project { HasDraft: false } restored &&
+            reopen.ProjectStatus.Text == restored.Status, "revert clears the draft and restores task status");
         reopen.Close();
         Require(!reopen.IsVisible, "can close an unchanged project");
         using var process = Process.GetCurrentProcess();

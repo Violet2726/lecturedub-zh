@@ -49,11 +49,7 @@
                 </ControlTemplate></Setter.Value>
             </Setter>
         </Style>
-        <Style TargetType="ContextMenu">
-            <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
-            <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
-            <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
-            <Setter Property="UseLayoutRounding" Value="True"/>
+        <Style TargetType="ContextMenu" BasedOn="{StaticResource Typography}">
             <Setter Property="Foreground" Value="{DynamicResource Text}"/>
             <Setter Property="OverridesDefaultStyle" Value="True"/>
             <Setter Property="MinWidth" Value="184"/>
@@ -664,8 +660,8 @@
                     </StackPanel>
                     <Button.ContextMenu>
                         <ContextMenu>
-                            <MenuItem x:Name="StudioType" Header="内置排版" InputGestureText="Inter" ToolTip="英文使用 Inter，中文优先使用本机 Noto Sans SC，其次为微软雅黑。" IsCheckable="True" Click="SelectTypeface"/>
-                            <MenuItem x:Name="WindowsType" Header="系统字体" ToolTip="使用当前 Windows 的消息字体，时间码保持等宽。" IsCheckable="True" Click="SelectTypeface"/>
+                            <MenuItem x:Name="StudioType" Header="工作站排版" InputGestureText="Inter" ToolTip="按字形平滑笔画，使用灰阶边缘。中文优先使用本机 Noto Sans SC，其次为微软雅黑。" IsCheckable="True" Click="SelectTypeface"/>
+                            <MenuItem x:Name="WindowsType" Header="Windows 排版" ToolTip="使用 Windows 消息字体和系统文字平滑设置，时间码保持等宽。" IsCheckable="True" Click="SelectTypeface"/>
                             <Separator/>
                             <MenuItem Header="紧凑" InputGestureText="14" Tag="14" IsCheckable="True" Click="ChooseReadingSize"/>
                             <MenuItem Header="标准" InputGestureText="16" Tag="16" IsCheckable="True" Click="ChooseReadingSize"/>

@@ -687,7 +687,11 @@ public partial class MainWindow
                 Track.InvalidateVisual();
                 Status.Text = "草稿已自动保留    ·    Ctrl+S 写入工作稿";
             }
-            else if (active.HasDraft) workspace.ClearDraft(active);
+            else if (active.HasDraft)
+            {
+                workspace.ClearDraft(active);
+                UpdateControls();
+            }
             draftPending = false;
             return true;
         }
