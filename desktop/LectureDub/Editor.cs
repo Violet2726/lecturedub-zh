@@ -154,7 +154,7 @@ public partial class MainWindow
     private void UpdateEvidence()
     {
         bool flagged=EvidenceText.Text.Length>0;
-        bool compact=EditorPanel.ActualHeight<231;
+        bool compact=EditorPanel.ActualHeight<252;
         EvidenceBox.Visibility=ShowIf(TextTab.IsChecked==true && flagged && !compact);
         VoiceTab.Content=flagged && compact ? "复核 · 读稿" : "读稿与回听";
         VoiceTab.ToolTip=flagged ? EvidenceText.Text : "核对实际读法和回听结果";
@@ -291,6 +291,13 @@ public partial class MainWindow
             playback?.Seek(row.Value.Start);
         }
         SelectRow(row);
+        var query = Find.Text.Trim();
+        if (row.Query != null && !query.StartsWith('#'))
+        {
+            if (row.English.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                row.Chinese.Contains(query, StringComparison.OrdinalIgnoreCase)) TextTab.IsChecked = true;
+            else VoiceTab.IsChecked = true;
+        }
     }
 
     private void SearchForward(object sender, RoutedEventArgs e) => GoToMatch(1);
@@ -430,6 +437,8 @@ public partial class MainWindow
             SetTimeText(current);
             LineWarning.Text = $"时间未修改。请在 {Format.Clock(min, true)} 至 {Format.Clock(max, true)} 内输入起止时间。";
             LineWarning.Visibility = Visibility.Visible;
+            LineWarning.BringIntoView();
+            Status.Text = LineWarning.Text;
             return false;
         }
         ChangeCue(current.Value with { Start = from, End = to });
@@ -465,6 +474,7 @@ public partial class MainWindow
             if (Dirty)
             {
                 workspace.StoreDraft(active, new Draft(document.Revision, DraftCues));
+                Track.Redraw();
                 Status.Text = "草稿已自动保留    ·    Ctrl+S 写入工作稿";
             }
             else if (active.HasDraft) workspace.ClearDraft(active);

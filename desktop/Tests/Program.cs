@@ -115,10 +115,10 @@ static partial class Program
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
     }
 
-    private static async Task Wait(Func<bool> when, string description)
+    private static async Task Wait(Func<bool> when, string description, int timeoutSeconds = 30)
     {
         var elapsed = Stopwatch.StartNew();
-        while (!when() && elapsed.Elapsed.TotalSeconds < 30) await Task.Delay(50);
+        while (!when() && elapsed.Elapsed.TotalSeconds < timeoutSeconds) await Task.Delay(50);
         Require(when(), description);
     }
 
@@ -205,6 +205,19 @@ static partial class Program
         var environment = new EnvironmentDialog(engine,store,health,store.DefaultStorage,true) {Owner=win, ShowActivated=false};
         environment.Show();
         await Capture(environment,output,"environment");
+        var verify = Controls<Button>(environment).Single(b=>b.Content?.ToString()=="完整校验");
+        var progress = Controls<ProgressBar>(environment).Single();
+        Click(verify);
+        await Wait(()=>progress.IsVisible && !progress.IsIndeterminate, "model verification reports progress");
+        await Capture(environment,output,"checking");
+        Click(Controls<Button>(environment).Single(b=>b.Content?.ToString()=="取消校验"));
+        await Wait(()=>verify.IsEnabled,"verification cancellation released controls");
+        Require(environment.Verified == null,"cancelled verification does not claim integrity");
+        var timer=Stopwatch.StartNew();
+        Click(verify);
+        await Wait(()=>verify.IsEnabled, "full model and runtime verification returned", 240);
+        Require(environment.Verified is { Missing.Length:0 },"full model and runtime integrity");
+        Console.WriteLine($"verified_resources_ms  {timer.ElapsedMilliseconds}");
         environment.Close();
         win.Close();
         store.Save(project);

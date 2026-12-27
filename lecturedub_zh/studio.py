@@ -343,10 +343,13 @@ def health(verify):
     finally:
         gpu.close()
     missing, models = [], []
-    for entry in read(CODE / "assets.lock.json"):
-        if entry["group"] not in {"models", "fonts"}:
-            continue
+    assets = [a for a in read(CODE / "assets.lock.json") if a["group"] in {"models", "fonts"}]
+    for i, entry in enumerate(assets, 1):
         name = entry["path"]
+        if verify:
+            notify(
+                "progress", label=f"模型和字体    {Path(name).name}", current=i, total=len(assets)
+            )
         path = ROOT / name
         if (
             not path.is_file()
@@ -372,12 +375,20 @@ def health(verify):
         if (
             receipt.get("requirements") != sha(CODE / "requirements.lock")
             or receipt.get("resources") != sha(CODE / "assets.lock.json")
-            or not receipt.get("files")
+            or not isinstance(receipt.get("files"), dict)
+            or not receipt["files"]
         ):
             missing.append("运行库安装记录")
         else:
-            for name, checksum in receipt["files"].items():
+            for i, (name, checksum) in enumerate(receipt["files"].items(), 1):
                 path = ROOT / name
+                if verify:
+                    notify(
+                        "progress",
+                        label=f"关键运行库    {path.name}",
+                        current=i,
+                        total=len(receipt["files"]),
+                    )
                 if (
                     not path.resolve().is_relative_to(ROOT)
                     or not path.is_file()
@@ -476,7 +487,9 @@ def main():
         local_environment()
         deny_ip()
         request = json.loads(sys.stdin.buffer.readline())
-        if request["op"] in ("run", "deliver"):
+        if request["op"] in ("run", "deliver") or (
+            request["op"] == "health" and request.get("verify")
+        ):
             threading.Thread(target=watch_parent, daemon=True).start()
         result = dispatch(request)
         notify("result", data=result)

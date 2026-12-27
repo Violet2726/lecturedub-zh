@@ -17,6 +17,7 @@ internal sealed class EnvironmentDialog : Dialogs
     private readonly Button stop;
     private Process? installer;
     private bool cancelled;
+    private CancellationTokenSource? verification;
     public string Storage { get; private set; }
     public Health? Verified { get; private set; }
 
@@ -61,7 +62,13 @@ internal sealed class EnvironmentDialog : Dialogs
         Actions.Children.Insert(0,stop);
         stop.Click += (_,_) =>
         {
-            if (installer is { HasExited: false })
+            if (verification != null)
+            {
+                stop.IsEnabled = false;
+                message.Text = "正在取消校验…";
+                verification.Cancel();
+            }
+            else if (installer is { HasExited: false })
             {
                 cancelled=true;
                 try { installer.Kill(true); }
@@ -118,6 +125,8 @@ internal sealed class EnvironmentDialog : Dialogs
         if (processing) return;
         processing = true;
         cancelled = false;
+        stop.IsEnabled = true;
+        stop.Content = "停止下载";
         Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = false;
         progress.IsIndeterminate = true;
         progress.Visibility = Visibility.Visible;
@@ -171,15 +180,28 @@ internal sealed class EnvironmentDialog : Dialogs
             }
             progress.IsIndeterminate=true;
             message.Text = "正在核对模型与运行库摘要…";
-            var result = await engine.Request<Health>(new { op="health", verify=true });
+            using var cancel = new CancellationTokenSource();
+            verification = cancel;
+            stop.Content = "取消校验";
+            stop.Visibility = Visibility.Visible;
+            var updates = new Progress<EngineEvent>(ev =>
+            {
+                if (verification != cancel || cancel.IsCancellationRequested || ev.Total <= 0) return;
+                message.Text = $"正在核对 {ev.Current}/{ev.Total}    ·    {ev.Label}";
+                progress.IsIndeterminate = false;
+                progress.Value = 100d * (ev.Current-1) / ev.Total;
+            });
+            var result = await engine.Request<Health>(new { op="health", verify=true }, updates, cancel.Token);
             Verified = result;
             ShowHealth(result);
             if (result.Missing.Length == 0) message.Text="已核对模型和关键运行库，资源完整。";
         }
+        catch (OperationCanceledException) { message.Text = "已取消校验，未确认资源完整性。"; }
         catch (Exception ex) { ShowError(ex.Message); message.Text = "准备未完成。请检查磁盘空间和资源目录。"; }
         finally
         {
             installer=null;
+            verification=null;
             progress.Visibility=stop.Visibility=Visibility.Collapsed;
             Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = true;
             processing=false;

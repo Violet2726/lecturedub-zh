@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace LectureDub;
 
@@ -24,6 +25,7 @@ internal sealed class Timeline : FrameworkElement
     private static readonly Typeface Body = new("Segoe UI Variable Text, Microsoft YaHei UI");
     private readonly DrawingVisual content = new(), cursor = new();
     private int length, position;
+    private bool redrawPending;
     private double left, visible;
     private byte[] wave = [];
     private IReadOnlyList<ReviewRow> rows = [];
@@ -40,6 +42,7 @@ internal sealed class Timeline : FrameworkElement
         Focusable = true;
         Cursor = Cursors.Hand;
         SizeChanged += (_,_) => Redraw();
+        IsVisibleChanged += (_,_) => Redraw();
         IsKeyboardFocusedChanged += (_,_) => PaintCursor();
     }
 
@@ -254,6 +257,15 @@ internal sealed class Timeline : FrameworkElement
 
     public void Redraw()
     {
+        // Selection, viewport and editability often change in the same input event.
+        if (redrawPending || !IsVisible) return;
+        redrawPending = true;
+        Dispatcher.InvokeAsync(Paint, DispatcherPriority.Render);
+    }
+
+    private void Paint()
+    {
+        redrawPending = false;
         using var dc = content.RenderOpen();
         PaintCursor();
         double w=ActualWidth,h=ActualHeight;

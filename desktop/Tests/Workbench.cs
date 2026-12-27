@@ -53,15 +53,21 @@ static partial class Program
         async Task Sample(string key,int count,Action<int> action)
         {
             var samples=new List<double>();
+            var synchronous=new List<double>();
             for(int i=0;i<count;i++)
             {
                 var start=Stopwatch.GetTimestamp();
                 action(i);
+                synchronous.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
                 await Dispatcher.Yield(DispatcherPriority.ContextIdle);
                 samples.Add(Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds,2));
             }
             samples.Sort();
-            Record(key,new {count,median=samples[count/2],p95=samples[(int)Math.Ceiling(count*.95)-1],max=samples[^1]});
+            synchronous.Sort();
+            double Median(List<double> sorted) =>
+                Math.Round((sorted[(count-1)/2]+sorted[count/2])/2,2);
+            Record(key,new {count,median=Median(samples),p95=samples[(int)Math.Ceiling(count*.95)-1],
+                max=samples[^1],handler_median=Median(synchronous)});
         }
         static T? Child<T>(DependencyObject obj) where T:DependencyObject
         {
@@ -127,11 +133,24 @@ static partial class Program
             await Dispatcher.Yield(DispatcherPriority.ContextIdle);
             await Picture($"width-{width}");
         }
+        win.Find.Text="the";
+        Click(win.WaveToggle);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Find.ActualWidth>=135 && win.Chinese.ActualHeight>=40 &&
+            win.Track.IsVisible && win.Screen.ActualHeight>=78,"compact search and timeline remain usable");
+        await Picture("compact-search");
+        Click(win.WaveToggle);
         win.Width=1480;win.Height=960;
+        Click(win.WaveToggle);
         win.Find.Text=doc.Lines[index].English.Split(' ',StringSplitOptions.RemoveEmptyEntries).OrderByDescending(word=>word.Length).FirstOrDefault() ?? "#"+(index+1);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("search");
         win.Find.Clear();
+        win.WindowState=WindowState.Maximized;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Picture("maximized");
+        win.WindowState=WindowState.Normal;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("focus");

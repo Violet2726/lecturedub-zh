@@ -522,15 +522,17 @@ public partial class MainWindow : Window
     {
         double free = ActualHeight - (RunCard.Visibility==Visibility.Visible ? 50 : 0)
             - (Banner.Visibility==Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
-        bool fits=free>=556;
-        PreviewHeight.MinHeight = Math.Clamp(free-311, 78, 136);
-        InspectorHeight.MaxHeight = Math.Max(160, free-PreviewHeight.MinHeight-147);
-        bool visible=fits && (showWave ?? free>=605);
-        WaveToggle.IsEnabled=fits;
-        WaveToggle.Visibility=ShowIf(active!=null);
-        WavePanel.Visibility=ShowIf(visible);
-        TimelineHeight.Height=new GridLength(!visible ? 0 : free<655 ? 86 : free<740 ? 108 :
-            free<875 ? 130 : 154);
+        // Keep enough space for the ruler, a usable waveform and the overview together.
+        bool fits = free >= 556;
+        bool visible = fits && (showWave ?? free >= 605);
+        double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 130 : 154;
+        double panes = free - track - (ActualHeight < 740 ? 143 : 155);
+        PreviewHeight.MinHeight = Math.Clamp(panes - 178, 70, 136);
+        InspectorHeight.MaxHeight = Math.Max(160, panes - PreviewHeight.MinHeight);
+        WaveToggle.IsEnabled = fits;
+        WaveToggle.Visibility = ShowIf(active != null);
+        WavePanel.Visibility = ShowIf(visible);
+        TimelineHeight.Height = new GridLength(track);
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
