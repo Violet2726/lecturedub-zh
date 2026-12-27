@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import fcntl
 import os
@@ -21,6 +22,7 @@ from .common import (
     Job,
     failure_kind,
     file_identity,
+    notify,
     read,
     sha,
     source_info,
@@ -236,6 +238,7 @@ def child(stage, job, gpu, device=None):
         [sys.executable, "-m", "lecturedub_zh.worker", stage, str(job.run / "config.json")],
         cwd=ROOT,
         env=env,
+        stdin=subprocess.DEVNULL,
         start_new_session=True,
         pass_fds=(job.lock_fd,) if getattr(job, "lock_fd", None) else (),
     )
@@ -312,6 +315,7 @@ def orchestrate(job, t0):
     }
     print(f"{gpu.name}  |  {job.duration / 1000:g} 秒  |  已禁止 IPv4/IPv6 联网")
     print(f"任务目录 {job.path}")
+    notify("started", device=gpu.name, duration=job.duration, stages=list(LABELS))
     retry = False
     try:
         for stage, label in LABELS.items():
@@ -324,6 +328,7 @@ def orchestrate(job, t0):
             print(f"▶ {label}" + suffix, flush=True)
 
             def execute(dev):
+                notify("stage", stage=stage, label=label, device=dev)
                 result = child(stage, job, gpu, dev)
                 info["stages"].append(result)
                 rc = result["returncode"]
@@ -348,6 +353,14 @@ def orchestrate(job, t0):
                     else ""
                 ),
                 flush=True,
+            )
+            notify(
+                "completed",
+                stage=stage,
+                label=label,
+                summary=rec.get("summary", ""),
+                seconds=rec["seconds"],
+                peak_mib=rec["peak_mib"],
             )
             write(job.run / "metrics.json", info)
             if stage == job.cfg["stop_after"]:
@@ -392,23 +405,32 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
-def main():
-    args = parser().parse_args()
+@contextmanager
+def exclusive(path):
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise DubError("同一项目正在运行其他操作，请待其结束后再试。", kind="busy") from exc
+        yield lock
+
+
+def execute(args):
     t0 = time.monotonic()
     signal.signal(signal.SIGTERM, interrupted)
+    with exclusive(ROOT / "work" / "dub.lock") as lock:
+        job = finalize_config(args)
+        job.lock_fd = lock.fileno()
+        with exclusive(job.cache / "edit.lock"):
+            orchestrate(job, t0)
+
+
+def main():
+    args = parser().parse_args()
     try:
         local_environment()
         deny_ip()
-        with (ROOT / "work" / "dub.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise DubError(
-                    "本项目已在处理视频。为保护 4 GB 显存，请待其结束后再运行。"
-                ) from exc
-            job = finalize_config(args)
-            job.lock_fd = lock.fileno()
-            orchestrate(job, t0)
+        execute(args)
     except (DubError, OSError) as exc:
         print(f"错误 [{failure_kind(exc)}] {exc}", file=sys.stderr)
         return 1

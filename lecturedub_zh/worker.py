@@ -28,6 +28,8 @@ MODULES = {
 
 
 def main():
+    if os.environ.get("LECTUREDUB_ZH_EVENTS") == "1":
+        sys.stdout = sys.stderr
     stage, config = sys.argv[1:]
     job = Job(read(Path(config)))
     result = job.run / f"{stage}.json"

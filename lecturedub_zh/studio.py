@@ -1,0 +1,278 @@
+"""One request per local pipe. Media, revisions and quality checks belong to the engine."""
+
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import threading
+import traceback
+import wave
+
+from . import __version__
+from . import cli
+from .common import (
+    DubError,
+    Job,
+    atomic,
+    digest,
+    failure_kind,
+    notify,
+    read,
+    sha,
+    source_info,
+    valid,
+    write,
+)
+from .offline import deny_ip, local_environment
+from .paths import local_path
+from .review import _draft, _source_timing, checked_report
+from .subtitles import Cue, overlaps, parse_srt, read_srt, srt
+
+
+def latest(folder: Path) -> Job:
+    """Only use files under the chosen task, never follow output paths from a run log."""
+    identity = read(folder / "job.json", {})
+    run = max(folder.glob("runs/*/config.json"), default=None)
+    config = read(run, {}) if run else {}
+    if not identity.get("sha256") or config.get("sha256") != identity["sha256"]:
+        raise DubError("未找到完整的任务记录，请重新运行生成。", kind="cache")
+    if run.is_symlink() or run.resolve().parent.parent.parent != folder:
+        raise DubError("任务记录指向了其他目录。", kind="conflict")
+    for name in ("en.srt", "zh.srt", "dubbed.mp4", "edits", ".cache", "runs", "job.json"):
+        if (folder / name).is_symlink():
+            raise DubError(f"工作文件 {name} 不能是链接。", kind="conflict")
+    return Job({**config, "output": str(folder), "run": str(run.parent)})
+
+
+def revision(job: Job):
+    return digest(job.cfg["sha256"], *(sha(p) if p.is_file() else None for p in (job.en, job.zh)))
+
+
+def require_revision(job, expected):
+    if revision(job) != expected:
+        raise DubError("工作稿已在其他窗口或程序中修改。请重载并核对草稿。", kind="conflict")
+
+
+def save(job: Job, request):
+    """Commit exactly one language. Never rewrite the other track by row number."""
+    paths = {"en": job.en, "zh": job.zh}
+    path = paths[request["track"]]
+    before = request["revision"]
+    require_revision(job, before)
+    original = read_srt(path, job.duration)
+    cues = []
+    for i, row in enumerate(request["cues"], 1):
+        cue = Cue(row["start"], row["end"], row["text"].strip())
+        if (
+            type(cue.start) is not int
+            or type(cue.end) is not int
+            or not 0 <= cue.start < cue.end <= job.duration
+            or any(c in cue.text for c in ("\n", "\r", "\0", "-->"))
+        ):
+            raise DubError(f"第 {i} 句时间或文字格式有误，请使用单行字幕。")
+        cues.append(cue)
+    data = srt(cues)
+    normalized = parse_srt(data, job.duration)
+    if len(normalized) != len(cues):
+        raise DubError("字幕条目不完整，请检查换行。")
+    if normalized == original:
+        return
+    with atomic(path) as tmp:
+        tmp.write_bytes(srt(normalized).encode("utf-8"))
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup = job.path / "edits" / f"{stamp}-{path.name}"
+        backup.parent.mkdir(exist_ok=True)
+        with backup.open("xb") as f:
+            f.write(path.read_bytes())
+        require_revision(job, before)
+
+
+def waveform(path):
+    """A bounded overview of the existing 16 kHz speech stem, without another decode."""
+    if not path.is_file() or path.is_symlink():
+        return ""
+    try:
+        with wave.open(str(path), "rb") as f:
+            if f.getsampwidth() != 2 or f.getnchannels() != 1:
+                return ""
+            width = max(320, (f.getnframes() + 8191) // 8192)
+            result = bytearray()
+            while block := f.readframes(width):
+                values = memoryview(block).cast("h")[:: max(1, width // 256)]
+                peak = max(max(values), -min(values))
+                result.append(round(255 * (peak / 32768) ** 0.5))
+            return base64.b64encode(result).decode()
+    except (wave.Error, OSError, EOFError, TypeError):
+        return ""
+
+
+def snapshot(job):
+    """Return evidence and audio only for the exact edition under review."""
+    token = revision(job)
+    metrics = read(job.run / "metrics.json", {})
+    status = metrics.get("status")
+    stage, warning = "source", ""
+    en = read_srt(job.en, job.duration) if job.en.exists() else []
+    zh = read_srt(job.zh, job.duration) if job.zh.exists() else []
+    report = None
+    if en and zh:
+        stage = "edited"
+        if status == "complete":
+            try:
+                report = checked_report(job.path)
+                stage = "mux"
+            except DubError as exc:
+                warning = str(exc)
+        source_matches = read(job.run / "asr.json", {}).get("english_sha256") == sha(job.en)
+        text_matches = read(job.run / "translate.json", {}).get("chinese_sha256") == sha(job.zh)
+        if status == "paused" and source_matches and text_matches:
+            stop = job.cfg.get("stop_after")
+            if stop == "translate":
+                stage = "translate"
+            if stop == "align":
+                report = read(job.run / "review.json", {})
+                alignment = read(job.cache / "alignment.json", {})
+                if report.get("lines") and valid(job.cache / "mandarin.wav", alignment.get("file")):
+                    stage = "align"
+                else:
+                    warning, report = "配音预览不完整，请重新生成。", None
+        if not report:
+            report = _draft(job)
+        if source_matches and stage != "mux":
+            _source_timing(job, report)
+    lines = (report or {}).get("lines", [])
+    for row, indices in zip(lines, overlaps(zh if lines else [], en), strict=True):
+        row["sources"] = list(indices)
+    require_revision(job, token)
+    return dict(
+        stage=stage,
+        warning=warning,
+        revision=token,
+        media=job.info,
+        waveform=waveform(job.asr_wav),
+        english=[cue.json() for cue in en],
+        lines=lines,
+        seconds=metrics.get("wall_seconds"),
+        peak_mib=metrics.get("peak_mib"),
+        stages=[
+            {
+                field: s.get(field)
+                for field in (
+                    "stage",
+                    "seconds",
+                    "peak_mib",
+                    "generated",
+                    "total",
+                    "summary",
+                    "cached",
+                )
+            }
+            for s in metrics.get("stages", [])
+        ],
+    )
+
+
+def deliver(job, request):
+    """Verify the copy in a private staging directory before publishing a new folder."""
+    require_revision(job, request["revision"])
+    if read(job.run / "metrics.json", {}).get("status") != "complete":
+        raise DubError("本次尚未完成混音，请先生成成片。", kind="conflict")
+    report = checked_report(job.path)
+    target = local_path(request["destination"]).resolve()
+    if target.exists() or target.is_relative_to(job.path):
+        raise DubError("请指定任务目录外的新文件夹，已有文件不会被覆盖。", kind="conflict")
+    names = ["dubbed.mp4", "zh.srt", "en.srt"]
+    if request.get("voice"):
+        names.append(".cache/mandarin.wav")
+    with tempfile.TemporaryDirectory(prefix=".lecturedub-", dir=target.parent) as tmp:
+        staging = Path(tmp)
+        hashes = {}
+        for name in names:
+            source = job.path / name
+            dest = staging / source.name
+            if source.is_symlink():
+                raise DubError("待导出的文件指向了其他位置。", kind="conflict")
+            shutil.copyfile(source, dest)
+            if sha(dest) != report["files"].get(name):
+                raise DubError(f"复制校验失败，{source.name} 已改变。", kind="conflict")
+            hashes[dest.name] = report["files"][name]
+        write(staging / "delivery.json", dict(version=__version__, ai_dub=True, sha256=hashes))
+        require_revision(job, request["revision"])
+        staging.rename(target)
+    return dict(files=list(hashes))
+
+
+def run(request):
+    options = request.get("options") or {}
+    args = [request["input"], "--output", request["output"]]
+    for key in ("english", "chinese", "glossary", "reference", "subtitles", "bg_db"):
+        if options.get(key) is not None:
+            args.extend(["--" + key.replace("_", "-"), str(options[key])])
+    for flag in ("no_separate", "keep_original"):
+        if options.get(flag):
+            args.append("--" + flag.replace("_", "-"))
+    if request.get("stop"):
+        args.extend(["--stop-after", request["stop"]])
+    cli.execute(cli.parser().parse_args(args))
+    return snapshot(latest(local_path(request["output"]).resolve()))
+
+
+def dispatch(request):
+    op = request["op"]
+    if op == "probe":
+        source = local_path(request["input"])
+        if not source.is_file():
+            raise DubError("找不到源视频，请确认位置和文件访问权限。")
+        return source_info(source)
+    if op == "run":
+        return run(request)
+    job = latest(local_path(request["output"]).resolve())
+    if op == "open":
+        return snapshot(job)
+    with cli.exclusive(job.cache / "edit.lock"):
+        if op == "save":
+            save(job, request)
+            return snapshot(job)
+        if op == "deliver":
+            return deliver(job, request)
+    raise DubError("未知操作，请检查工作站和引擎版本。")
+
+
+def watch_parent():
+    # The client keeps its end open until the reply. EOF also covers an application crash.
+    import _thread
+
+    sys.stdin.buffer.raw.read(1)
+    _thread.interrupt_main()
+
+
+def main():
+    os.environ["LECTUREDUB_ZH_EVENTS"] = "1"
+    sys.stdout = sys.stderr
+    try:
+        local_environment()
+        deny_ip()
+        request = json.loads(sys.stdin.buffer.readline())
+        if request["op"] == "run":
+            threading.Thread(target=watch_parent, daemon=True).start()
+        result = dispatch(request)
+        notify("result", data=result)
+        return 0
+    except KeyboardInterrupt:
+        notify("error", kind="interrupted", message="已停止。重新生成时会复用已完成的部分。")
+        return 130
+    except Exception as exc:
+        if not isinstance(exc, (DubError, OSError)):
+            traceback.print_exc()
+        notify("error", kind=failure_kind(exc), message=str(exc) or type(exc).__name__)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

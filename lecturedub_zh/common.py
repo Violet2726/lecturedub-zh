@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -398,8 +399,20 @@ def samples(audio, start, end):
     return audio.read(end - start, dtype="float32")
 
 
+def notify(event, **data):
+    """Keep machine events separate from console output and third-party messages."""
+    if os.environ.get("LECTUREDUB_ZH_EVENTS") == "1":
+        message = json.dumps(dict(event=event, **data), ensure_ascii=False, allow_nan=False)
+        try:
+            sys.__stdout__.buffer.write(message.encode("utf-8") + b"\n")
+            sys.__stdout__.buffer.flush()
+        except BrokenPipeError:
+            raise KeyboardInterrupt from None
+
+
 def progress(label, i, total, detail=""):
     if total < 26 or i <= 1 or i % 5 == 0 or i == total:
+        notify("progress", label=label, current=i, total=total, detail=detail)
         print(f"  {label} {i}/{total} {detail}", flush=True)
 
 
