@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace LectureDub;
 
@@ -27,16 +28,28 @@ internal sealed class EnvironmentDialog : Dialogs
         this.engine = engine;
         this.workspace = workspace;
         Storage = storage;
-        summary = Add("", "Text", 15, true);
-        Add("HTDemucs   /   Whisper large-v2 INT8   /   Hy-MT3 Q8   /   VoxCPM2 Q8", "Muted", 13);
-        Add("在本机使用 NVIDIA CUDA 进行推理，无需登录。仅主动选择联网准备时会下载资源。", "Sub", 13);
+        summary = Text("", "Text", 14, true);
+        message = Text("", "Sub", 15, true);
+        message.MaxHeight = 72;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(message, System.Windows.Automation.AutomationLiveSetting.Polite);
+        message.TextTrimming = TextTrimming.CharacterEllipsis;
+        PanelFor(new StackPanel
+        {
+            Children =
+            {
+                message, progress, summary,
+                Text("HTDemucs    ·    Whisper large-v2 INT8    ·    Hy-MT3 Q8    ·    VoxCPM2 Q8", "Muted", 13)
+            }
+        });
+        ShowHealth(status);
+        if (!available) message.Text = "正在生成，任务结束后可校验或修复引擎。";
         Section("引擎资源");
-        Add("已有离线包时，选择包含 models、windows 和 wheelhouse 的文件夹。", "Sub", 13);
+        Add("离线导入时，选择含 models、windows 和 wheelhouse 的文件夹。", "Sub", 13);
         var drive = new DriveInfo(Path.GetPathRoot(workspace.Root)!);
         string free = "";
         try { free = $"    ·    {drive.Name} 可用 {drive.AvailableFreeSpace / 1073741824d:N1} GiB"; }
         catch (IOException) { }
-        Add("首次下载和展开建议预留 30 GB" + free, "Muted", 12);
+        Add("仅选择联网准备时才会下载资源。首次安装建议预留 30 GB" + free, "Muted", 12);
         var offline = ActionButton("导入离线资源", status is { Missing.Length: 0 } ? null : "Primary");
         var online = ActionButton("联网准备");
         var verify = ActionButton("完整校验");
@@ -45,16 +58,8 @@ internal sealed class EnvironmentDialog : Dialogs
         tools.Children.Add(verify);
         Body.Children.Add(tools);
         tools.IsEnabled = available;
-        Body.Children.Add(progress);
-        message = Add("", "Muted", 12);
-        message.Margin = new Thickness(0, 10, 0, 0);
-        message.MaxHeight = 72;
-        System.Windows.Automation.AutomationProperties.SetLiveSetting(message, System.Windows.Automation.AutomationLiveSetting.Polite);
-        message.TextTrimming = TextTrimming.CharacterEllipsis;
-        ShowHealth(status);
-        if (!available) message.Text = "正在生成，请在任务结束后校验或修复运行库。";
         Section("任务存储");
-        var root = FileField("新任务目录", "", storage, true);
+        var root = FileField("新任务目录", null, storage);
         Add("新位置只影响后续导入。现有任务、原片和人工稿件保持原位。", "Muted", 12);
         Add("引擎目录    " + workspace.Runtime, "Muted", 12);
         stop = ActionButton("停止下载");
@@ -77,12 +82,10 @@ internal sealed class EnvironmentDialog : Dialogs
         };
         Accept.Click += (_, _) =>
         {
-            var dest = root.Text.Trim();
+            var dest = PathValue(root);
             try
             {
-                if (!Workspace.IsLocal(dest) ||
-                    Path.GetRelativePath(workspace.Runtime, dest).Split(Path.DirectorySeparatorChar)[0] is not ".." &&
-                    Path.GetPathRoot(dest)?.Equals(Path.GetPathRoot(workspace.Runtime), StringComparison.OrdinalIgnoreCase) == true)
+                if (!Workspace.IsLocal(dest) || Workspace.Within(workspace.Runtime, dest))
                     throw new IOException("请使用引擎目录以外的本地磁盘目录。");
                 Directory.CreateDirectory(dest);
                 Storage = Path.GetFullPath(dest);
@@ -109,14 +112,14 @@ internal sealed class EnvironmentDialog : Dialogs
 
     private void ShowHealth(Health? health)
     {
-        if (health == null) { summary.Text = "尚未检测到引擎"; return; }
+        if (health == null) { message.Text = "尚未检测到引擎"; return; }
         string gpu = health.Device;
         if (health.FreeMib is long free) gpu += $"    ·    空闲 {free:N0} MiB";
-        summary.Text = $"LectureDub  {health.Version}    /    {gpu}";
+        summary.Text = $"LectureDub {health.Version}    ·    {gpu}";
         bool ready = health.Missing.Length == 0;
-        message.Foreground = (System.Windows.Media.Brush)FindResource(ready ? "Accent" : "Amber");
+        message.Foreground = (Brush)FindResource(ready ? "Success" : "Amber");
         message.Text = ready ? "模型与运行库已就绪    ·    可离线生成" :
-            $"缺少 {health.Missing.Length} 项资源    ·    请选择离线导入或联网准备。悬停查看清单。";
+            $"还需准备 {health.Missing.Length} 项资源    ·    悬停查看清单";
         message.ToolTip = ready ? null : string.Join("\n", health.Missing);
     }
 
@@ -130,7 +133,7 @@ internal sealed class EnvironmentDialog : Dialogs
         Accept.IsEnabled = Back.IsEnabled = tools.IsEnabled = false;
         progress.IsIndeterminate = true;
         progress.Visibility = Visibility.Visible;
-        message.Foreground = (System.Windows.Media.Brush)FindResource("Sub");
+        message.Foreground = (Brush)FindResource("Accent");
         message.ToolTip = null;
         ShowError(null);
         try

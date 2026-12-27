@@ -272,7 +272,7 @@ internal sealed class Timeline : FrameworkElement
         double band = h >= 81 ? 25 : 5;
         double mid = (20 + bottom - band) / 2;
         double a = selected == null ? -1 : X(selected.Value.Start), b = selected == null ? -1 : X(selected.Value.End);
-        if (b > a) dc.DrawRectangle(Ink("AccentDark"), null, new Rect(a, 20, b - a, Math.Max(0, bottom - 20)));
+        if (b > a) dc.DrawRectangle(Ink("Selection"), null, new Rect(a, 20, b - a, Math.Max(0, bottom - 20)));
         dc.DrawLine(hair, new Point(0, mid), new Point(w, mid));
         var bars = new StreamGeometry();
         var chosen = new StreamGeometry();
@@ -296,7 +296,7 @@ internal sealed class Timeline : FrameworkElement
         var clip = Ink("Clip");
         var cueText = Ink("Sub");
         var risk = Ink("Amber");
-        var pending = Ink("Violet");
+        var pending = Ink("Info");
         var brand = Ink("Brand");
         dc.DrawRoundedRectangle(Ink("Raised"), null, new Rect(0, h - 9, w, 6), 3, 3);
         dc.DrawRoundedRectangle(Ink("Wave"), null, new Rect(w * left / length, h - 10, Math.Max(4, w * visible / length), 8), 3, 3);

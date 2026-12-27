@@ -59,19 +59,42 @@ static partial class Program
             modes[index].IsChecked = true;
             Require(dialog.Stop == stage && dialog.Generate == (index != 3), "mode " + index);
         }
-        Field(dialog, "英文原稿").Text = Path.Combine(job, "en.srt");
-        Field(dialog, "中文定稿").Text = Path.Combine(job, "zh.srt");
+        var english = Field(dialog, "英文原稿");
+        var chinese = Field(dialog, "中文定稿");
+        english.Text = "\"" + Path.Combine(job, "en.srt") + "\"";
+        chinese.Text = path;
+        Accept(dialog);
+        Require(dialog.IsVisible && chinese.Text == path && english.Text.StartsWith('"'),
+            "wrong subtitle type stays editable without losing the other field");
+        chinese.Text = Path.Combine(job, "zh.srt");
         Click(Controls<Button>(dialog).Single(b => b.Content is string name && name.Contains("更多设置")));
         var dry = Controls<CheckBox>(dialog).Single(c => c.Content?.ToString()?.Contains("纯干声") == true);
+        dry.Focus();
         dry.IsChecked = true;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Capture(dialog, output, "create");
+        foreach (var name in new[] { "en.srt", "zh.srt" })
+            Require(Controls<TextBlock>(dialog).Any(t => t.IsVisible && t.ActualWidth > 65 &&
+                t.Inlines.FirstInline is System.Windows.Documents.Run run && run.Text == name),
+                name + " visible before a long path");
         Accept(dialog);
         await import;
         var p = (Project)win.Projects.SelectedItem;
         Require(p.Output != completed.Output && p.Options.NoSeparate && p.Options.English != null && p.Options.Chinese != null
             && !Directory.Exists(p.Output) && p.State == "ready", "import only does not start inference");
 
+        var mediaPlayer = win.Video.MediaPlayer!;
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && mediaPlayer.VoutCount > 0,
+            "source preview ready before translation");
+        async Task SourcePicture(string name)
+        {
+            Click(win.PlayButton);
+            await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "preview " + name);
+            await Capture(win.Frame, output, name, win);
+        }
+        Require(!win.EditorPanel.IsVisible && !win.TranscriptHeader.IsVisible &&
+            !win.WavePanel.IsVisible && win.EmptyAction.IsEnabled, "only useful controls before translation");
+        await SourcePicture("ready");
         var translate = win.ModeButton.ContextMenu!.Items.OfType<MenuItem>().First();
         void RunDraft() => translate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         RunDraft();
@@ -82,8 +105,9 @@ static partial class Program
         Click(win.StopButton);
         await Wait(() => !p.IsBusy && win.GenerateButton.IsEnabled, "control returned after stopping");
         Require(p.State == "interrupted", $"stop and retain progress ({p.State}, {p.Error})");
-        await Capture(win.Frame, output, "stopped");
-        Click(win.GenerateButton);
+        Require(win.EmptyAction.IsEnabled && win.EmptyAction.Content?.ToString() == "继续生成", "stopped job offers resume");
+        await SourcePicture("stopped");
+        Click(win.EmptyAction);
         await Wait(() => p.State == "running" && win.Projects.IsEnabled, "resume from controls");
         win.Projects.SelectedItem = win.Projects.Items.Cast<Project>().Single(item => item.Output == completed.Output);
         await Wait(() => win.Projects.IsEnabled && win.ExportButton.IsEnabled, "review a second job during rendering");
@@ -99,6 +123,8 @@ static partial class Program
         Require(p.State == "translate", "requested stop point survived interruption: " + p.Error);
         win.Projects.SelectedItem = p;
         await Wait(() => win.Projects.IsEnabled && win.Lines.Items.Count > 1, "imported working subtitles available");
+        Require(win.EditorPanel.IsVisible && win.TranscriptHeader.IsVisible && win.WavePanel.IsVisible,
+            "review panels return when the transcript is usable");
         Click(win.MarkButton);
         Click(win.MarkButton);
         win.DoneTab.IsChecked = true;
@@ -145,7 +171,19 @@ static partial class Program
         Require(win.ExportButton.IsEnabled && win.Dubbed.IsEnabled, "restoring verified options recovers delivery");
         _ = win.Dispatcher.InvokeAsync(() => Click(win.ExportButton));
         var cancel = await Panel("导出成片");
-        Field(cancel, "保存到").Text = store.Root;
+        var destination = Field(cancel, "保存到");
+        var title = Field(cancel, "新建交付文件夹名称");
+        destination.Text = completed.Output;
+        title.Text = "不能覆盖";
+        Accept(cancel);
+        Require(cancel.IsVisible, "cannot publish inside the current job");
+        destination.Text = "\"" + store.Root + "\"";
+        foreach (var invalid in new[] { "CON.srt", "..", "路径/越界", "Library" })
+        {
+            title.Text = invalid;
+            Accept(cancel);
+            Require(cancel.IsVisible, "invalid or occupied folder is rejected: " + invalid);
+        }
         Field(cancel, "新建交付文件夹名称").Text = "已取消";
         // Small deliveries can finish between two dispatcher polls. Subscribe before
         // closing the modal and send the real command on the next dispatcher turn.

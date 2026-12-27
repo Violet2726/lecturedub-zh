@@ -101,7 +101,7 @@ public partial class MainWindow
             RunName.Text = project.Name;
             RunName.ToolTip = project.Input;
             RunCard.Visibility = Visibility.Visible;
-            RunStage.Text = "正在核对输入文件…";
+            RunStage.Text = runningStage = "正在核对输入文件…";
             Progress.IsIndeterminate = true;
             StopButton.IsEnabled = true;
             elapsed.Restart();
@@ -196,7 +196,7 @@ public partial class MainWindow
     {
         if (!CanExport || active == null || document == null) return;
         var p = active;
-        var dest = Dialogs.Delivery(this, p.Name, rows.Count(r => r.NeedsReview), p.LastExport);
+        var dest = Dialogs.Delivery(this, p, rows.Count(r => r.NeedsReview));
         if (dest == null) return;
         using var cancel = new CancellationTokenSource();
         deliverySource = cancel;

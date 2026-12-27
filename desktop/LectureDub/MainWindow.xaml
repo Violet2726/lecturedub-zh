@@ -178,7 +178,7 @@
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Violet}"/></DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Info}"/></DataTrigger>
                                                             <DataTrigger Binding="{Binding State}" Value="mux"><Setter Property="Foreground" Value="{DynamicResource Success}"/></DataTrigger>
                                                             <DataTrigger Binding="{Binding State}" Value="failed"><Setter Property="Foreground" Value="{DynamicResource Coral}"/></DataTrigger>
                                                             <DataTrigger Binding="{Binding State}" Value="edited"><Setter Property="Foreground" Value="{DynamicResource Amber}"/></DataTrigger>
@@ -216,14 +216,14 @@
                 </Border>
                 <Grid Grid.Row="1">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="0.9*" MinWidth="342"/>
+                        <ColumnDefinition x:Name="TranscriptWidth" Width="0.9*" MinWidth="342"/>
                         <ColumnDefinition Width="1"/>
                         <ColumnDefinition Width="1.1*" MinWidth="385"/>
                     </Grid.ColumnDefinitions>
                     <Border x:Name="Transcript" Background="{DynamicResource Panel}">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-                            <Border BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1" Padding="20,14,17,0">
+                            <Border x:Name="TranscriptHeader" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1" Padding="20,14,17,0">
                                 <StackPanel>
                                     <DockPanel>
                                         <TextBlock x:Name="TranscriptTitle" Text="双语校对" FontSize="17" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center"/>
@@ -247,7 +247,7 @@
                                         </Grid>
                                     </DockPanel>
                                     <DockPanel Margin="0,9,0,0" Height="38">
-                                        <Button DockPanel.Dock="Right" Click="NextIssue" ToolTip="下一处待复核   F4" AutomationProperties.Name="下一处待复核" Style="{StaticResource Quiet}" Padding="5,0" Margin="0,0,0,4">
+                                        <Button x:Name="NextReview" DockPanel.Dock="Right" Click="NextIssue" ToolTip="下一处待复核   F4" AutomationProperties.Name="下一处待复核" Style="{StaticResource Quiet}" Padding="5,0" Margin="0,0,0,4">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock x:Name="NextLabel" Text="下一处" Margin="0,0,5,0" FontSize="12.5"/>
                                                 <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.ArrowDown}" FontSize="15"/>
@@ -262,15 +262,21 @@
                                     </DockPanel>
                                 </StackPanel>
                             </Border>
-                            <ListBox x:Name="Lines" Grid.Row="1" Margin="0" ItemContainerStyle="{StaticResource Sentence}"
+                            <ListBox x:Name="Lines" Grid.Row="1" Margin="0"
                                 VirtualizingPanel.CacheLength="0.25,0.25" SelectionChanged="SelectLine" MouseDoubleClick="ListenSelected" AutomationProperties.Name="双语字幕时间线">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource Sentence}">
+                                        <EventSetter Event="RequestBringIntoView" Handler="BringSentenceIntoView"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate><local:SentenceView/></DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <StackPanel x:Name="EmptyList" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20">
-                                <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Captions}" FontSize="32" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
-                                <TextBlock x:Name="EmptyTitle" Text="尚未生成双语稿" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                            <StackPanel x:Name="EmptyList" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20" MaxWidth="300">
+                                <local:VoiceArt x:Name="PendingArt" Width="248" Height="82" Margin="0,0,0,18" IsHitTestVisible="False"/>
+                                <ContentControl x:Name="EmptyIcon" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Captions}" FontSize="32" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
+                                <TextBlock x:Name="EmptyTitle" Text="尚未生成双语稿" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="EmptyInfo" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,9,0,18" LineHeight="21"/>
                                 <Button x:Name="EmptyAction" HorizontalAlignment="Center" Click="EmptyClick" Content="先生成译稿"/>
                             </StackPanel>
@@ -317,7 +323,7 @@
                                             <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Border CornerRadius="7" Background="#0F0F13" Padding="2" VerticalAlignment="Center">
+                                            <Border x:Name="AudioChoice" CornerRadius="7" Background="#0F0F13" Padding="2" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal">
                                                     <RadioButton x:Name="Original" Content="原片" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" IsChecked="True" ToolTip="切换至原片，保留播放位置"/>
                                                     <RadioButton x:Name="Dubbed" Content="配音" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" ToolTip="切换至配音，保留播放位置"/>
@@ -336,7 +342,7 @@
                                             <Button x:Name="LoopButton" Style="{StaticResource Transport}" Click="Loop" Content="{StaticResource Icon.Repeat}" ToolTip="循环当前句   L"/>
                                             <Button x:Name="RateButton" Style="{StaticResource Quiet}" Foreground="#ECEBF2" Width="42" Padding="1,0" Content="1.0×" FontSize="13" ToolTip="切换预览速度" Click="Rate"/>
                                             <Button x:Name="MuteButton" Content="{StaticResource Icon.Speaker}" Click="Mute" Style="{StaticResource Transport}" ToolTip="静音或恢复音量"/>
-                                            <Slider x:Name="Sound" Width="60" Foreground="#E1E0EA" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
+                                            <Slider x:Name="Sound" Width="60" Foreground="#E1E0EA" Background="#61616A" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
                                             <Button x:Name="ExpandButton" Style="{StaticResource Transport}" Click="ExpandPreview" Content="{StaticResource Icon.Expand}" ToolTip="放大预览   F11"/>
                                         </StackPanel>
                                     </Grid>
@@ -503,11 +509,11 @@
                 </StackPanel>
             </Grid>
             <Border x:Name="DropHint" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Top" Panel.ZIndex="5" Visibility="Collapsed" IsHitTestVisible="False"
-                Margin="12" Background="{DynamicResource AccentDark}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="7" Padding="18,10">
+                Margin="12" Background="{DynamicResource Selection}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="7" Padding="18,10">
                 <TextBlock Text="松开鼠标，导入本地视频" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
             </Border>
         </Grid>
-        <Border Grid.Row="2" x:Name="RunCard" Background="{DynamicResource AccentDark}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Divider}" Visibility="Collapsed">
+        <Border Grid.Row="2" x:Name="RunCard" Background="{DynamicResource Selection}" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Divider}" Visibility="Collapsed">
             <Grid Margin="16,7">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.1*" MaxWidth="320"/>
@@ -517,7 +523,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="RunName" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="RunStage" Margin="0,0,0,5" FontSize="13" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="RunStage" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" Margin="0,0,0,5" FontSize="13" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
                     <ProgressBar x:Name="Progress" Height="4" IsIndeterminate="True"/>
                 </StackPanel>
                 <TextBlock Grid.Column="2" x:Name="RunTime" Style="{StaticResource Small}" MaxWidth="235" TextWrapping="Wrap"/>

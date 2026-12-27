@@ -128,6 +128,11 @@ static partial class Program
             await Capture(win.WindowState == WindowState.Maximized ? win : win.Frame, output, name, win);
         }
         await Picture("review");
+        if (win.Lines.ItemContainerGenerator.ContainerFromItem(win.Lines.SelectedItem) is ListBoxItem visible)
+        {
+            double top = visible.TranslatePoint(new Point(), win.Lines).Y;
+            Record("context_dip", new { top, below = win.Lines.ActualHeight - top - visible.ActualHeight });
+        }
         int selectedIndex = win.Lines.SelectedIndex;
         var previousTime = win.PlayTime.Text;
         var background = win.Frame.Background;
@@ -202,10 +207,12 @@ static partial class Program
         Record("draft_bytes", new DirectoryInfo(Path.Combine(store.Root, "Drafts")).GetFiles("*.json").Sum(f => f.Length));
         win.Close();
         timer.Restart();
-        var reopen = new MainWindow(store, engine) { ShowActivated = false, Width = 1350, Height = 860 };
+        var reopen = new MainWindow(store, engine) { ShowActivated = false, Width = 840, Height = 560 };
         reopen.Show();
         await Wait(() => reopen.Lines.Items.Count == total && reopen.SaveButton.IsEnabled, "recoverable draft");
         Record("restore_ms", timer.ElapsedMilliseconds);
+        Require(!reopen.BrandName.IsVisible && reopen.PlayButton.IsVisible && reopen.Chinese.IsVisible,
+            "reopening in a compact window fits the project controls");
         Require(reopen.Chinese.Text == draft, "selected sentence restored with its draft");
         reopen.UndoLine.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Require(!reopen.SaveButton.IsEnabled && store.GetDraft(project) == null, "revert clears just this draft");

@@ -230,6 +230,22 @@ internal sealed class Workspace(string directory)
         return path;
     }
 
+    public static bool Within(string directory, string path)
+    {
+        var relative = Path.GetRelativePath(directory, path);
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    public static bool ValidFolderName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.EndsWith('.') ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        string device = name.Split('.')[0].TrimEnd().ToUpperInvariant();
+        return device is not ("CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$") &&
+            !(device.Length == 4 && (device[..3] is "COM" or "LPT") && "123456789¹²³".Contains(device[3]));
+    }
+
     public static bool IsLocal(string? path) => !string.IsNullOrWhiteSpace(path) &&
         Path.IsPathFullyQualified(path) && path.Length > 2 && char.IsAsciiLetter(path[0]) &&
         path[1] == ':' && new DriveInfo(path[..3]).DriveType != DriveType.Network;

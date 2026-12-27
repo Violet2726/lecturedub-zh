@@ -38,6 +38,7 @@ public partial class MainWindow
             current = null;
             rows = doc == null || active == null ? [] :
                 doc.Lines.Select(line => new ReviewRow(line, active.Checked.Contains(line.Identity))).ToList();
+            LayoutPreview();
             if (active != null && doc != null)
             {
                 active.Revision = doc.Revision;
@@ -175,6 +176,18 @@ public partial class MainWindow
 
     private void ShowEvidence(object sender, RoutedEventArgs e) => VoiceTab.IsChecked = true;
 
+    // Leave reading context on both sides for keyboard, search and playback.
+    // Pointer selection must not move the row out from under a second click.
+    private void BringSentenceIntoView(object sender, RequestBringIntoViewEventArgs e)
+    {
+        if (sender is not ListBoxItem { IsSelected: true, ActualHeight: > 0 } item ||
+            e.TargetObject != item || !e.TargetRect.IsEmpty || Mouse.LeftButton == MouseButtonState.Pressed) return;
+        double margin = Math.Min(92, (Lines.ActualHeight - item.ActualHeight) / 3);
+        if (margin < 16) return;
+        e.Handled = true;
+        item.BringIntoView(new Rect(0, -margin, 1, item.ActualHeight + 2 * margin));
+    }
+
     private void KeepSelectionVisible()
     {
         // Wrapped rows change height with the pane. Correct a clipped edge without
@@ -203,25 +216,31 @@ public partial class MainWindow
         int flags = rows.Count(r => r.NeedsReview);
         TotalText.Text = rows.Count == 0 ? "" : rows.Count + " 句";
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
-        DoneTab.ToolTip = $"{rows.Count(r => r.Reviewed)} / {rows.Count} 句已核对";
+        NextReview.Visibility = ShowIf(flags > 0);
+        int reviewed = rows.Count(r => r.Reviewed);
+        DoneTab.Content = reviewed > 0 ? $"已核对 {reviewed}" : "已核对";
+        DoneTab.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
         Find.IsEnabled = rows.Count > 0;
         if (rows.Count == 0)
         {
+            string goal = active?.Stop switch { "translate" => "双语稿", "align" => "配音预览", _ => "成片" };
+            bool resume = active?.State is "failed" or "interrupted";
             EmptyTitle.Text = active?.State switch
             {
                 "queued" => "已加入队列",
-                "running" => "正在处理素材",
+                "running" => "正在生成" + goal,
                 "stopping" => "正在保存进度",
                 "failed" => "生成未完成",
-                "interrupted" => "已停止，可继续",
-                _ => "尚未生成双语稿"
+                "interrupted" => "已保留生成进度",
+                _ when busy => "正在打开任务",
+                _ => "准备好翻译这段视频了"
             };
-            EmptyInfo.Text = active?.IsBusy == true ? "进度见窗口底部，可切换到其他任务。" :
-                active?.State is "failed" or "interrupted" ? "点击上方的继续生成，复用已完成的片段。" :
-                "可先校对翻译，再生成配音。\n也可直接生成带字幕的成片。";
-            EmptyAction.Visibility = ShowIf(active?.IsBusy != true);
-            EmptyAction.Content = "先生成译稿";
+            EmptyInfo.Text = active?.IsBusy == true ? "可在右侧预览原片，或切换任务继续校对。" :
+                resume ? $"继续生成{goal}时，将复用已校验的片段。" :
+                busy ? "正在读取本地工作稿…" : "可以先校对译稿，或从右上角直接生成成片。";
+            EmptyAction.Visibility = ShowIf(!busy && active?.IsBusy != true);
+            EmptyAction.Content = !Ready ? "准备引擎" : resume ? "继续生成" : "先生成译稿";
         }
         else
         {
@@ -331,8 +350,10 @@ public partial class MainWindow
     }
     private void EmptyClick(object sender, RoutedEventArgs e)
     {
-        if (rows.Count == 0) TranslateOnly(sender, e);
-        else ShowAll();
+        if (rows.Count != 0) ShowAll();
+        else if (!Ready) EnvironmentMenu(sender, e);
+        else if (active?.State is "failed" or "interrupted") Generate(sender, e);
+        else TranslateOnly(sender, e);
     }
 
     private void Step(int direction)

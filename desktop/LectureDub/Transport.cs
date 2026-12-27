@@ -15,21 +15,36 @@ public partial class MainWindow
     {
         if (expanded == value) return;
         expanded = value;
-        Transcript.Visibility = TranscriptSplit.Visibility =
-            EditorPanel.Visibility = EditorSplit.Visibility = ShowIf(!expanded);
+        LayoutPreview();
         // Keep the same native video window and the user's splitter positions.
         Grid.SetColumn(ViewingPane, expanded ? 0 : 2);
         Grid.SetColumnSpan(ViewingPane, expanded ? 3 : 1);
-        Grid.SetRowSpan(VideoPanel, expanded ? 3 : 1);
         ExpandButton.Content = FindResource(expanded ? "Icon.Shrink" : "Icon.Expand");
         ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";
         ShowCaption(playback?.Position ?? 0);
-        if (expanded) Track.Focus();
+        if (expanded)
+        {
+            if (Track.IsVisible) Track.Focus();
+            else SeekBar.Focus();
+        }
         else if (current != null)
         {
             Lines.Focus();
             Lines.ScrollIntoView(current);
         }
+    }
+
+    private void LayoutPreview()
+    {
+        bool hasLines = rows.Count != 0;
+        Transcript.Visibility = ShowIf(!expanded);
+        TranscriptHeader.Visibility = EmptyIcon.Visibility = AudioChoice.Visibility =
+            LoopButton.Visibility = ShowIf(hasLines);
+        PendingArt.Visibility = ShowIf(!hasLines);
+        TranscriptWidth.MaxWidth = hasLines ? double.PositiveInfinity : 376;
+        TranscriptSplit.Visibility = EditorPanel.Visibility = EditorSplit.Visibility = ShowIf(hasLines && !expanded);
+        Grid.SetRowSpan(VideoPanel, hasLines && !expanded ? 1 : 3);
+        UpdateViewingPane();
     }
 
     private void ShowCaption(int ms)
@@ -206,7 +221,7 @@ public partial class MainWindow
 
     private void Loop(object sender, RoutedEventArgs e)
     {
-        if (playback == null) return;
+        if (playback == null || current == null) return;
         playback.Loop = !playback.Loop;
         LoopButton.Foreground = playback.Loop ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Gainsboro;
         LoopButton.Background = playback.Loop ? BrushAt("Brand") : System.Windows.Media.Brushes.Transparent;
@@ -274,7 +289,7 @@ public partial class MainWindow
             e.Handled = true;
             return;
         }
-        if (TimePending && (key == Key.F4 ||
+        if (TimePending && (key is Key.F3 or Key.F4 ||
             Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down ||
             Keyboard.Modifiers == ModifierKeys.Control && key is Key.Enter or Key.S or Key.R or Key.D1 or Key.D2))
         {

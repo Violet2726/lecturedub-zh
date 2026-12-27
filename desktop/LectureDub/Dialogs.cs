@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -45,6 +46,9 @@ internal class Dialogs : Window
         frame.Children.Add(Actions);
         Alert = Text("", "Amber", 13);
         Alert.Visibility = Visibility.Collapsed;
+        Alert.MaxHeight = 82;
+        Alert.TextTrimming = TextTrimming.CharacterEllipsis;
+        AutomationProperties.SetLiveSetting(Alert, AutomationLiveSetting.Assertive);
         DockPanel.SetDock(Alert, Dock.Bottom);
         frame.Children.Add(Alert);
         frame.Children.Add(new ScrollViewer
@@ -65,6 +69,7 @@ internal class Dialogs : Window
     protected void ShowError(string? message)
     {
         Alert.Text = message;
+        Alert.ToolTip = message;
         Alert.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -85,6 +90,16 @@ internal class Dialogs : Window
         Body.Children.Add(item);
         return item;
     }
+
+    protected void PanelFor(UIElement content) => Body.Children.Add(new Border
+    {
+        Background = (Brush)FindResource("Panel"),
+        BorderBrush = (Brush)FindResource("Divider"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(8),
+        Child = content,
+        Padding = new Thickness(14, 10, 14, 10)
+    });
 
     protected void Section(string label)
     {
@@ -122,10 +137,20 @@ internal class Dialogs : Window
         };
     }
 
-    protected TextBox FileField(string label, string filter, string? path = null, bool folder = false, string? hint = null)
+    protected static string PathValue(TextBox field)
+    {
+        // Explorer's "Copy as path" encloses one absolute path in double quotes.
+        var text = field.Text.Trim();
+        return text.Length >= 2 && text[0] == '"' && text[^1] == '"' ? text[1..^1] : text;
+    }
+
+    protected static bool MatchesFilter(string filter, string value) =>
+        filter.Split('|')[1].Split(';').Any(pattern => value.EndsWith(pattern[1..], StringComparison.OrdinalIgnoreCase));
+
+    protected TextBox FileField(string label, string? filter, string? path = null, string? hint = null)
     {
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-        var caption = Text(label, "Muted", 13);
+        var caption = Text(label, "Sub", 13);
         caption.Width = 85;
         caption.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(caption);
@@ -133,15 +158,54 @@ internal class Dialogs : Window
         AutomationProperties.SetName(button, "选择" + label);
         DockPanel.SetDock(button, Dock.Right);
         row.Children.Add(button);
-        var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13 };
-        field.Loaded += (_, _) => field.CaretIndex = field.Text.Length;
-        field.TextChanged += (_, _) => field.ToolTip = field.Text;
-        field.ToolTip = path;
+        var field = new TextBox { Text = path ?? "", Tag = hint, FontSize = 13, AllowDrop = true };
         AutomationProperties.SetName(field, label);
-        AutomationProperties.SetHelpText(field, hint ?? label);
+        AutomationProperties.SetHelpText(field, (hint ?? label) + "。可拖入或粘贴本地路径。");
+        // Show the distinguishing part first while retaining the actual path for
+        // keyboard editing, copying, assistive technology and engine requests.
+        var preview = new TextBlock
+        {
+            FontSize = 13, Margin = new Thickness(10, 0, 8, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+        };
+        var cover = new Border
+        {
+            Background = (Brush)FindResource("Field"), CornerRadius = new CornerRadius(5),
+            IsHitTestVisible = false, Margin = new Thickness(1), Child = preview
+        };
+        void ShowPath()
+        {
+            string value = PathValue(field);
+            field.ToolTip = value.Length == 0 ? "拖入或粘贴本地路径" : value;
+            cover.Visibility = field.IsKeyboardFocusWithin || value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (cover.Visibility != Visibility.Visible) return;
+            var trimmed = Path.TrimEndingDirectorySeparator(value);
+            string name = Path.GetFileName(trimmed);
+            preview.Inlines.Clear();
+            preview.Inlines.Add(new Run(name.Length == 0 ? value : name) { FontWeight = FontWeights.SemiBold });
+            if (name.Length > 0 && Path.GetDirectoryName(trimmed) is { Length: > 0 } parent)
+                preview.Inlines.Add(new Run("    " + parent) { Foreground = (Brush)FindResource("Muted") });
+        }
+        field.IsKeyboardFocusWithinChanged += (_, _) => ShowPath();
+        field.TextChanged += (_, _) => { ShowError(null); ShowPath(); };
+        ShowPath();
+        void DropPath(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Handled = true;
+            e.Effects = DragDropEffects.None;
+            if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths ||
+                !Workspace.IsLocal(paths[0]) || !(filter == null ? Directory.Exists(paths[0]) :
+                    MatchesFilter(filter, paths[0]) && File.Exists(paths[0]))) return;
+            e.Effects = DragDropEffects.Copy;
+            if (e.RoutedEvent == DragDrop.PreviewDropEvent) field.Text = paths[0];
+        }
+        field.PreviewDragEnter += DropPath;
+        field.PreviewDragOver += DropPath;
+        field.PreviewDrop += DropPath;
         button.Click += (_, _) =>
         {
-            if (folder)
+            if (filter == null)
             {
                 var dialog = new OpenFolderDialog { Title = label };
                 if (dialog.ShowDialog(this) == true) field.Text = dialog.FolderName;
@@ -153,7 +217,7 @@ internal class Dialogs : Window
             }
             field.CaretIndex = field.Text.Length;
         };
-        row.Children.Add(field);
+        row.Children.Add(new Grid { Children = { field, cover } });
         Body.Children.Add(row);
         return field;
     }
@@ -169,21 +233,6 @@ internal class Dialogs : Window
         };
         Body.Children.Add(box);
         return box;
-    }
-
-    protected RadioButton Choice(string text, string group, bool value)
-    {
-        var button = new RadioButton
-        {
-            Content = text,
-            GroupName = group,
-            IsChecked = value,
-            Margin = new Thickness(0, 4, 0, 4),
-            Style = (Style)FindResource("Tab"),
-            HorizontalAlignment = HorizontalAlignment.Left
-        };
-        Body.Children.Add(button);
-        return button;
     }
 
     internal static string? Reading(Window owner, Line line)
@@ -254,48 +303,66 @@ internal class Dialogs : Window
         return d.ShowDialog() == true;
     }
 
-    internal static (string Folder, bool Voice)? Delivery(Window owner, string name, int flags, string? previous)
+    internal static (string Folder, bool Voice)? Delivery(Window owner, Project project, int flags)
     {
-        var d = new Dialogs("导出成片", "校验并导出", 610) { Owner = owner };
-        d.Add("中文配音 MP4    /    英文 SRT    /    中文 SRT    /    校验清单", "Accent");
-        if (flags > 0) d.Add($"还有 {flags} 处机器提示未核对。可先试听，也可直接导出。", "Amber", 13);
+        var d = new Dialogs("导出成片", "校验并导出", 626) { Owner = owner };
+        var contents = new StackPanel();
+        void Artifact(string label, string files)
+        {
+            var line = new DockPanel();
+            var caption = d.Text(label, "Text", 13, true);
+            caption.Width = 102;
+            line.Children.Add(caption);
+            line.Children.Add(d.Text(files, "Sub", 13));
+            contents.Children.Add(line);
+        }
+        Artifact("配音视频", "dubbed.mp4");
+        Artifact("双语字幕", "zh.srt    ·    en.srt");
+        Artifact("校验清单", "delivery.json    ·    SHA-256");
+        d.PanelFor(contents);
+        var voice = d.Check("附带对齐后的普通话干声    ·    mandarin.wav，48 kHz", false);
+        if (flags > 0) d.Add($"还有 {flags} 处提示未核对。可返回试听，也可继续导出。", "Amber", 13);
         d.Section("交付位置");
-        var rootPath = Path.GetDirectoryName(previous) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+        var rootPath = Path.GetDirectoryName(project.LastExport) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
         if (!Workspace.IsLocal(rootPath) || !Directory.Exists(rootPath))
             rootPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var folder = d.FileField("保存到", "", rootPath, true);
+        var folder = d.FileField("保存到", null, rootPath);
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-        var label = d.Text("文件夹名", "Muted", 13);
+        var label = d.Text("文件夹名", "Sub", 13);
         label.VerticalAlignment = VerticalAlignment.Center;
         label.Width = 85;
         row.Children.Add(label);
-        string stem = name + " · 中文配音", suggested = stem;
+        string stem = project.Name + " · 中文配音", suggested = stem;
         for (int n = 2; Path.Exists(Path.Combine(rootPath, suggested)); n++) suggested = $"{stem} ({n})";
         var file = new TextBox { Text = suggested, Margin = new Thickness(0, 0, 78, 0) };
         AutomationProperties.SetName(file, "新建交付文件夹名称");
         row.Children.Add(file);
         d.Body.Children.Add(row);
         var preview = d.Add("", "Muted", 12);
+        preview.MaxHeight = 58;
+        preview.TextTrimming = TextTrimming.CharacterEllipsis;
         void UpdateTarget()
         {
-            preview.Text = Path.Join(folder.Text.Trim(), file.Text.Trim());
+            preview.Text = Path.Join(PathValue(folder), file.Text.Trim());
             preview.ToolTip = preview.Text;
+            d.ShowError(null);
         }
         file.TextChanged += (_, _) => UpdateTarget();
         folder.TextChanged += (_, _) => UpdateTarget();
         UpdateTarget();
-        d.Add("将创建新文件夹并逐个校验副本。不会覆盖已有交付。", "Muted", 12);
-        var voice = d.Check("附带对齐后的 48 kHz 普通话干声（WAV）", false);
-        d.Add("仅在拥有相应授权时分发视频和音色。向听众说明中文配音由 AI 合成。", "Muted", 13);
+        d.Add("会新建文件夹并校验每个副本。请在授权范围内分发并注明 AI 配音。", "Muted", 13);
         string? target = null;
         d.Accept.Click += (_, _) =>
         {
-            string root = folder.Text.Trim(), title = file.Text.Trim();
-            if (!Workspace.IsLocal(root) || !Directory.Exists(root) || title.Length == 0 ||
-                title.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || title.EndsWith('.'))
-            { d.ShowError("请指定有效的本地目录和新文件夹名称。"); return; }
-            target = Path.Combine(root, title);
-            if (Directory.Exists(target) || File.Exists(target))
+            string root = PathValue(folder), title = file.Text.Trim();
+            if (!Workspace.IsLocal(root) || !Directory.Exists(root))
+            { d.ShowError("请选择一个已存在的本地目录。"); return; }
+            if (!Workspace.ValidFolderName(title))
+            { d.ShowError("请输入有效的新文件夹名称，避免使用路径、保留名称或结尾的句点。"); return; }
+            target = Path.GetFullPath(Path.Combine(root, title));
+            if (Workspace.Within(project.Output, target))
+            { d.ShowError("请选择当前任务目录之外的位置，避免交付文件与工作稿混在一起。"); return; }
+            if (Path.Exists(target))
             { d.ShowError("目标已存在，请更换名称。"); return; }
             d.DialogResult = true;
         };
@@ -305,8 +372,8 @@ internal class Dialogs : Window
     internal static bool Delivered(Window owner, string folder)
     {
         var d = new Dialogs("成片已导出", "打开文件夹") { Owner = owner };
-        d.Add("所有导出文件均已通过 SHA-256 校验。", "Accent");
-        d.Add(folder);
+        d.Add("所有导出文件均已通过 SHA-256 校验。", "Success", 15, true);
+        d.PanelFor(d.Text(folder, "Sub", 13));
         d.Back.Content = "完成";
         d.Accept.Click += (_, _) => d.DialogResult = true;
         return d.ShowDialog() == true;

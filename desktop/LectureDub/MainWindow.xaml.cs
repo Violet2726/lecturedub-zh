@@ -259,10 +259,10 @@ public partial class MainWindow : Window
         ModeButton.Foreground = primary ? Brushes.White : BrushAt("Text");
         ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
-        EmptyAction.IsEnabled = !busy && !active.IsBusy && Ready;
+        EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy;
         ProjectStatus.Text = Dirty ? "校订中" : active.Status;
         ProjectStatus.Foreground = BrushAt(Dirty || active.State is "edited" or "interrupted" ? "Amber" :
-            active.IsBusy ? "Violet" : active.State == "failed" ? "Coral" : "Success");
+            active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : "Success");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         MetricsText.Text = document?.Seconds is double sec
@@ -542,6 +542,7 @@ public partial class MainWindow : Window
         RailPanel.Visibility = ShowIf(show);
         RailPanel.Width = width;
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
+        BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
         NewButton.Visibility = ShowIf(!show && projects.Count > 0);
         LibraryButton.Background = show ? BrushAt("Raised") : Brushes.Transparent;
     }
@@ -564,14 +565,14 @@ public partial class MainWindow : Window
         double free = ActualHeight - (RunCard.Visibility == Visibility.Visible ? 50 : 0)
             - (Banner.Visibility == Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
         // Keep enough space for the ruler, a usable waveform and the overview together.
-        bool fits = free >= 536;
+        bool fits = rows.Count > 0 && free >= 536;
         bool visible = fits && (showWave ?? free >= 605);
         double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 133 : 162;
         double panes = free - track - 89;
         PreviewHeight.MinHeight = Math.Clamp(panes - 196, 94, 136);
         InspectorHeight.MaxHeight = Math.Max(160, panes - PreviewHeight.MinHeight);
         WaveToggle.IsEnabled = fits;
-        WaveToggle.Visibility = ShowIf(active != null);
+        WaveToggle.Visibility = ShowIf(active != null && rows.Count > 0);
         WavePanel.Visibility = ShowIf(visible);
         TimelineHeight.Height = new GridLength(track);
     }
@@ -593,7 +594,6 @@ public partial class MainWindow : Window
                 ActualHeight < 875 ? 250 : 283);
             LayoutWave();
         }
-        BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
         ImportLabel.Visibility = ShowIf(ActualWidth >= 1140);
         LibraryLabel.Visibility = ShowIf(ActualWidth >= 950);
         SaveLabel.Visibility = ShowIf(ActualWidth >= 1200);
@@ -612,7 +612,7 @@ public partial class MainWindow : Window
         Sound.Visibility = ShowIf(width >= 584);
         TotalTime.Visibility = ShowIf(width >= 655);
         PreviewInfo.Visibility = ShowIf(width >= 770);
-        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= 508);
+        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= 508 && rows.Count > 0);
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
         DurationText.Visibility = ShowIf(width >= 418);
         EditNumber.Visibility = ShowIf(width >= 442);

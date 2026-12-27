@@ -89,8 +89,8 @@ internal sealed class SentenceView : FrameworkElement
         dc.DrawText(number, new Point(20, 40));
         if (row.Badge is { Length: > 0 } badge)
         {
-            string key = row.Dirty ? "Violet" : row.Reviewed ? "Success" :
-                row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Violet";
+            string key = row.Dirty ? "Info" : row.Reviewed ? "Success" :
+                row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
             var label = Text(badge, Body, 11.5, key);
             double x = 20 + number.Width + 7;
             var point = x + label.Width < Gutter - 2 ? new Point(x, 38.5) : new Point(20, 56);
