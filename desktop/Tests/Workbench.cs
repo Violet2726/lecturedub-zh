@@ -31,6 +31,11 @@ static partial class Program
             Require(glyph.FontUri.Scheme == "pack" && glyph.FontUri.AbsolutePath.Contains("Inter-", StringComparison.OrdinalIgnoreCase)
                 && glyph.Weight == weight && glyph.StyleSimulations == StyleSimulations.None, "private font " + weight);
         }
+        var list = new ListBox { Style = (Style)app.FindResource(typeof(ListBox)), IsEnabled = false };
+        list.ApplyTemplate();
+        Require(VisualTreeHelper.GetChild(list, 0) is Border border && border.Background == list.Background &&
+            ScrollViewer.GetCanContentScroll(list) && VirtualizingPanel.GetIsVirtualizing(list),
+            "disabled list uses the theme background with content scrolling");
         var mono = App.Face("Mono");
         foreach (double dpi in new[] { 1, 1.25, 1.5, 2 })
             Require(Math.Abs(Layout("11:11.111", mono, dpi).Width - Layout("08:28.467", mono, dpi).Width) < .01,

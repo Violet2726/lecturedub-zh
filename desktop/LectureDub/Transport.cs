@@ -26,7 +26,7 @@ public partial class MainWindow
         Grid.SetColumnSpan(ViewingPane, expanded ? 3 : 1);
         ExpandButton.Content = FindResource(expanded ? "Icon.Shrink" : "Icon.Expand");
         ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";
-        ShowCaption(playback?.Position ?? 0);
+        ShowCaption(playback?.FramePosition ?? 0);
         if (expanded) SeekBar.Focus();
         else if (current != null && anchorSelection)
         {
@@ -48,18 +48,88 @@ public partial class MainWindow
         UpdateViewingPane();
     }
 
-    private void ShowCaption(int ms)
+    private bool Burned => Dubbed.IsChecked == true && document?.Stage == "mux" && active?.Options.Subtitles == "bilingual";
+
+    private int ShowCaption(int ms)
     {
-        bool burned = Dubbed.IsChecked == true && document?.Stage == "mux" && active?.Options.Subtitles == "bilingual";
-        bool show = expanded && rows.Count > 0 && !burned;
-        LiveCaptions.Visibility = ShowIf(show);
-        if (!show) return;
+        bool show = expanded && rows.Count > 0 && !Burned;
         int index = ReviewRow.At(rows, ms);
-        LiveChinese.Text = index >= 0 ? rows[index].Chinese : "";
-        LiveEnglish.Text = index >= 0 ? rows[index].English : "";
+        var kind = playback?.HoldingEnd == true ? "句尾" : Dubbed.IsChecked == true ?
+            document?.Stage == "mux" ? "成片" : "人声" : "原片";
+        PreviewInfo.Text = rows.Count == 0 ? "" : index < 0 ? "句间" : $"{kind} #{rows[index].Number}";
+        LiveCaptions.Visibility = ShowIf(show);
+        if (show)
+        {
+            LiveChinese.Text = index >= 0 ? rows[index].Chinese : "";
+            LiveEnglish.Text = index >= 0 ? rows[index].English : "";
+        }
+        return index;
     }
 
-    private void ShowPreview(bool chinese, int position)
+    private CancellationTokenSource? frameRequest;
+
+    private void CancelFrame()
+    {
+        var prior = frameRequest;
+        frameRequest = null;
+        prior?.Cancel();
+    }
+
+    private void PreparePreview()
+    {
+        CancelFrame();
+        Video.Visibility = Visibility.Hidden;
+        PreviewPoster.Source = active?.Poster;
+        PreviewPoster.Opacity = .45;
+        PreviewLoading.Visibility = Visibility.Visible;
+        PlayerInfo.Text = "";
+    }
+
+    private void LiveVideo()
+    {
+        CancelFrame();
+        PreviewPoster.Source = null;
+        PreviewLoading.Visibility = Visibility.Collapsed;
+        Video.Visibility = Visibility.Visible;
+    }
+
+    private async void PresentStill(string file, int ms)
+    {
+        CancelFrame();
+        using var request = frameRequest = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int width = (int)Math.Clamp(ActualWidth * dpi.DpiScaleX, 640, 3840);
+        int height = (int)Math.Clamp(ActualHeight * dpi.DpiScaleY, 360, 2160);
+        // Burned subtitles use centiseconds. Sample past the rounding boundary.
+        if (Burned && current is { Value: var cue } && ms == cue.Start)
+            ms = Math.Min(ms + 5, cue.End - 1);
+        try
+        {
+            // Skip intermediate requests during keyboard repeats, drags and play.
+            await Task.Delay(90, request.Token);
+            PreviewLoading.Visibility = Visibility.Visible;
+            var image = await engine.Still(file, ms, width, height, request.Token);
+            if (frameRequest != request) return;
+            if (image != null)
+            {
+                Video.Visibility = Visibility.Hidden;
+                PreviewPoster.Source = image;
+                PreviewPoster.Opacity = 1;
+                PreviewLoading.Visibility = Visibility.Collapsed;
+                frameRequest = null;
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or System.IO.IOException or
+            System.ComponentModel.Win32Exception or NotSupportedException or InvalidOperationException or FormatException)
+        {
+            if (frameRequest != request) return;
+        }
+        LiveVideo();
+        Status.Text = "当前为播放器近似画面，可播放确认位置";
+    }
+
+    private void ShowPreview(bool chinese, int position, int? hold = null)
     {
         if (active == null || closing) return;
         chinese &= CanHear;
@@ -70,19 +140,26 @@ public partial class MainWindow
         bool mixed = chinese && document?.Stage == "mux";
         string source = !chinese ? active.Input : mixed ? System.IO.Path.Combine(active.Output, "dubbed.mp4")
             : System.IO.Path.Combine(active.Output, ".cache", "preview.mkv");
-        PreviewInfo.Text = mixed ? "成片" : chinese ? "未混音" : "";
         try
         {
             if (playback == null)
             {
                 playback = new Playback(Video, (int)Sound.Value);
+                playback.StillRequested += PresentStill;
                 playback.Failed += message =>
                 {
                     Video.Visibility = Visibility.Hidden;
+                    CancelFrame();
+                    PreviewLoading.Visibility = Visibility.Collapsed;
+                    PreviewPoster.Source = null;
                     PlayerInfo.Text = message;
                     Warn(message, Original.IsChecked == true ? "preview" : null);
                 };
-                playback.PlayingChanged += playing => PlayButton.Content = FindResource(playing ? "Icon.Pause" : "Icon.Play");
+                playback.PlayingChanged += playing =>
+                {
+                    if (playing) LiveVideo();
+                    PlayButton.Content = FindResource(playing ? "Icon.Pause" : "Icon.Play");
+                };
                 playback.LoopChanged += enabled =>
                 {
                     if (enabled) LoopButton.SetResourceReference(BackgroundProperty, "Brand");
@@ -92,13 +169,15 @@ public partial class MainWindow
                 playback.Moved += TrackPosition;
             }
             playback.Pause();
-            PlayerInfo.Text = "";
-            Video.Visibility = Visibility.Visible;
-            playback.Show(source, position, active.Media.Duration, chinese ? 0 : active.Media.VideoShiftUs);
+            PreparePreview();
+            playback.Show(source, position, active.Media.Duration, chinese ? 0 : active.Media.VideoShiftUs, hold);
         }
         catch (Exception ex)
         {
             Video.Visibility = Visibility.Hidden;
+            CancelFrame();
+            PreviewLoading.Visibility = Visibility.Collapsed;
+            PreviewPoster.Source = null;
             Warn("预览无法启动。" + ex.Message);
         }
     }
@@ -203,11 +282,10 @@ public partial class MainWindow
         SeekBar.Value = ms;
         syncingPosition = false;
         PlayTime.Text = Format.Clock(ms, true);
-        if (expanded) ShowCaption(ms);
+        int i = ShowCaption(playback?.FramePosition ?? ms);
         if (!Track.IsMouseCaptured) Track.Move(ms);
         if (playback?.Playing != true || playback.Auditioning || !anchorSelection || binding || busy || Chinese.IsKeyboardFocusWithin ||
             FromTime.IsKeyboardFocusWithin || ToTime.IsKeyboardFocusWithin) return;
-        int i = ReviewRow.At(rows, ms);
         if (i >= 0 && rows[i] != current && view?.Contains(rows[i]) == true)
             SelectRow(rows[i], follow: true);
     }
@@ -230,7 +308,7 @@ public partial class MainWindow
         if (!initialized || binding || changingAudio || playback == null) return;
         bool play = playback.Playing;
         int ms = playback.Position;
-        ShowPreview(sender == Dubbed, ms);
+        ShowPreview(sender == Dubbed, ms, playback.HoldingEnd ? playback.FramePosition : null);
         if (play) playback.Play(ms);
     }
 
@@ -256,7 +334,7 @@ public partial class MainWindow
         int to = Math.Max(rows[right].Value.End, chinese ? rows[right].Original.SpeechEnd ?? 0 : 0);
         repeat |= playback.Loop;
         if (Dubbed.IsChecked != chinese) ShowPreview(chinese, from);
-        playback.Play(from, to, repeat);
+        playback.Play(from, (to, rows[right].Value), repeat);
     }
 
     private void PlayOriginal(object sender, RoutedEventArgs e) => Segment(false);

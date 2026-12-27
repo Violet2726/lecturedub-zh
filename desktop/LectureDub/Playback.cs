@@ -16,12 +16,15 @@ internal sealed class Playback : IDisposable
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly Stopwatch clock = new();
     private string? file;
-    private int start, shift, length, pendingSeek, volume;
-    private int? stop;
-    private bool loading, startPlaying;
+    private int shift, length, volume, frameMs;
+    private (int Start, int End, Cue Last)? range;
+    private int? heldPicture;
+    private bool loading;
     private long lastNative;
     private float rate = 1;
     public int Position { get; private set; }
+    public int FramePosition => heldPicture ?? Position;
+    public bool HoldingEnd => heldPicture.HasValue;
     public bool Playing { get; private set; }
     private bool loop;
     public bool Loop
@@ -35,10 +38,11 @@ internal sealed class Playback : IDisposable
         }
     }
     public event Action<bool>? LoopChanged;
-    public bool Auditioning => stop.HasValue;
+    public bool Auditioning => range.HasValue;
     public event Action<int>? Moved;
     public event Action<string>? Failed;
     public event Action<bool>? PlayingChanged;
+    public event Action<string, int>? StillRequested;
 
     public Playback(VideoView view, int initialVolume)
     {
@@ -52,11 +56,11 @@ internal sealed class Playback : IDisposable
         timer.Tick += Tick;
     }
 
-    public void Show(string path, int ms, int duration, long videoShiftUs = 0)
+    public void Show(string path, int ms, int duration, long videoShiftUs, int? hold = null)
     {
         if (file == path && player.State is not VLCState.Ended and not VLCState.Error)
         {
-            Seek(ms);
+            Seek(ms, hold);
             return;
         }
         Close();
@@ -71,12 +75,13 @@ internal sealed class Playback : IDisposable
         using var media = new Media(vlc, path, FromType.FromPath);
         // A zero-time pause may stop the demuxer before it has created a video
         // output. Prime it with a positive seek, then apply the exact pending time.
-        media.AddOption(FormattableString.Invariant($":start-time={Math.Max(1, ms - shift) / 1000d:F3}"));
+        media.AddOption(FormattableString.Invariant($":start-time={Math.Max(1, (hold ?? ms) - shift) / 1000d:F3}"));
         media.AddOption(":start-paused");
         media.AddOption(":no-spu");
         loading = true;
+        frameMs = 0;
         clock.Restart();
-        Seek(ms);
+        Seek(ms, hold);
         if (!player.Play(media)) Error("视频打开失败，请检查本地解码器和文件。");
         else timer.Start();
     }
@@ -92,41 +97,38 @@ internal sealed class Playback : IDisposable
         timer.Stop();
         if (file != null) player.Stop();
         file = null;
-        loading = startPlaying = false;
-        stop = null;
+        loading = false;
+        range = null;
+        heldPicture = null;
         Loop = false;
         SetPlaying(false);
     }
 
-    public void Seek(int ms)
+    public void Seek(int ms, int? hold = null)
     {
-        // VLC has released the video output at EOF. A paused seek must prime
-        // the source again even when the user has not pressed Play yet.
         if (file != null && !loading && player.State == VLCState.Ended)
         {
-            Show(file, ms, length, shift * 1000L);
+            Show(file, ms, length, shift * 1000L, hold);
             return;
         }
-        stop = null;
+        range = null;
         Loop = false;
-        PositionAt(ms);
-    }
-
-    private void PositionAt(int ms)
-    {
-        startPlaying = false;
-        pendingSeek = Position = Math.Clamp(ms, 0, Math.Max(0, length - 1));
-        if (file != null && !loading)
-        {
-            player.Time = Math.Max(0, Position - shift);
-            lastNative = Position - shift;
-            clock.Restart();
-        }
+        Position = Math.Clamp(ms, 0, hold.HasValue ? length : Math.Max(0, length - 1));
+        heldPicture = hold;
+        if (!loading) PositionPlayer();
+        if (file != null && !Playing) StillRequested?.Invoke(file, Math.Max(0, FramePosition - shift));
         Moved?.Invoke(Position);
     }
 
+    private void PositionPlayer()
+    {
+        if (file == null) return;
+        player.Time = lastNative = Math.Max(0, FramePosition - shift);
+        if (!loading) clock.Restart();
+    }
+
     // Without a new range, resume the decoded frames and the existing audition.
-    public void Play(int? from = null, int? until = null, bool repeat = false)
+    public void Play(int? from = null, (int End, Cue Last)? until = null, bool repeat = false)
     {
         if (file == null) return;
         if (player.State == VLCState.Ended && !loading)
@@ -134,15 +136,19 @@ internal sealed class Playback : IDisposable
             Show(file, from ?? Position, length, shift * 1000L);
             if (file == null) return;
         }
-        if (from is int target)
+        if (from is int start)
         {
-            start = target;
-            stop = until;
-            Loop = repeat && until.HasValue;
-            if (Position != target) PositionAt(target);
+            range = until is { } limit ? (start, limit.End, limit.Last) : null;
+            Loop = repeat && range.HasValue;
         }
-        if (loading) startPlaying = true;
-        else
+        if (heldPicture != null || from.HasValue && Position != from)
+        {
+            Position = from ?? Position;
+            heldPicture = null;
+            if (!loading) PositionPlayer();
+            Moved?.Invoke(Position);
+        }
+        if (!loading)
         {
             player.SetPause(false);
             clock.Restart();
@@ -153,7 +159,6 @@ internal sealed class Playback : IDisposable
 
     public void Pause()
     {
-        startPlaying = false;
         if (!loading && file != null && player.State == VLCState.Playing)
         {
             player.SetPause(true);
@@ -185,6 +190,22 @@ internal sealed class Playback : IDisposable
         PlayingChanged?.Invoke(value);
     }
 
+    private void FinishRange()
+    {
+        if (range is not { } cue) return;
+        if (Loop) { Play(cue.Start, (cue.End, cue.Last), repeat: true); return; }
+        range = null;
+        SetPlaying(false);
+        timer.Stop();
+        if (player.State != VLCState.Ended) player.SetPause(true);
+        Position = Math.Min(length, cue.End);
+        // The exclusive end belongs to the next cue. Hold an interior picture
+        // while retaining the full audio range and exact resume point.
+        heldPicture = Math.Max(cue.Last.Start, cue.Last.End - frameMs - 5);
+        StillRequested?.Invoke(file!, Math.Max(0, FramePosition - shift));
+        Moved?.Invoke(Position);
+    }
+
     private void Tick(object? sender, EventArgs args)
     {
         var state = player.State;
@@ -197,18 +218,22 @@ internal sealed class Playback : IDisposable
                 return;
             }
             if (state != VLCState.Paused || player.VoutCount == 0) return;
-            loading = false;
+            using var media = player.Media;
+            var video = media!.Tracks.FirstOrDefault(t => t.TrackType == TrackType.Video).Data.Video;
+            frameMs = video.FrameRateNum > 0 && video.FrameRateDen > 0
+                ? (int)Math.Clamp(Math.Ceiling(1000d * video.FrameRateDen / video.FrameRateNum), 1, 100) : 40;
             player.Volume = volume;
             player.SetRate(rate);
-            player.Time = lastNative = Math.Max(0, pendingSeek - shift);
-            if (startPlaying) player.SetPause(false);
+            PositionPlayer();
+            loading = false;
+            if (Playing) player.SetPause(false);
             else timer.Stop();
             clock.Restart();
             return;
         }
         if (state == VLCState.Ended)
         {
-            if (Playing && Loop && stop.HasValue) Play(start, stop, repeat: true);
+            if (Playing && range.HasValue) FinishRange();
             else { SetPlaying(false); Position = length; Moved?.Invoke(length); timer.Stop(); }
             return;
         }
@@ -224,14 +249,8 @@ internal sealed class Playback : IDisposable
             clock.Restart();
         }
         Position = (int)Math.Clamp(native + shift + Math.Min(320, clock.ElapsedMilliseconds * rate), 0, length);
-        if (stop is int end && Position >= end)
-        {
-            if (Loop) { Play(start, end, repeat: true); return; }
-            stop = null;
-            Pause();
-            Position = end;
-        }
-        Moved?.Invoke(Position);
+        if (range is { } cue && Position >= cue.End) FinishRange();
+        else Moved?.Invoke(Position);
     }
 
     public void Dispose()

@@ -162,6 +162,8 @@ public partial class MainWindow : Window
     private async Task Guard(Func<Task> action)
     {
         if (busy || closing) return;
+        var focus = Keyboard.FocusedElement as UIElement;
+        var project = active;
         busy = true;
         Activity.IsIndeterminate = true;
         Activity.Visibility = Visibility.Visible;
@@ -174,6 +176,11 @@ public partial class MainWindow : Window
             Activity.Visibility = Visibility.Collapsed;
             busy = false;
             UpdateControls();
+            // Re-enabling the owner of a modal dialog does not restore focus
+            // to controls that were temporarily disabled by this operation.
+            if (active == project && focus is { IsVisible: true, IsEnabled: true } &&
+                GetWindow(focus) == this && (Keyboard.FocusedElement == null || Keyboard.FocusedElement == this))
+                focus.Focus();
         }
     }
 
@@ -343,6 +350,7 @@ public partial class MainWindow : Window
         SetExpanded(false);
         playback?.Close();
         active = project;
+        PreparePreview();
         Projects.SelectedItem = project;
         if (project != null) Projects.ScrollIntoView(project);
         Warn(null);
@@ -738,11 +746,13 @@ public partial class MainWindow : Window
         bool tight = width < 480;
         bool hours = active?.Media.Duration >= 3600000;
         Original.Padding = Dubbed.Padding = new Thickness(tight ? 4 : 10, 4, tight ? 4 : 10, 4);
-        JumpButton.Margin = new Thickness(tight ? 2 : 9, 0, 0, 0);
+        bool stack = width < (hours ? 780 : 665);
+        ClockGroup.Orientation = stack ? Orientation.Vertical : Orientation.Horizontal;
+        ClockGroup.Margin = new Thickness(tight ? 2 : 9, 0, 0, 0);
+        PreviewInfo.Margin = new Thickness(stack ? 4 : 9, 0, 0, 0);
         PlayTime.FontSize = hours && tight ? 11.5 : 13;
         Sound.Visibility = ShowIf(width >= 584);
-        TotalTime.Visibility = ShowIf(width >= 655);
-        PreviewInfo.Visibility = ShowIf(width >= 770);
+        TotalTime.Visibility = ShowIf(width >= (hours ? 875 : 782));
         PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= (hours ? 560 : 508) && rows.Count > 0);
         InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
         DurationText.Visibility = ShowIf(width >= (hours ? 482 : 454));
@@ -787,6 +797,7 @@ public partial class MainWindow : Window
     {
         elapsedTimer.Stop();
         draftTimer.Stop();
+        CancelFrame();
         playback?.Dispose();
     }
 }

@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Media.Imaging;
 
 namespace LectureDub;
 
@@ -123,6 +124,41 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         }
         return tail.ToString().Trim();
     }
+
+    // VLC's paused timestamp can change while its native window retains an old
+    // keyframe. Read one accurately sought picture, without touching the audio clock.
+    public Task<BitmapSource?> Still(string file, int ms, int width, int height, CancellationToken token) =>
+        Task.Run<BitmapSource?>(async () =>
+        {
+            string ffmpeg = Path.Combine(workspace.Runtime, ".tools", "bin", "ffmpeg.exe");
+            if (!Workspace.IsLocal(file) || !File.Exists(ffmpeg)) return null;
+            var info = new ProcessStartInfo(ffmpeg)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(ffmpeg)!
+            };
+            string scale = $"scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease:reset_sar=1";
+            foreach (string arg in new[] {
+                "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                "-ss", FormattableString.Invariant($"{ms / 1000d:F3}"), "-i", file,
+                "-map", "0:V:0", "-frames:v", "1", "-filter_threads", "1", "-vf", scale,
+                "-c:v", "bmp", "-pix_fmt", "bgr24", "-f", "image2pipe", "pipe:1"
+            }) info.ArgumentList.Add(arg);
+            token.ThrowIfCancellationRequested();
+            using var process = Process.Start(info)!;
+            using var tree = ChildProcesses.Attach(process);
+            using var cancel = token.Register(tree.Dispose);
+            var errors = Drain(process.StandardError);
+            using var data = new MemoryStream();
+            await process.StandardOutput.BaseStream.CopyToAsync(data, token);
+            await process.WaitForExitAsync(token);
+            await errors;
+            if (process.ExitCode != 0 || data.Length == 0) return null;
+            data.Position = 0;
+            var image = BitmapFrame.Create(data, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            image.Freeze();
+            return image;
+        }, token);
 
     public Task<Document> Open(Project project) =>
         Request<Document>(new { op = "open", project.Output });

@@ -58,9 +58,21 @@ static partial class Program
         var win = new MainWindow(store, engine) { ShowActivated = false, Width = 1340, Height = 878 };
         win.Show();
         await Wait(() => win.ExportButton.IsEnabled && win.ImportButton.IsEnabled, "open before import");
+        await Wait(() => !win.PreviewLoading.IsVisible && !win.Video.IsVisible &&
+            win.PreviewPoster.Source != null && win.PreviewPoster.Source != completed.Poster, "paused opening frame from media");
         Click(win.LibraryButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.TaskFind.IsVisible, "multi-project search visible");
+        var chrome = (Border)System.Windows.Media.VisualTreeHelper.GetChild(win.Projects, 0);
+        foreach (var action in new[] { (win.SettingsButton, "生成设置"), (win.ExportButton, "导出成片") })
+        {
+            _ = win.Dispatcher.InvokeAsync(() => Click(action.Item1));
+            var modal = await Panel(action.Item2);
+            Require(!win.Projects.IsEnabled && chrome.Background == win.Projects.Background &&
+                ScrollViewer.GetCanContentScroll(win.Projects), "disabled list keeps themed chrome " + action.Item2);
+            modal.Close();
+            await Wait(() => win.Projects.IsEnabled, "library restored " + action.Item2);
+        }
         string entryText = win.Chinese.Text;
         var entryTime = win.PlayTime.Text;
         win.TaskFind.Text = "no matching project";
@@ -289,6 +301,9 @@ static partial class Program
         Console.WriteLine($"Audition end {stop} ms, cursor {win.SeekBar.Value} ms, decoder {mediaPlayer.Time} ms");
         Require(mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && win.SeekBar.Value == stop,
             "resuming a sentence preserves the stop point");
+        await Wait(() => !win.Video.IsVisible && !win.PreviewLoading.IsVisible &&
+            win.PreviewInfo.Text == $"句尾 #{audition.Index:000}" && win.Chinese.Text == audition.Chinese,
+            "audition holds the last picture of the reviewed cue");
         Click(win.LoopButton);
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
             win.SeekBar.Value >= audition.Start + 660 && win.SeekBar.Value < stop, "repeat inside the sentence");
@@ -297,6 +312,14 @@ static partial class Program
         Click(win.LoopButton);
         Click(win.PlayButton);
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "repeat can be stopped");
+        win.Lines.SelectedIndex = original.Lines.Length - 1;
+        win.Lines.SelectedIndex = 1;
+        Click(win.PlayDub);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "play after rapid selection");
+        await Task.Delay(400);
+        Require(win.Video.IsVisible && win.PreviewPoster.Source == null, "late still cannot cover live video");
+        Click(win.PlayButton);
+        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "paused before delivery");
 
         _ = win.Dispatcher.InvokeAsync(() => Click(win.ExportButton));
         var cancel = await Panel("导出成片");
