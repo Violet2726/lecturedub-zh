@@ -92,8 +92,11 @@ static partial class Program
                 ("Info", "Selection"), ("Success", "Selection"), ("Coral", "Selection"), ("Amber", "Selection"),
                 ("PlayerText", "Player"), ("PlayerText", "PlayerActive"), ("PlayerAccent", "Player") })
                 Require(Contrast(pair.Item1, pair.Item2) >= 4.5, $"text contrast {pair} light={light}");
+            Require(Contrast("PlayerTrack", "Player") >= 3 && Contrast("PlayerAccent", "PlayerTrack") >= 3 &&
+                Contrast("PlayerActive", "PlayerTray") >= 3, $"transport contrast light={light}");
             Require(Contrast("Wave", "Rail") >= 3 && Contrast("Playhead", "Rail") >= 3 &&
-                Contrast("Signal", "SignalBed") >= 3 && Contrast("Playhead", "SignalBed") >= 3 &&
+                Contrast("ActiveWave", "SignalBed") >= 3 && Contrast("Signal", "SignalBed") >= 3 &&
+                Contrast("Playhead", "SignalBed") >= 3 &&
                 Contrast("ActiveLine", "Selection") >= 3 && Contrast("Playhead", "Selection") >= 3 &&
                 Contrast(light ? "Rail" : "Playhead", "Brand") >= 3, $"timeline contrast light={light}");
             Require(Contrast("Focus", "Field") >= 3 && Contrast("Focus", "Panel") >= 3 &&
@@ -147,6 +150,13 @@ static partial class Program
         await Wait(() => win.EngineButton.IsEnabled, "independent engine check settled");
         Record("startup_to_controls_ms", timer.ElapsedMilliseconds);
         Record("dpi", VisualTreeHelper.GetDpi(win).PixelsPerDip);
+        Require(!win.SaveButton.IsEnabled && win.SaveLabel.Foreground == win.FindResource("Disabled"),
+            "disabled state reaches composed button text");
+        Require(win.Sound.Value == 0 && win.MuteButton.Content == win.FindResource("Icon.Mute"), "restored silent player");
+        Click(win.MuteButton);
+        Require(win.Sound.Value > 0 && win.MuteButton.Content == win.FindResource("Icon.Speaker"), "restore preview volume");
+        Click(win.MuteButton);
+        Require(win.Sound.Value == 0 && win.MuteButton.Content == win.FindResource("Icon.Mute"), "silence preview");
         var total = win.Lines.Items.Count;
         static bool Typography(DependencyObject target, TextRenderingMode mode) =>
             TextOptions.GetTextFormattingMode(target) == TextFormattingMode.Ideal &&
@@ -286,11 +296,14 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Lines.ActualHeight > manuscript && win.Screen.ActualHeight == videoHeight &&
             win.Lines.SelectedItem == selected && win.SeekBar.Value == position && !win.Chinese.IsVisible &&
-            win.MarkButton.IsVisible && win.PlaySource.IsVisible, "reading keeps sentence, video and review actions");
+            win.MarkButton.IsVisible && win.PlaySource.IsVisible &&
+            win.TotalText.Text.StartsWith("#" + ((ReviewRow)selected).Number + " / "),
+            "reading keeps sentence, video and review actions");
         Press(win.Lines, Key.F2);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Chinese.IsVisible && win.Chinese.Text == ((ReviewRow)selected).Chinese &&
-            win.Lines.ActualHeight == manuscript && win.SeekBar.Value == position, "edit the same sentence from reading");
+            win.Lines.ActualHeight == manuscript && win.SeekBar.Value == position &&
+            win.TotalText.Text == total + " 句", "edit the same sentence from reading");
         win.Lines.Focus();
         Click(win.ReviewSizeButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
@@ -605,6 +618,24 @@ static partial class Program
         win.Height = 960;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(Math.Abs(win.EditorPanel.ActualHeight - heightSet) <= 1, "height restored after temporary constraint");
+
+        var bar = win.Activity;
+        bar.IsIndeterminate = true;
+        bar.Visibility = Visibility.Visible;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        var fill = (Border)bar.Template.FindName("PART_Indicator", bar);
+        Require(fill.HasAnimatedProperties == Palette.Motion, "activity respects system motion");
+        Application.Current.Resources["Motion"] = false;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(!fill.HasAnimatedProperties && fill.RenderTransform.Value.M11 < 1 && fill.RenderTransformOrigin.X == .5,
+            "motion off displays a stationary segment for unknown progress");
+        bar.IsIndeterminate = false;
+        bar.Value = 25;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(fill.RenderTransform.Value.IsIdentity && Math.Abs(fill.ActualWidth - bar.ActualWidth / 4) < 1,
+            "measured progress has its true width");
+        bar.Visibility = Visibility.Collapsed;
+        Application.Current.Resources["Motion"] = Palette.Motion;
 
         var penultimate = doc.Lines[total - 2];
         win.DoneTab.IsChecked = true;

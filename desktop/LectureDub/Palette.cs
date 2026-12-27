@@ -35,7 +35,8 @@ internal static class Palette
         ("Caution", 0x392E22, 0xFFF3DA),
         ("Info", 0x9AC8FF, 0x32549E),
         ("Coral", 0xFFA59C, 0xB32F42),
-        ("Wave", 0x7CA2AE, 0x4E7782),
+        ("Wave", 0x5F8496, 0x557D8C),
+        ("ActiveWave", 0x65B9AF, 0x2F8072),
         ("Signal", 0x97E6D8, 0x006954),
         ("SignalBed", 0x233A3D, 0xD4F0EC),
         ("Clip", 0x2A2E38, 0xE3E7F1),
@@ -43,6 +44,13 @@ internal static class Palette
         ("Key", 0x343642, 0xE5E7F0),
         ("Match", 0x51401F, 0xFDE492),
     ];
+
+    // A trigger can run while its template children are still being created.
+    // Keep the system motion preference on the control itself.
+    public static readonly DependencyProperty MotionEnabledProperty = DependencyProperty.RegisterAttached(
+        "MotionEnabled", typeof(bool), typeof(Palette), new PropertyMetadata(false));
+    public static bool GetMotionEnabled(DependencyObject control) => (bool)control.GetValue(MotionEnabledProperty);
+    public static void SetMotionEnabled(DependencyObject control, bool enabled) => control.SetValue(MotionEnabledProperty, enabled);
 
     public static bool IsLight { get; private set; }
     public static bool Motion => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
@@ -65,6 +73,7 @@ internal static class Palette
         if (IsLight == light && contrast == SystemParameters.HighContrast && resources.Contains("Panel")) return;
         contrast = SystemParameters.HighContrast;
         IsLight = light;
+        resources["StateOutline"] = contrast ? SystemColors.WindowTextBrush : Brushes.Transparent;
         foreach (var (key, dark, bright) in Colors)
         {
             uint rgb = light ? bright : dark;

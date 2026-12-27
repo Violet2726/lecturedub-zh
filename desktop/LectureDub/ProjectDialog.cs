@@ -77,8 +77,7 @@ internal sealed class ProjectDialog : Dialogs
                 if (!MatchesFilter(filter, path) || !Workspace.IsLocal(path) || !File.Exists(path))
                 {
                     if (!field.IsVisible) revealMore?.Invoke();
-                    field.Focus();
-                    field.BringIntoView();
+                    FocusIssue(field);
                     string formats = filter.Split('|')[1].Replace("*.", "").Replace(";", "、").ToUpperInvariant();
                     throw new IOException(!MatchesFilter(filter, path)
                         ? $"{label}支持 {formats} 文件。请选择相应格式的本地文件。"

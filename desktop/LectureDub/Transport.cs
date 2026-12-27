@@ -396,7 +396,9 @@ public partial class MainWindow
     private void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         playback?.SetVolume((int)e.NewValue);
-        if (MuteButton != null) MuteButton.Content = FindResource(e.NewValue < 1 ? "Icon.Mute" : "Icon.Speaker");
+        ((Slider)sender).ToolTip = $"音量 {e.NewValue:0}%";
+        MuteButton.Content = FindResource(e.NewValue < 1 ? "Icon.Mute" : "Icon.Speaker");
+        MuteButton.ToolTip = e.NewValue < 1 ? "恢复音量" : "静音";
     }
 
     private void ZoomOut(object sender, RoutedEventArgs e) => Track.Zoom(.5);

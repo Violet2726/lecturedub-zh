@@ -121,8 +121,10 @@ static partial class Program
         english.Text = "\"" + Path.Combine(job, "en.srt") + "\"";
         chinese.Text = path;
         Accept(dialog);
-        Require(dialog.IsVisible && chinese.Text == path && english.Text.StartsWith('"'),
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(dialog.IsVisible && chinese.Text == path && chinese.SelectedText == path && english.Text.StartsWith('"'),
             "wrong subtitle type stays editable without losing the other field");
+        Require(chinese.HorizontalOffset + chinese.ViewportWidth >= chinese.ExtentWidth - 1, "invalid extension remains visible");
         var clear = Controls<Button>(dialog).Single(b => b.ToolTip?.ToString() == "清空中文定稿");
         await Capture(dialog, output, "input-error");
         Click(clear);
@@ -182,7 +184,9 @@ static partial class Program
         {
             var other = (Project)win.Projects.SelectedItem;
             RunDraft();
-            Require(other.State == "queued", "second project is queued");
+            Require(other.State == "queued" && win.GenerateLabel.Text == "取消排队" &&
+                win.GenerateIcon.Content == win.FindResource("Icon.Close") && !win.ModeButton.IsEnabled,
+                "queued action withdraws the job instead of generating");
             Click(win.GenerateButton);
             Require(other.State == "mux" && win.ExportButton.IsEnabled, "withdraw queued job with its state intact");
         }
@@ -352,13 +356,13 @@ static partial class Program
         destination.Text = completed.Output;
         title.Text = "不能覆盖";
         Accept(cancel);
-        Require(cancel.IsVisible, "cannot publish inside the current job");
+        Require(cancel.IsVisible && destination.SelectedText == completed.Output, "correct an unsafe destination in place");
         destination.Text = "\"" + store.Root + "\"";
         foreach (var invalid in new[] { "CON.srt", "..", "路径/越界", "Library" })
         {
             title.Text = invalid;
             Accept(cancel);
-            Require(cancel.IsVisible, "invalid or occupied folder is rejected: " + invalid);
+            Require(cancel.IsVisible && title.SelectedText == invalid, "correct an invalid or occupied name: " + invalid);
         }
         Field(cancel, "新建交付文件夹名称").Text = "已取消";
         // Small deliveries can finish between two dispatcher polls. Subscribe before

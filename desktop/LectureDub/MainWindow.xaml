@@ -71,9 +71,9 @@
                     <Button x:Name="SettingsButton" Click="Configure" Style="{StaticResource IconButton}" ToolTip="生成设置" Content="{StaticResource Icon.Settings}" Margin="2,0,8,0"/>
                     <Border x:Name="GenerateGroup" Height="34" Background="{DynamicResource Brand}" CornerRadius="{StaticResource ControlCorner}" BorderBrush="{DynamicResource Brand}" BorderThickness="1">
                         <StackPanel Orientation="Horizontal">
-                            <Button x:Name="GenerateButton" FocusVisualStyle="{StaticResource ActionFocus}" Click="Generate" Style="{StaticResource Flat}" Foreground="{Binding Foreground,ElementName=ModeButton}" Padding="9,0,8,0" MinHeight="30" ToolTipService.ShowOnDisabled="True" ToolTip="生成并自动复用可用片段">
+                            <Button x:Name="GenerateButton" FocusVisualStyle="{StaticResource ActionFocus}" Click="Generate" Style="{StaticResource Flat}" Padding="9,0,8,0" MinHeight="30" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{Binding Text, ElementName=GenerateLabel}">
                                 <StackPanel Orientation="Horizontal">
-                                    <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Spark}" FontSize="18"/>
+                                    <ContentControl x:Name="GenerateIcon" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Spark}" FontSize="18"/>
                                     <TextBlock x:Name="GenerateLabel" Text="生成成片" Margin="7,0,0,0"/>
                                 </StackPanel>
                             </Button>
@@ -291,7 +291,7 @@
                                             <Border x:Name="AudioChoice" CornerRadius="{StaticResource ControlCorner}" Background="{StaticResource PlayerTray}" Padding="2" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal">
                                                     <RadioButton x:Name="Original" Content="原片" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" IsChecked="True" ToolTip="切换至原片，保留播放位置"/>
-                                                    <RadioButton x:Name="Dubbed" Content="配音" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" ToolTip="切换至配音，保留播放位置"/>
+                                                    <RadioButton x:Name="Dubbed" ToolTipService.ShowOnDisabled="True" Content="配音" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" ToolTip="切换至配音，保留播放位置"/>
                                                 </StackPanel>
                                             </Border>
                                             <StackPanel x:Name="ClockGroup" Orientation="Horizontal" VerticalAlignment="Center">
@@ -314,8 +314,9 @@
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                                             <Button x:Name="LoopButton" Style="{StaticResource Transport}" Click="Loop" Content="{StaticResource Icon.Repeat}" ToolTip="循环当前句   L"/>
                                             <Button x:Name="RateButton" Style="{StaticResource Quiet}" Foreground="{StaticResource PlayerText}" Width="42" Padding="1,0" Content="1.0×" FontSize="13" ToolTip="切换预览速度" Click="Rate"/>
-                                            <Button x:Name="MuteButton" Content="{StaticResource Icon.Speaker}" Click="Mute" Style="{StaticResource Transport}" ToolTip="静音或恢复音量"/>
-                                            <Slider x:Name="Sound" Width="60" Foreground="{StaticResource PlayerSub}" Background="{StaticResource PlayerTrack}" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
+                                            <Button x:Name="MuteButton" Content="{StaticResource Icon.Mute}" Click="Mute" Style="{StaticResource Transport}" ToolTip="恢复音量" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
+                                            <Slider x:Name="Sound" Width="60" Foreground="{StaticResource PlayerSub}" Background="{StaticResource PlayerTrack}" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" IsSnapToTickEnabled="True"
+                                                ToolTip="音量 0%" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
                                             <Button x:Name="ExpandButton" Style="{StaticResource Transport}" Click="ExpandPreview" Content="{StaticResource Icon.Expand}" ToolTip="放大预览   F11"/>
                                         </StackPanel>
                                     </Grid>
@@ -667,7 +668,7 @@
                 <TextBlock x:Name="RunName" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
                     <TextBlock x:Name="RunStage" Typography.NumeralAlignment="Tabular" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" Margin="0,0,0,5" FontSize="13" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
-                    <ProgressBar x:Name="Progress" Height="4" IsIndeterminate="True"/>
+                    <ProgressBar x:Name="Progress" IsIndeterminate="True" AutomationProperties.Name="{Binding Text, ElementName=RunStage}"/>
                 </StackPanel>
                 <TextBlock Grid.Column="2" x:Name="RunTime" Style="{StaticResource Small}" MaxWidth="235" TextWrapping="Wrap"/>
                 <Button Grid.Column="3" x:Name="StopButton" Margin="16,0,0,0" Click="StopTask" Content="停止并保留进度" ToolTip="释放模型，保留已完成的工作"/>
@@ -689,7 +690,7 @@
                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowMenu" Content="Aa" FontSize="15"
                     ContextMenu="{Binding ContextMenu, ElementName=ReviewSizeButton}" ToolTip="{Binding ToolTip, ElementName=ReviewSizeButton}"
                     AutomationProperties.Name="界面字体与校对字号" Visibility="{Binding Visibility, ElementName=Welcome}"/>
-                <Button x:Name="WaveToggle" Visibility="Collapsed" Style="{StaticResource Quiet}" Click="ToggleWave" DockPanel.Dock="Right" ToolTip="显示或隐藏时间轴   Ctrl+T" Margin="4,0,6,0">
+                <Button x:Name="WaveToggle" Visibility="Collapsed" Style="{StaticResource Quiet}" Click="ToggleWave" DockPanel.Dock="Right" ToolTipService.ShowOnDisabled="True" Margin="4,0,6,0">
                     <StackPanel Orientation="Horizontal">
                         <ContentControl Content="{StaticResource Icon.Wave}" Style="{StaticResource Glyph}" FontSize="15"/>
                         <TextBlock Text="时间轴" Margin="6,0,0,0"/>

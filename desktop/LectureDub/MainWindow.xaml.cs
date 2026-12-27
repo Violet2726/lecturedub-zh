@@ -56,13 +56,7 @@ public partial class MainWindow : Window
         Projects.ItemsSource = projects;
         Transcript.SizeChanged += (_, _) => { LayoutSearch(); UpdateCounts(); LayoutOverlay(); };
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
-        Welcome.SizeChanged += (_, _) =>
-        {
-            bool narrow = Welcome.ActualWidth < 840 || SystemParameters.HighContrast;
-            WelcomeArt.Visibility = ShowIf(!narrow);
-            Grid.SetColumnSpan(WelcomeText, narrow ? 2 : 1);
-            WelcomeText.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        };
+        Welcome.SizeChanged += (_, _) => LayoutWelcome();
         WavePanel.SizeChanged += (_, _) => LayoutTrack();
         EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
         ProjectArea.SizeChanged += (_, e) => { if (e.HeightChanged) LayoutWave(); };
@@ -96,6 +90,14 @@ public partial class MainWindow : Window
             ApplyAppearance();
     }
 
+    private void LayoutWelcome()
+    {
+        bool narrow = Welcome.ActualWidth < 840 || SystemParameters.HighContrast;
+        WelcomeArt.Visibility = ShowIf(!narrow);
+        Grid.SetColumnSpan(WelcomeText, narrow ? 2 : 1);
+        WelcomeText.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+    }
+
     private void LabelAppearance()
     {
         AppearanceButton.Content = FindResource(Palette.IsLight ? "Icon.Moon" : "Icon.Sun");
@@ -117,6 +119,7 @@ public partial class MainWindow : Window
         UpdateControls();
         Track.InvalidateVisual();
         PendingArt.InvalidateVisual();
+        LayoutWelcome();
         WelcomeArt.InvalidateVisual();
         UpdateEvidence();
         ShowHitNumber();
@@ -277,7 +280,16 @@ public partial class MainWindow : Window
         SaveButton.IsEnabled = Editable && pending;
         ExportButton.IsEnabled = CanExport && !busy;
         GenerateButton.IsEnabled = !busy && Ready && !active.IsRunning && !active.NeedsRecovery;
-        GenerateButton.ToolTip = active.NeedsRecovery ? "先恢复工作稿，再生成" : "生成并自动复用可用片段";
+        GenerateIcon.Content = FindResource(active.State == "queued" ? "Icon.Close" : "Icon.Spark");
+        GenerateButton.ToolTip = active.NeedsRecovery ? "先恢复工作稿，再生成" :
+            checkingEngine ? "正在检查本地引擎" : !Ready ? "点击左下角的引擎状态准备本地资源" : active.State switch
+            {
+                "queued" => "移出队列，恢复排队前的状态",
+                "running" => "生成中，可在进度栏停止并保留进度",
+                "stopping" => "正在停止，已完成的片段将保留",
+                "failed" or "interrupted" => "按上次的处理目标继续，复用已完成的片段",
+                _ => "生成成片，自动复用可用片段"
+            };
         ModeButton.IsEnabled = GenerateButton.IsEnabled && !active.IsBusy;
         SettingsButton.IsEnabled = !busy && !active.IsBusy;
         JumpButton.IsEnabled = !busy;
@@ -303,7 +315,8 @@ public partial class MainWindow : Window
         bool primary = !CanExport && Ready && !active.IsBusy && !active.NeedsRecovery;
         GenerateGroup.Background = BrushAt(primary ? "Command" : "Raised");
         GenerateGroup.BorderBrush = BrushAt(primary ? "Command" : "Edge");
-        ModeButton.Foreground = BrushAt(primary ? "OnCommand" : "Text");
+        GenerateButton.Foreground = BrushAt(!GenerateButton.IsEnabled ? "Disabled" : primary ? "OnCommand" : "Text");
+        ModeButton.Foreground = ModeButton.IsEnabled ? GenerateButton.Foreground : BrushAt("Disabled");
         ExportButton.Style = (Style)FindResource(CanExport ? "Delivery" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
         PlayDub.ToolTip = CanHear ? "听本句配音   Ctrl+2" : Dirty || active.State == "edited" ?
@@ -780,7 +793,8 @@ public partial class MainWindow : Window
         InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
             InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
-        WaveToggle.SetResourceReference(ForegroundProperty, visible ? "Accent" : "Muted");
+        WaveToggle.ToolTip = !fits ? "增大窗口高度即可显示时间轴" : visible ? "收起时间轴   Ctrl+T" : "显示时间轴   Ctrl+T";
+        WaveToggle.SetResourceReference(ForegroundProperty, !fits ? "Disabled" : visible ? "Accent" : "Muted");
         WavePanel.Visibility = ShowIf(visible);
         Grid.SetColumn(EditorPanel, stacked ? 0 : 2);
         const double strip = 58;
@@ -788,7 +802,8 @@ public partial class MainWindow : Window
         EditorPanel.VerticalAlignment = folded ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         EditorPanel.Height = folded ? strip : double.NaN;
         EditorPanel.BorderThickness = new Thickness(0, folded ? 1 : 0, 0, 0);
-        Grid.SetRowSpan(ViewingPane, stacked ? folded ? 3 : 1 : visible ? 1 : 3);
+        bool monitorSplit = stacked ? !folded : visible;
+        Grid.SetRowSpan(ViewingPane, monitorSplit ? 1 : 3);
         ViewingPane.Margin = new Thickness(0, 0, 0, stacked && folded ? strip : 0);
         Grid.SetRowSpan(Transcript, stacked || folded || rows.Count == 0 ? 3 : 1);
         EditorSplit.Visibility = ShowIf(!expanded && rows.Count > 0 && (!folded || visible && !stacked));
@@ -797,7 +812,8 @@ public partial class MainWindow : Window
         Grid.SetColumn(WavePanel, stacked ? 2 : 0);
         WavePanel.VerticalAlignment = stacked ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         WavePanel.Height = stacked ? 134 : double.NaN;
-        Transcript.Margin = new Thickness(0, 0, 0, stacked ? visible ? WavePanel.Height : 0 : folded ? strip : 0);
+        double foot = stacked && visible ? WavePanel.Height : !stacked && folded ? strip : 0;
+        Transcript.Margin = new Thickness(0, 0, 0, foot);
         LayoutOverlay();
     }
 
@@ -822,18 +838,18 @@ public partial class MainWindow : Window
         if (Sound == null || ViewingPane == null) return;
         double width = ViewingPane.ActualWidth;
         double height = ViewingPane.ActualHeight;
-        bool tight = width < 490;
         bool hours = active?.Media.Duration >= 3600000;
-        double inset = expanded ? 0 : tight || height < 290 ? 8 : width < 640 || height < 410 ? 14 : 20;
+        double inset = expanded ? 0 : width < 490 || height < 290 ? 8 : width < 640 || height < 410 ? 14 : 20;
         VideoPanel.Padding = new Thickness(inset, inset, inset, 0);
         double bar = height < 310 ? 58 : height < 440 ? 70 : 84;
         TransportHeight.Height = new GridLength(bar);
         SeekBar.Margin = new Thickness(0, bar == 58 ? 0 : 7, 0, 0);
         TransportBar.Margin = new Thickness(0, bar == 58 ? 13 : 21, 0, bar == 84 ? 9 : 3);
         double available = width - inset * 2;
+        bool tight = available < 490;
         double segment = available < 408 ? 2 : tight ? 6 : 10;
         Original.Padding = Dubbed.Padding = new Thickness(segment, 4, segment, 4);
-        ClockGroup.Orientation = available < (hours ? 853 : 750) ? Orientation.Vertical : Orientation.Horizontal;
+        ClockGroup.Orientation = available < (hours ? 888 : 750) ? Orientation.Vertical : Orientation.Horizontal;
         ClockGroup.Margin = new Thickness(tight ? 1 : 11, 0, 0, 0);
         PreviewInfo.Margin = new Thickness(ClockGroup.Orientation == Orientation.Vertical ? 4 : 10, 0, 0, 0);
         PlayTime.FontSize = tight ? hours ? 11 : 12 : 14;

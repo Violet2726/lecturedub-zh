@@ -113,6 +113,7 @@ public partial class MainWindow
         try
         {
             current = row;
+            if (reading) LabelPosition();
             Anchor(true);
             ShowHitNumber();
             Inspector.Visibility = ShowIf(row != null);
@@ -202,6 +203,7 @@ public partial class MainWindow
     {
         if (reading == value) return;
         reading = value;
+        LabelPosition();
         EditTabs.Visibility = TimeRow.Visibility = ShowIf(!reading);
         ReadingIcon.Content = FindResource(reading ? "Icon.Edit" : "Icon.Book");
         ReadingLabel.Text = reading ? "修订" : "阅读";
@@ -308,11 +310,17 @@ public partial class MainWindow
         if (!following && row != null) playback?.Seek(row.Value.Start);
     }
 
+    // The playhead may be previewing a neighbour. Keep the review target
+    // visible when its editor is folded, including after manual scrolling.
+    private void LabelPosition() =>
+        TotalText.Text = reading && current != null ? $"#{current.Number} / {rows.Count}" :
+            rows.Count == 0 ? "" : rows.Count + " 句";
+
     private void RefreshCounts()
     {
         if (!initialized) return;
         int flags = rows.Count(r => r.NeedsReview);
-        TotalText.Text = rows.Count == 0 ? "" : rows.Count + " 句";
+        LabelPosition();
         ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
         NextReview.Visibility = ShowIf(flags > 0);
         UpdateCounts();

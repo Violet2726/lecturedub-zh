@@ -126,8 +126,18 @@ internal class Dialogs : Window
         FontSize = size, Foreground = Ink(color)
     };
 
-    protected void ShowError(string? message)
+    protected static void FocusIssue(TextBox field)
     {
+        field.Focus();
+        field.BringIntoView();
+        field.SelectAll();
+        // The filename and extension are at the far end of a long absolute path.
+        field.ScrollToHorizontalOffset(field.ExtentWidth);
+    }
+
+    protected void ShowError(string? message, TextBox? field = null)
+    {
+        if (field != null) FocusIssue(field);
         alertText.Text = message;
         alertText.ScrollToHome();
         alert.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -403,9 +413,10 @@ internal class Dialogs : Window
         }
         d.Accept.Click += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(edit.Text)) { d.ShowError("请填写要朗读的文字。"); return; }
+            if (string.IsNullOrWhiteSpace(edit.Text)) { d.ShowError("请填写要朗读的文字。", edit); return; }
             d.DialogResult = true;
         };
+        edit.TextChanged += (_, _) => d.ShowError(null);
         d.Loaded += (_, _) => edit.Focus();
         return d.Present() == true ? edit.Text.Trim() : null;
     }
@@ -429,14 +440,15 @@ internal class Dialogs : Window
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             };
             AutomationProperties.SetName(edit, $"英文原稿第 {i + 1} 句");
+            edit.TextChanged += (_, _) => d.ShowError(null);
             fields.Add(edit);
             d.Body.Children.Add(edit);
         }
         d.Loaded += (_, _) => fields[0].Focus();
         d.Accept.Click += (_, _) =>
         {
-            if (fields.Any(f => string.IsNullOrWhiteSpace(f.Text)))
-            { d.ShowError("请保留每个时段的原文。"); return; }
+            if (fields.FirstOrDefault(f => string.IsNullOrWhiteSpace(f.Text)) is { } empty)
+            { d.ShowError("请保留每个时段的原文。", empty); return; }
             for (int j = 0; j < indices.Length; j++)
             {
                 int i = indices[j];
@@ -511,14 +523,14 @@ internal class Dialogs : Window
         {
             string root = PathValue(folder), title = file.Text.Trim();
             if (!Workspace.IsLocal(root) || !Directory.Exists(root))
-            { d.ShowError("请选择一个已存在的本地目录。"); return; }
+            { d.ShowError("请选择一个已存在的本地目录。", folder); return; }
             if (!Workspace.ValidFolderName(title))
-            { d.ShowError("请输入有效的新文件夹名称，避免使用路径、保留名称或结尾的句点。"); return; }
+            { d.ShowError("请输入有效的新文件夹名称，避免使用路径、保留名称或结尾的句点。", file); return; }
             target = Path.GetFullPath(Path.Combine(root, title));
             if (Workspace.Within(project.Output, target))
-            { d.ShowError("请选择当前任务目录之外的位置，避免交付文件与工作稿混在一起。"); return; }
+            { d.ShowError("请选择当前任务目录之外的位置，避免交付文件与工作稿混在一起。", folder); return; }
             if (Path.Exists(target))
-            { d.ShowError("目标已存在，请更换名称。"); return; }
+            { d.ShowError("目标已存在，请更换名称。", file); return; }
             d.DialogResult = true;
         };
         return d.Present() == true ? (target!, voice.IsChecked == true) : null;
@@ -655,7 +667,8 @@ internal class Dialogs : Window
             }
         }
         Group(left, "双语校对",
-            ("上一句或下一句", "Alt + ↑ / ↓"), ("编辑译文", "F2"), ("核对并继续", "Ctrl + Enter"),
+            ("上一句或下一句", "Alt + ↑ / ↓"), ("编辑译文", "F2"), ("收起或展开修订区", "F8"),
+            ("核对并继续", "Ctrl + Enter"),
             ("下一处待复核", "F4"), ("修改读稿", "Ctrl + R"), ("撤销或重做", "Ctrl + Z / Y"),
             ("保存工作稿", "Ctrl + S"), ("查找文字或 #序号", "Ctrl + F"), ("下一处匹配", "Enter / F3"),
             ("上一处匹配", "Shift + F3"));
@@ -667,7 +680,7 @@ internal class Dialogs : Window
             ("时间轴定位 ±100 ms", "← / →"), ("时间轴定位 ±1 秒", "Shift + ← / →"),
             ("设置起点或终点", "I / O"), ("时间框微调 ±100 ms", "↑ / ↓"), ("时间框微调 ±10 ms", "Shift + ↑ / ↓"));
         Group(right, "工作区",
-            ("切换区域，按住 Shift 反向", "F6"), ("收起或展开修订区", "F8"), ("放大预览或返回", "F11"),
+            ("切换区域，按住 Shift 反向", "F6"), ("放大预览或返回", "F11"),
             ("调整字号或还原", "Ctrl + 加减号 / 0"), ("取消操作或返回校对", "Esc"));
         d.ShowReference();
     }

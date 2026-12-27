@@ -121,7 +121,7 @@ internal sealed class EnvironmentDialog : Dialogs
                 Storage = Path.GetFullPath(dest);
                 DialogResult = true;
             }
-            catch (Exception ex) { ShowError(ex.Message); }
+            catch (Exception ex) { ShowError(ex.Message, root); }
         };
         verify.Click += async (_, _) => await PrepareAsync(null, false);
         offline.Click += async (_, _) =>
