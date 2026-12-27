@@ -89,7 +89,7 @@ public partial class MainWindow : Window
         EngineIndicator.Fill = BrushAt(checkingEngine ? "Muted" : Ready ? "Success" : health == null ? "Coral" : "Amber");
         LayoutRail();
         UpdateControls();
-        Track.Redraw();
+        Track.InvalidateVisual();
         UpdateEvidence();
         ShowHitNumber();
     }

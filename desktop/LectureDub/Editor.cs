@@ -431,7 +431,7 @@ public partial class MainWindow
         if (Dubbed.IsChecked == true) ShowPreview(false, cue.Start);
         if (timeChanged || wasDirty != current.Dirty)
         {
-            Track.Redraw();
+            Track.InvalidateVisual();
             RefreshLine();
             UpdateControls();
         }
@@ -550,7 +550,7 @@ public partial class MainWindow
             if (Dirty)
             {
                 workspace.StoreDraft(active, new Draft(document.Revision, DraftCues));
-                Track.Redraw();
+                Track.InvalidateVisual();
                 Status.Text = "草稿已自动保留    ·    Ctrl+S 写入工作稿";
             }
             else if (active.HasDraft) workspace.ClearDraft(active);
@@ -637,7 +637,7 @@ public partial class MainWindow
         row.Mark(mark);
         RefreshLine();
         RefreshCounts();
-        Track.Redraw();
+        Track.InvalidateVisual();
         if (mark)
         {
             var next = view?.Cast<ReviewRow>().FirstOrDefault(r => r.Index > row.Index);

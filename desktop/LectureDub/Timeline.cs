@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace LectureDub;
 
@@ -13,9 +12,8 @@ internal sealed class Timeline : FrameworkElement
     private static readonly Geometry Needle = Geometry.Parse("M-4.5 0H4.5V4L0 9L-4.5 4Z");
     private readonly Typeface clockFace = App.Face("Mono");
     private readonly Typeface body = App.Face("Body");
-    private readonly DrawingVisual content = new(), cursor = new();
+    private readonly DrawingVisual cursor = new();
     private int length, position;
-    private bool redrawPending;
     private double left, visible;
     private byte[] wave = [];
     private IReadOnlyList<ReviewRow> rows = [];
@@ -26,18 +24,16 @@ internal sealed class Timeline : FrameworkElement
 
     public Timeline()
     {
-        AddVisualChild(content);
         AddVisualChild(cursor);
         ClipToBounds = true;
         Focusable = true;
         Cursor = Cursors.Hand;
-        SizeChanged += (_, _) => Redraw();
-        IsVisibleChanged += (_, _) => Redraw();
         IsKeyboardFocusedChanged += (_, _) => PaintCursor();
     }
 
-    protected override int VisualChildrenCount => 2;
-    protected override Visual GetVisualChild(int index) => index == 0 ? content : cursor;
+    protected override int VisualChildrenCount => 1;
+    protected override Visual GetVisualChild(int index) =>
+        index == 0 ? cursor : throw new ArgumentOutOfRangeException(nameof(index));
     public event Action<int>? Seek;
     public event Action<double>? ZoomChanged;
     public event Action? ScrubStarted;
@@ -51,7 +47,7 @@ internal sealed class Timeline : FrameworkElement
             if (canEdit == value) return;
             canEdit = value;
             if (!value) CancelGesture();
-            Redraw();
+            InvalidateVisual();
         }
     }
     private double OverviewTop => ActualHeight - 13;
@@ -77,7 +73,7 @@ internal sealed class Timeline : FrameworkElement
         visible = Math.Clamp(span, Math.Min(2000, length), length);
         left = Math.Clamp(origin, 0, length - visible);
         ZoomChanged?.Invoke(visible > 0 ? length / visible : 1);
-        Redraw();
+        InvalidateVisual();
     }
 
     public void Select(ReviewRow? row)
@@ -85,7 +81,7 @@ internal sealed class Timeline : FrameworkElement
         selected = row;
         if (row != null && visible < length && (row.Value.Start < left || row.Value.End > left + visible))
             left = Math.Clamp(row.Value.Start - visible * .28, 0, length - visible);
-        Redraw();
+        InvalidateVisual();
     }
 
     public void Move(int ms)
@@ -236,18 +232,10 @@ internal sealed class Timeline : FrameworkElement
         if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(Ink("ActiveLine"), 1), new Rect(.5, .5, w - 1, h - 1));
     }
 
-    public void Redraw()
+    // WPF coalesces selection, layout and zoom changes into its next render pass.
+    // A playback tick still updates only the lightweight cursor.
+    protected override void OnRender(DrawingContext dc)
     {
-        // Selection, viewport and editability often change in the same input event.
-        if (redrawPending || !IsVisible) return;
-        redrawPending = true;
-        Dispatcher.InvokeAsync(Paint, DispatcherPriority.Render);
-    }
-
-    private void Paint()
-    {
-        redrawPending = false;
-        using var dc = content.RenderOpen();
         PaintCursor();
         double w = ActualWidth, h = ActualHeight;
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
@@ -326,7 +314,8 @@ internal sealed class Timeline : FrameworkElement
             label.MaxTextWidth = width - inset - 5;
             label.MaxLineCount = 1;
             label.Trimming = TextTrimming.CharacterEllipsis;
-            dc.DrawText(label, new Point(x + inset, bottom - band + (band - label.Height) / 2));
+            label.LineHeight = 18;
+            dc.DrawText(label, new Point(x + inset, bottom - band + (band - label.LineHeight) / 2));
         }
         if (CanEdit && b - a >= 16)
             foreach (double x in new[] { a, b })
