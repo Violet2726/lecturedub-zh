@@ -32,7 +32,7 @@ internal class Dialogs : Window
         MaxHeight = Math.Min(930, SystemParameters.WorkArea.Height - 36);
         SourceInitialized += (_, _) =>
         {
-            int dark = 1;
+            int dark = Palette.IsLight ? 0 : 1;
             DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int));
         };
         var frame = new DockPanel { Margin = new Thickness(24, 18, 24, 19) };

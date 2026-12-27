@@ -69,6 +69,7 @@ public partial class MainWindow
             FindMatches();
             var media = active?.Media;
             Track.Reset(media?.Duration ?? 0, doc == null ? [] : doc.Waveform, rows);
+            SetSeekRange(media?.Duration ?? 0, position);
             PlayTime.Text = Format.Clock(position, true);
             if (active != null)
             {
@@ -125,7 +126,7 @@ public partial class MainWindow
         var line = row.Original;
         DurationText.Text = $"{(row.Value.End - row.Value.Start) / 1000.0:0.00} 秒";
         UndoLine.IsEnabled = row.Dirty;
-        MarkButton.Content = row.Reviewed ? "✓ 已核对" : "核对并继续";
+        MarkText.Text = row.Reviewed ? "已核对" : "核对并继续";
         MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记" : "核对并跳到下一句   Ctrl+Enter";
         EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
             $"调速 {speed:0.00}×    ·    {(line.Take == 1 ? "重读" : "首读")}" : "校订译稿";
@@ -154,11 +155,12 @@ public partial class MainWindow
     private void UpdateEvidence()
     {
         bool flagged = EvidenceText.Text.Length > 0;
-        bool compact = EditorPanel.ActualHeight < 252;
+        bool compact = EditorPanel.ActualHeight < 278;
         EvidenceBox.Visibility = ShowIf(TextTab.IsChecked == true && flagged && !compact);
         VoiceTab.Content = flagged && compact ? "复核 · 读稿" : "读稿与回听";
         VoiceTab.ToolTip = flagged ? EvidenceText.Text : "核对实际读法和回听结果";
-        VoiceTab.Foreground = BrushAt(flagged && compact ? "Amber" : VoiceTab.IsChecked == true ? "Accent" : "Sub");
+        if (flagged && compact) VoiceTab.Foreground = BrushAt("Amber");
+        else VoiceTab.ClearValue(ForegroundProperty);
     }
 
     private void EditTabChanged(object sender, RoutedEventArgs e)
@@ -254,7 +256,10 @@ public partial class MainWindow
 
     private void LayoutSearch()
     {
-        bool compact = Transcript.ActualWidth < 510 && Find.Text.Length > 0;
+        bool compact = Transcript.ActualWidth < 535 && Find.Text.Length > 0;
+        NextLabel.Visibility = ShowIf(Transcript.ActualWidth >= 490);
+        double gap = Transcript.ActualWidth < 420 ? 10 : 18;
+        AllTab.Margin = ReviewTab.Margin = EditTab.Margin = new Thickness(0, 0, gap, 0);
         TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
         FindBox.Margin = new Thickness(compact ? 0 : 18, 0, 0, 0);
     }

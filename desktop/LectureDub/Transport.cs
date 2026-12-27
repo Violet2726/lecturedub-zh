@@ -21,7 +21,7 @@ public partial class MainWindow
         Grid.SetColumn(ViewingPane, expanded ? 0 : 2);
         Grid.SetColumnSpan(ViewingPane, expanded ? 3 : 1);
         Grid.SetRowSpan(VideoPanel, expanded ? 3 : 1);
-        ExpandButton.Content = expanded ? "\uE73F" : "\uE740";
+        ExpandButton.Content = FindResource(expanded ? "Icon.Shrink" : "Icon.Expand");
         ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";
         ShowCaption(playback?.Position ?? 0);
         if (expanded) Track.Focus();
@@ -66,7 +66,7 @@ public partial class MainWindow
                     PlayerInfo.Text = message;
                     Warn(message);
                 };
-                playback.PlayingChanged += playing => PlayButton.Content = playing ? "\uE769" : "\uE768";
+                playback.PlayingChanged += playing => PlayButton.Content = FindResource(playing ? "Icon.Pause" : "Icon.Play");
                 playback.Moved += TrackPosition;
             }
             playback.Pause();
@@ -81,8 +81,70 @@ public partial class MainWindow
         }
     }
 
+    private bool syncingPosition, resumeScrub;
+
+    private void SetSeekRange(int duration, int position)
+    {
+        syncingPosition = true;
+        SeekBar.Maximum = Math.Max(1, duration);
+        SeekBar.Value = position;
+        syncingPosition = false;
+    }
+
+    private void Scrub(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (syncingPosition || binding || playback == null) return;
+        int ms = (int)Math.Round(e.NewValue);
+        if (!SeekBar.IsMouseCaptured) SeekTo(ms); // Keyboard or accessibility command.
+        else
+        {
+            PlayTime.Text = Format.Clock(ms, true);
+            Track.Move(ms);
+        }
+    }
+
+    private void StartScrub(object sender, MouseButtonEventArgs e)
+    {
+        if (playback == null || !SeekBar.CaptureMouse()) return;
+        SeekBar.Focus();
+        resumeScrub = playback.Playing;
+        playback.Pause();
+        MoveScrub(sender, e);
+        e.Handled = true;
+    }
+
+    private void MoveScrub(object sender, MouseEventArgs e)
+    {
+        if (!SeekBar.IsMouseCaptured) return;
+        double ratio = Math.Clamp((e.GetPosition(SeekBar).X - 5) / Math.Max(1, SeekBar.ActualWidth - 10), 0, 1);
+        SeekBar.Value = ratio * SeekBar.Maximum;
+        e.Handled = true;
+    }
+
+    private void EndScrub(object sender, MouseButtonEventArgs e)
+    {
+        if (!SeekBar.IsMouseCaptured) return;
+        MoveScrub(sender, e);
+        int target = (int)Math.Round(SeekBar.Value);
+        bool resume = resumeScrub;
+        SeekBar.ReleaseMouseCapture();
+        SeekTo(target);
+        if (resume) playback?.Play(target);
+        e.Handled = true;
+    }
+
+    private void LostScrub(object sender, MouseEventArgs e)
+    {
+        resumeScrub = false;
+        if (playback != null) TrackPosition(playback.Position);
+    }
+
     private void TrackPosition(int ms)
     {
+        if (SeekBar.IsMouseCaptured) return;
+        syncingPosition = true;
+        SeekBar.Value = ms;
+        syncingPosition = false;
         PlayTime.Text = Format.Clock(ms, true);
         if (expanded) ShowCaption(ms);
         if (!Track.IsMouseCaptured) Track.Move(ms);
@@ -146,8 +208,8 @@ public partial class MainWindow
     {
         if (playback == null) return;
         playback.Loop = !playback.Loop;
-        LoopButton.Foreground = BrushAt(playback.Loop ? "Accent" : "Sub");
-        LoopButton.Background = playback.Loop ? BrushAt("AccentDark") : System.Windows.Media.Brushes.Transparent;
+        LoopButton.Foreground = playback.Loop ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Gainsboro;
+        LoopButton.Background = playback.Loop ? BrushAt("Brand") : System.Windows.Media.Brushes.Transparent;
         if (playback.Loop && current != null) Segment(Dubbed.IsChecked == true);
     }
 
@@ -167,7 +229,7 @@ public partial class MainWindow
     private void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         playback?.SetVolume((int)e.NewValue);
-        if (MuteButton != null) MuteButton.Content = e.NewValue < 1 ? "\uE74F" : "\uE767";
+        if (MuteButton != null) MuteButton.Content = FindResource(e.NewValue < 1 ? "Icon.Mute" : "Icon.Speaker");
     }
 
     private void ZoomOut(object sender, RoutedEventArgs e) => Track.Zoom(.5);
@@ -200,6 +262,12 @@ public partial class MainWindow
         if (!initialized || busy || e.Handled) return;
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
         bool edit = Keyboard.FocusedElement is TextBoxBase;
+        if (key == Key.Escape && SeekBar.IsMouseCaptured)
+        {
+            SeekBar.ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
         if (key == Key.Escape && Track.IsMouseCaptured)
         {
             Track.CancelGesture();

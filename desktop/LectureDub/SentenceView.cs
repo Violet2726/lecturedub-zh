@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Documents;
 
 namespace LectureDub;
 
@@ -9,11 +10,11 @@ namespace LectureDub;
 // automation, keyboard navigation and scrolling stay with WPF's ListBoxItem.
 internal sealed class SentenceView : FrameworkElement
 {
-    private readonly Typeface body = new("Segoe UI Variable Text, Microsoft YaHei UI, Microsoft YaHei");
-    private readonly Typeface mono = new("Cascadia Mono, Consolas");
+    private static readonly Typeface Body = new("Segoe UI, Noto Sans SC, Microsoft YaHei UI, Microsoft YaHei");
+    private static readonly Typeface Mono = new("Cascadia Mono, Consolas");
     private FormattedText? en, zh;
     private double width;
-    private const double Gutter = 86;
+    private const double Gutter = 100;
 
     public SentenceView() => DataContextChanged += (_, e) =>
     {
@@ -26,6 +27,12 @@ internal sealed class SentenceView : FrameworkElement
     {
         if (e.PropertyName is nameof(ReviewRow.SearchHit) or nameof(ReviewRow.Query)) InvalidateVisual();
         else if (e.PropertyName != nameof(ReviewRow.Description)) ResetText();
+    }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == TextElement.ForegroundProperty) InvalidateVisual();
     }
 
     private void ResetText()
@@ -48,13 +55,13 @@ internal sealed class SentenceView : FrameworkElement
         if (en == null || zh == null || available.Width != width)
         {
             width = available.Width;
-            en = Text(row.English, body, 14, "Sub");
-            zh = Text(row.Chinese, body, 15.5, "Text");
-            en.LineHeight = 20;
-            zh.LineHeight = 23;
-            en.MaxTextWidth = zh.MaxTextWidth = Math.Max(1, width - Gutter - 14);
+            en = Text(row.English, Body, 14.5, "Sub");
+            zh = Text(row.Chinese, Body, 16, "Text");
+            en.LineHeight = 21;
+            zh.LineHeight = 24;
+            en.MaxTextWidth = zh.MaxTextWidth = Math.Max(1, width - Gutter - 18);
         }
-        return new Size(width, Math.Max(74, Math.Ceiling(en.Height + zh.Height) + 26));
+        return new Size(width, Math.Ceiling(en.Height + zh.Height) + 31);
     }
 
     private void DrawLine(DrawingContext dc, FormattedText line, string text, Brush color, string? query, double top)
@@ -65,7 +72,9 @@ internal sealed class SentenceView : FrameworkElement
             int pos = 0;
             while ((pos = text.IndexOf(query, pos, StringComparison.OrdinalIgnoreCase)) >= 0)
             {
-                line.SetForegroundBrush(Color("Amber"), pos, query.Length);
+                var shape = line.BuildHighlightGeometry(new Point(Gutter, top), pos, query.Length);
+                if (shape != null) dc.DrawGeometry(Color("Match"), null, shape);
+                line.SetForegroundBrush(Color("MatchInk"), pos, query.Length);
                 pos += query.Length;
             }
         }
@@ -75,16 +84,19 @@ internal sealed class SentenceView : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row || en == null || zh == null) return;
-        dc.DrawText(Text(row.Time, mono, 12.5, "Sub"), new Point(15, 12));
-        dc.DrawText(Text("#" + row.Number, mono, 11.5, "Muted"), new Point(15, 31));
-        var badge = row.Badge;
-        if (badge.Length > 0)
+        dc.DrawText(Text(row.Time, Mono, 12.5, "Sub"), new Point(20, 15));
+        var number = Text("#" + row.Number, Mono, 11.5, "Muted");
+        dc.DrawText(number, new Point(20, 40));
+        if (row.Badge is { Length: > 0 } badge)
         {
-            string color = row.Dirty ? "Violet" : row.Reviewed ? "Accent" :
+            string key = row.Dirty ? "Violet" : row.Reviewed ? "Success" :
                 row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Violet";
-            dc.DrawText(Text(badge, body, 11.5, color), new Point(15, 49));
+            var label = Text(badge, Body, 11.5, key);
+            double x = 20 + number.Width + 7;
+            var point = x + label.Width < Gutter - 2 ? new Point(x, 38.5) : new Point(20, 56);
+            dc.DrawText(label, point);
         }
-        DrawLine(dc, en, row.English, Color("Sub"), row.Query, 10);
-        DrawLine(dc, zh, row.Chinese, Color("Text"), row.Query, 14 + en.Height);
+        DrawLine(dc, en, row.English, Color("Sub"), row.Query, 12);
+        DrawLine(dc, zh, row.Chinese, Color("Text"), row.Query, 17 + en.Height);
     }
 }

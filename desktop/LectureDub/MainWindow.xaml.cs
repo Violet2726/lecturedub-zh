@@ -20,7 +20,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<Project> projects = [];
     private readonly DispatcherTimer draftTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private readonly DispatcherTimer elapsedTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private Preferences preferences = new();
+    private Preferences preferences;
+    private readonly bool unreadableSettings;
     private Project? active, running;
     private Document? document;
     private Health? health;
@@ -31,7 +32,15 @@ public partial class MainWindow : Window
     {
         this.workspace = workspace;
         this.engine = engine;
+        try { preferences = workspace.Settings; }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+        {
+            preferences = new();
+            unreadableSettings = true;
+        }
+        Palette.Apply(preferences.Light);
         InitializeComponent();
+        LabelAppearance();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
         StateChanged += (_, _) =>
@@ -71,16 +80,31 @@ public partial class MainWindow : Window
         active.Options == document.Options && !Dirty;
     private bool CanExport => CanHear && active?.State == "mux" && !TimePending;
 
+    private void LabelAppearance()
+    {
+        AppearanceButton.Content = FindResource(Palette.IsLight ? "Icon.Moon" : "Icon.Sun");
+        AppearanceButton.ToolTip = Palette.IsLight ? "切换为深色" : "切换为浅色";
+    }
+
+    private void ToggleAppearance(object sender, RoutedEventArgs e)
+    {
+        preferences = preferences with { Light = !Palette.IsLight };
+        Palette.Apply(preferences.Light);
+        LabelAppearance();
+        EngineIndicator.Fill = BrushAt(Ready ? "Success" : health == null ? "Coral" : "Amber");
+        LayoutRail();
+        UpdateControls();
+        Track.Redraw();
+        UpdateEvidence();
+        ShowHitNumber();
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         await Guard(async () =>
         {
             var errors = new List<string>();
-            try { preferences = workspace.Settings; }
-            catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
-            {
-                errors.Add("设置无法读取。已恢复默认显示。");
-            }
+            if (unreadableSettings) errors.Add("设置无法读取。已恢复默认显示。");
             Sound.Value = Math.Clamp(preferences.Volume, 0, 100);
             var catalog = await Task.Run(() => workspace.Load(errors));
             foreach (var p in catalog) projects.Add(p);
@@ -99,14 +123,16 @@ public partial class MainWindow : Window
         try
         {
             health = verified ?? await engine.Request<Health>(new { op = "health" });
-            EngineIndicator.Fill = BrushAt(Ready ? "Accent" : "Amber");
+            EngineIndicator.Fill = BrushAt(Ready ? "Success" : "Amber");
             EngineLabel.Text = Ready ? "本地引擎就绪" : "需要准备资源";
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
             DeviceLabel.ToolTip = health.Device;
-            WelcomeTitle.Text = Ready ? "从一段英文讲解开始" : "准备本地配音引擎";
-            WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。\n也可以先检查译稿，再生成配音。" :
+            WelcomeTitle.Text = Ready ? "将英文讲解译成中文" : "准备本地配音引擎";
+            WelcomeInfo.Text = Ready ? "将视频拖到这里，生成普通话配音和双语字幕。" :
                 "首次使用请从本地资源包导入推理库和模型。\n也可选择联网下载，准备完成后即可离线使用。";
-            WelcomeButton.Content = Ready ? "选择视频    Ctrl+O" : "准备引擎";
+            WelcomeAction.Text = Ready ? "选择视频" : "准备引擎";
+            WelcomeIcon.Content = FindResource(Ready ? "Icon.Plus" : "Icon.Settings");
+            WelcomeButton.ToolTip = Ready ? "选择一个或多个视频   Ctrl+O" : "配置本机模型与推理环境";
             WelcomeFoot.Text = Ready ? "MP4   ·   MKV   ·   MOV   ·   WebM   ·   更多格式" : "资源准备期间，原片和稿件保留在本机";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
@@ -119,7 +145,7 @@ public partial class MainWindow : Window
             EngineLabel.Text = "引擎不可用";
             WelcomeTitle.Text = "工作站需要修复";
             WelcomeInfo.Text = "请检查本地引擎或重新安装应用。原片和工作稿保留在任务目录。";
-            WelcomeButton.Content = "检查引擎";
+            WelcomeAction.Text = "检查引擎";
             throw;
         }
     }
@@ -199,7 +225,7 @@ public partial class MainWindow : Window
         Projects.IsEnabled = !busy;
         WelcomeButton.IsEnabled = WelcomeOpen.IsEnabled = !busy;
         Welcome.Visibility = ShowIf(active == null);
-        ProjectArea.Visibility = ShowIf(active != null);
+        ProjectArea.Visibility = ProjectHeader.Visibility = HeaderActions.Visibility = DetailsButton.Visibility = ShowIf(active != null);
         if (active == null) return;
         LastDelivery.IsEnabled = active.LastExport != null;
         RecoveryButton.IsEnabled = !busy && !active.IsBusy;
@@ -227,13 +253,16 @@ public partial class MainWindow : Window
         Dubbed.Content = document?.Stage == "align" ? "人声" : "配音";
         Dubbed.ToolTip = CanHear ? (document?.Stage == "align" ? "预听未混音的中文人声" : "切换到中文成片")
             : "生成配音预览或成片后可用";
-        GenerateButton.Style = (Style)FindResource(CanExport ? typeof(Button) : "Primary");
+        bool primary = !CanExport && Ready && !active.IsBusy;
+        GenerateGroup.Background = BrushAt(primary ? "Brand" : "Panel");
+        GenerateGroup.BorderBrush = BrushAt(primary ? "Brand" : "Edge");
+        ModeButton.Foreground = primary ? Brushes.White : BrushAt("Text");
         ExportButton.Style = (Style)FindResource(CanExport ? "Primary" : typeof(Button));
         PlayDub.IsEnabled = CanHear;
         EmptyAction.IsEnabled = !busy && !active.IsBusy && Ready;
         ProjectStatus.Text = Dirty ? "校订中" : active.Status;
         ProjectStatus.Foreground = BrushAt(Dirty || active.State is "edited" or "interrupted" ? "Amber" :
-            active.IsBusy ? "Violet" : active.State == "failed" ? "Coral" : "Accent");
+            active.IsBusy ? "Violet" : active.State == "failed" ? "Coral" : "Success");
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         MetricsText.Text = document?.Seconds is double sec
@@ -494,7 +523,6 @@ public partial class MainWindow : Window
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 
-    private bool? libraryPinned;
     private bool overlayOpen;
     private bool? showWave;
     private bool Narrow => ActualWidth < 1130;
@@ -502,19 +530,19 @@ public partial class MainWindow : Window
     private void ToggleLibrary(object sender, RoutedEventArgs e)
     {
         if (Narrow) overlayOpen = !overlayOpen;
-        else libraryPinned = RailPanel.Visibility != Visibility.Visible;
+        else preferences = preferences with { Library = RailPanel.Visibility != Visibility.Visible };
         LayoutRail();
     }
 
     private void LayoutRail()
     {
         if (RailPanel == null) return;
-        bool show = Narrow ? overlayOpen : libraryPinned ?? (ActualWidth >= 1270 && projects.Count != 0);
-        double width = ActualWidth >= 1530 ? 244 : 220;
+        bool show = Narrow ? overlayOpen : preferences.Library ?? (ActualWidth >= 1370 && projects.Count > 1);
+        double width = ActualWidth >= 1530 ? 274 : 246;
         RailPanel.Visibility = ShowIf(show);
         RailPanel.Width = width;
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
-        NewButton.Visibility = ShowIf(!show);
+        NewButton.Visibility = ShowIf(!show && projects.Count > 0);
         LibraryButton.Background = show ? BrushAt("Raised") : Brushes.Transparent;
     }
 
@@ -536,11 +564,11 @@ public partial class MainWindow : Window
         double free = ActualHeight - (RunCard.Visibility == Visibility.Visible ? 50 : 0)
             - (Banner.Visibility == Visibility.Visible ? 78 : 0) - Frame.Margin.Top - Frame.Margin.Bottom;
         // Keep enough space for the ruler, a usable waveform and the overview together.
-        bool fits = free >= 556;
+        bool fits = free >= 536;
         bool visible = fits && (showWave ?? free >= 605);
-        double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 130 : 154;
-        double panes = free - track - (ActualHeight < 740 ? 143 : 155);
-        PreviewHeight.MinHeight = Math.Clamp(panes - 178, 70, 136);
+        double track = !visible ? 0 : free < 740 ? 108 : free < 875 ? 133 : 162;
+        double panes = free - track - 89;
+        PreviewHeight.MinHeight = Math.Clamp(panes - 196, 94, 136);
         InspectorHeight.MaxHeight = Math.Max(160, panes - PreviewHeight.MinHeight);
         WaveToggle.IsEnabled = fits;
         WaveToggle.Visibility = ShowIf(active != null);
@@ -559,14 +587,18 @@ public partial class MainWindow : Window
         Chinese.MinHeight = slim ? 50 : 60;
         if (e.HeightChanged)
         {
-            WelcomeArt.Height = ActualHeight < 590 ? 64 : 130;
+            WelcomeArt.Height = ActualHeight < 610 ? 104 : ActualHeight < 730 ? 148 : 196;
             PreviewHeight.Height = new GridLength(1, GridUnitType.Star);
-            InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 178 : slim ? 215 :
-                ActualHeight < 875 ? 237 : 267);
+            InspectorHeight.Height = new GridLength(ActualHeight < 655 ? 196 : slim ? 230 :
+                ActualHeight < 875 ? 250 : 283);
             LayoutWave();
-            HeaderHeight.Height = new GridLength(slim ? 56 : 68);
         }
-        SaveLabel.Visibility = ShowIf(!tight);
+        BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
+        ImportLabel.Visibility = ShowIf(ActualWidth >= 1140);
+        LibraryLabel.Visibility = ShowIf(ActualWidth >= 950);
+        SaveLabel.Visibility = ShowIf(ActualWidth >= 1200);
+        ProjectStatus.Visibility = ShowIf(ActualWidth >= 1060);
+        MediaDetails.Visibility = ShowIf(ActualWidth >= 1290);
         DeviceLabel.Visibility = ShowIf(!tight);
         MetricsText.Visibility = ShowIf(!tight);
         TimelineHint.Visibility = ShowIf(ActualWidth >= 1050);
@@ -577,13 +609,13 @@ public partial class MainWindow : Window
     {
         if (Sound == null || ViewingPane == null) return;
         double width = ViewingPane.ActualWidth;
-        Sound.Visibility = ShowIf(width >= 540);
-        TotalTime.Visibility = ShowIf(width >= 615);
-        PreviewInfo.Visibility = ShowIf(width >= 720);
-        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= 435);
-        InButton.Visibility = OutButton.Visibility = ShowIf(width >= 430);
-        DurationText.Visibility = ShowIf(width >= 393);
-        EditNumber.Visibility = ShowIf(width >= 398);
+        Sound.Visibility = ShowIf(width >= 584);
+        TotalTime.Visibility = ShowIf(width >= 655);
+        PreviewInfo.Visibility = ShowIf(width >= 770);
+        PrevCueButton.Visibility = NextCueButton.Visibility = ShowIf(width >= 508);
+        InButton.Visibility = OutButton.Visibility = ShowIf(width >= 450);
+        DurationText.Visibility = ShowIf(width >= 418);
+        EditNumber.Visibility = ShowIf(width >= 442);
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

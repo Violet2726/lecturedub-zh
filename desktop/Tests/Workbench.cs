@@ -118,6 +118,7 @@ static partial class Program
         if (index < 0) index = total / 2;
         win.Lines.SelectedIndex = index;
         var row = doc.Lines[index];
+        Require(Math.Abs(win.SeekBar.Value - row.Start) < 1, "source position and seek bar agree");
         var target = Math.Max(0, row.Start - media.VideoShiftUs / 1000);
         await Wait(() => Math.Abs(player.Time - target) < 200, "paused seek on original lecture");
         async Task Picture(string name)
@@ -127,6 +128,18 @@ static partial class Program
             await Capture(win.WindowState == WindowState.Maximized ? win : win.Frame, output, name, win);
         }
         await Picture("review");
+        int selectedIndex = win.Lines.SelectedIndex;
+        var previousTime = win.PlayTime.Text;
+        var background = win.Frame.Background;
+        Click(win.AppearanceButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(Palette.IsLight && win.Frame.Background != background && win.PlayTime.Text == previousTime &&
+            win.Lines.SelectedIndex == selectedIndex && win.Video.MediaPlayer == player,
+            "appearance change keeps the current frame and selection");
+        await Picture("light");
+        Click(win.AppearanceButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(!Palette.IsLight, "dark workspace restored");
         Require(win.Banner.Visibility != Visibility.Visible, "no false autosave warning after undo");
         win.VoiceTab.IsChecked = true;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
@@ -151,6 +164,12 @@ static partial class Program
         win.Find.Text = doc.Lines[index].English.Split(' ', StringSplitOptions.RemoveEmptyEntries).OrderByDescending(word => word.Length).FirstOrDefault() ?? "#" + (index + 1);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("search");
+        Click(win.LibraryButton);
+        Click(win.AppearanceButton);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        await Picture("library");
+        Click(win.LibraryButton);
+        Click(win.AppearanceButton);
         win.Find.Clear();
         void Position(string phase)
         {
@@ -175,7 +194,8 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         await Picture("focus");
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        win.Lines.SelectedIndex = total - 2;
+        win.SeekBar.Value = doc.Lines[total - 2].Start;
+        Require(win.Lines.SelectedIndex == total - 2, "seeking through the player selects the timed caption");
         string draft = win.Chinese.Text + "（草稿）";
         win.Chinese.Text = draft;
         await Task.Delay(850);

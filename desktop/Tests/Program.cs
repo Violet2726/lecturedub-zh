@@ -188,7 +188,7 @@ static partial class Program
         var first = new MainWindow(store, empty) { ShowActivated = false, Width = 840, Height = 500 };
         first.Show();
         await Wait(() => first.WelcomeButton.IsEnabled, "first run without runtime");
-        Require(!first.ImportButton.IsEnabled && first.WelcomeButton.Content?.ToString() == "准备引擎",
+        Require(!first.ImportButton.IsEnabled && first.WelcomeAction.Text == "准备引擎",
             "first use points to offline installation");
         await Capture(first.Frame, output, "first-run");
         _ = first.Dispatcher.InvokeAsync(() => Click(first.WelcomeButton));
@@ -202,6 +202,9 @@ static partial class Program
         win.Show();
         await Wait(() => win.WelcomeButton.IsEnabled, "initial environment check returned");
         await Capture(win.Frame, output, "welcome");
+        Click(win.AppearanceButton);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
+        await Capture(win.Frame, output, "welcome-light");
         var import = new ProjectDialog([source], media) { Owner = win, ShowActivated = false };
         import.Show();
         await Capture(import, output, "import");
@@ -229,6 +232,7 @@ static partial class Program
         win = new MainWindow(store, engine) { ShowActivated = false, Width = 1460, Height = 935 };
         win.Show();
         await Wait(() => win.Lines.Items.Count == doc.Lines.Length && win.Projects.IsEnabled, "full document loaded");
+        Require(Palette.IsLight, "appearance survives a workspace restart");
         int index = Math.Min(8, doc.Lines.Length - 1);
         win.Lines.SelectedIndex = index;
         var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Playback not initialized.");
@@ -255,6 +259,11 @@ static partial class Program
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(() => player.State == VLCState.Playing && player.Time > cue.Start + 260, "preview clock advances");
         await Capture(win.Frame, output, "review", win);
+        Click(win.AppearanceButton);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
+        Click(win.PlayButton);
+        await Wait(() => player.State == VLCState.Playing && player.Time > cue.Start + 350, "preview after appearance change");
+        await Capture(win.Frame, output, "night", win);
         var container = win.Lines.ItemContainerGenerator.ContainerFromIndex(index) as ListBoxItem;
         Require(container != null && container.IsSelected &&
             container.TranslatePoint(new Point(), win.Lines).Y is double top && top > -2 && top < win.Lines.ActualHeight,
