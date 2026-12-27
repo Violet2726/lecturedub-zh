@@ -175,7 +175,7 @@ static partial class Program
         store.Settings = new Preferences(Volume:0);
         var project = new Project { Input=source, Output=Path.GetFullPath(job), Media=media, State="mux" };
         var doc = await engine.Open(project);
-        Require(doc.Stage is "mux" or "align" && doc.Lines.Length > 1 && doc.Waveform.Length > 0, "verified document over UTF-8 process pipes");
+        Require(doc.Stage is "mux" or "align" && doc.Lines.Length > 1 && doc.Waveform is { Length: > 0 }, "verified document over UTF-8 process pipes");
         project.Options = doc.Options;
         project.State = doc.Stage;
         // The engine package can report missing dependencies without any model or private Python packages.

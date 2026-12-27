@@ -68,7 +68,7 @@ public partial class MainWindow
             Lines.ItemsSource = view;
             FindMatches();
             var media = active?.Media;
-            Track.Reset(media?.Duration ?? 0, doc?.Waveform ?? [], rows);
+            Track.Reset(media?.Duration ?? 0, doc == null ? [] : doc.Waveform, rows);
             PlayTime.Text = Format.Clock(position, true);
             if (active != null)
             {

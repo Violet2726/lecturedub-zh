@@ -104,12 +104,15 @@ static partial class Program
         win.DoneTab.IsChecked=true;
         Require(win.Lines.Items.Count==2,"filter two reviewed sentences");
         win.Lines.SelectedIndex=0;
+        win.Track.FocusSelection();
+        var zoom = win.FitButton.Content;
         string text=win.Chinese.Text+"（校订）";
         win.Chinese.Text=text;
         Click(win.SaveButton);
         await Wait(()=>win.Projects.IsEnabled && !win.SaveButton.IsEnabled && p.State=="edited","committed an actual text edit");
         Require(File.ReadAllText(Path.Combine(p.Output,"zh.srt")).Contains(text) &&
             Directory.GetFiles(Path.Combine(p.Output,"edits"),"*-zh.srt").Length==1,"working text and original backup");
+        Require(Equals(zoom,win.FitButton.Content),"saving text preserves the waveform scale");
         Require(win.Chinese.Text==text && ((ReviewRow)win.Lines.SelectedItem).Index==1,
             "saving a revised line in the reviewed filter preserves the target");
         string pending=text+"待合并";

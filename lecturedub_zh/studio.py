@@ -162,7 +162,7 @@ def waveform(path):
         return ""
 
 
-def snapshot(job):
+def snapshot(job, *, include_waveform=True):
     """Return evidence and audio only for the exact edition under review."""
     token = revision(job)
     metrics = read(job.run / "metrics.json", {})
@@ -238,7 +238,9 @@ def snapshot(job):
         warning=warning,
         revision=token,
         media=job.info,
-        waveform=waveform(job.asr_wav),
+        # A guarded script edit cannot change the original audio. Null keeps the
+        # open waveform and viewport, while an empty string clears missing audio.
+        waveform=waveform(job.asr_wav) if include_waveform else None,
         options=job.cfg.get("studio_options")
         or {
             key: job.cfg.get(key)
@@ -451,12 +453,9 @@ def dispatch(request):
     if op == "open":
         return snapshot(job)
     with exclusive(job.cache / "edit.lock"):
-        if op == "save":
-            save(job, request)
-            return snapshot(job)
-        if op == "spoken":
-            save_spoken(job, request)
-            return snapshot(job)
+        if op in ("save", "spoken"):
+            (save if op == "save" else save_spoken)(job, request)
+            return snapshot(job, include_waveform=False)
         if op == "deliver":
             return deliver(job, request)
     raise DubError("未知操作，请检查工作站和引擎版本。")

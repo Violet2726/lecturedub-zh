@@ -90,6 +90,18 @@ class Studio(unittest.TestCase):
         self.assertEqual(self.job.zh.read_bytes(), before)
         self.assertEqual(self.do("open")["lines"][0]["english"], "Outside change.")
 
+    def test_edit_keeps_waveform_without_rereading_source_audio(self):
+        with patch.object(studio, "waveform", return_value="AQID") as waveform:
+            doc = self.do("open")
+            self.assertEqual(doc["waveform"], "AQID")
+            edited = self.do("save", track="zh", cues=self.cues, revision=doc["revision"])
+            self.assertIsNone(edited["waveform"])
+            reading = self.do("spoken", revision=edited["revision"], index=1, spoken="核对读法。")
+            self.assertIsNone(reading["waveform"])
+            waveform.assert_called_once_with(self.job.asr_wav)
+            self.assertEqual(self.do("open")["waveform"], "AQID")
+            self.assertEqual(waveform.call_count, 2)
+
     def test_invalid_or_interrupted_edit_never_truncates(self):
         original = self.job.zh.read_bytes()
         for changes in (

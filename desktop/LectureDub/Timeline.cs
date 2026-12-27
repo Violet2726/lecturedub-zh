@@ -66,13 +66,15 @@ internal sealed class Timeline : FrameworkElement
     private int TimeAt(double x) => (int)Math.Clamp(Math.Round(left+visible*x/Math.Max(1,ActualWidth)),0,length);
     private double X(double ms) => (ms-left)*ActualWidth/visible;
 
-    public void Reset(int duration, byte[] samples, IReadOnlyList<ReviewRow> lines)
+    public void Reset(int duration, byte[]? samples, IReadOnlyList<ReviewRow> lines)
     {
         CancelGesture();
-        length = duration;
         rows = lines;
-        wave = samples;
         selected = null;
+        // A text-only commit keeps the existing recording and viewport.
+        if (samples == null && length == duration) return;
+        length = duration;
+        wave = samples ?? [];
         left = position = 0;
         Window(DefaultSpan,0);
     }
