@@ -154,16 +154,23 @@ def recover(folder):
         raise DubError(f"缺少发布记录，请检查保留的备份。{work}", kind="cache")
     if plan.exists() and identity.get("current") != attempt:
         record = read(plan, {})
-        files = record.get("files")
+        files, originals = record.get("files"), record.get("originals")
         if (
             not isinstance(files, dict)
+            or not isinstance(originals, dict)
             or files.keys() - set(FILES)
-            or record.get("digest") != digest(attempt, files)
+            or originals.keys() - files.keys()
+            or record.get("digest") != digest(attempt, files, originals)
         ):
             raise DubError(f"发布记录损坏，已保留工作稿和备份。{work}", kind="cache")
         for name, expected in reversed(files.items()):
             staged, target = _ordinary(work / name), _ordinary(folder / name)
             backup = _ordinary(work / ("old-" + target.name))
+            if backup.exists():
+                if name not in originals or (name in TRACKS and _value(backup) != originals[name]):
+                    raise DubError(f"备份内容不符，已保留工作目录。{backup}", kind="cache")
+            elif name in originals and not (staged.exists() and target.exists()):
+                raise DubError(f"缺少原有文件的回滚备份，已保留现有版本。{backup}", kind="cache")
             if not staged.exists():
                 if _value(target) != expected:
                     raise DubError(
@@ -333,8 +340,17 @@ def commit(job):
         ):
             raise DubError(f"{name} 与阶段校验记录不符，保留原版本。", kind="cache")
     sync_directory(work / ".cache")
+    # A missing backup must be distinguishable from a newly introduced file.
+    # Hash the small authoritative manuscripts, not another copy of every movie.
+    originals = {
+        name: sha(folder / name) if name in TRACKS else True
+        for name in files
+        if (folder / name).is_file()
+    }
     write(
-        work / "rollback.json", dict(files=files, digest=digest(job.run.name, files)), durable=True
+        work / "rollback.json",
+        dict(files=files, originals=originals, digest=digest(job.run.name, files, originals)),
+        durable=True,
     )
     job.ensure_current(publish=True)
     if _state(folder) != job.cfg["outputs"]:

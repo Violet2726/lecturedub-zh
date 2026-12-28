@@ -15,7 +15,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.assets import ASSETS, fetch, ok
-from lecturedub_zh.common import CODE, DubError, atomic, read, sha, write
+from lecturedub_zh.common import CODE, DubError, atomic, digest, read, sha, write
 from lecturedub_zh.offline import WINDOWS_BINARIES, exclusive
 
 
@@ -172,6 +172,7 @@ def recover(home):
         return
     plan = read(journal, {})
     token, changes = plan.get("installation"), plan.get("changes")
+    originals = plan.get("originals")
     models = {a["path"]: a for a in entries() if a["group"] == "models"}
     if (
         not isinstance(token, str)
@@ -182,6 +183,9 @@ def recover(home):
             for name in changes
         )
         or len(set(changes)) != len(changes)
+        or not isinstance(originals, list)
+        or any(name not in changes for name in originals)
+        or plan.get("digest") != digest(token, changes, originals)
     ):
         raise DubError(
             "安装恢复记录无效。原有目录已保留，请检查 work/installing.json。", kind="cache"
@@ -191,9 +195,15 @@ def recover(home):
     if not marker.is_file() or marker.read_text(encoding="ascii") != token:
         raise DubError("安装暂存目录身份不明，已停止恢复。", kind="conflict")
     previous = _inside(stage, "previous")
+    if not changes and previous.exists():
+        raise DubError(f"安装记录缺失，已保留备份。{previous}", kind="cache")
     if read(_inside(home, "installed.json"), {}).get("installation") != token:
         for name in reversed(changes):
             new, target, old = (_inside(root, name) for root in (stage, home, previous))
+            if old.exists() and name not in originals:
+                raise DubError(f"检测到未登记的备份，已保留。{old}", kind="conflict")
+            if name in originals and not (old.exists() or new.exists() and target.exists()):
+                raise DubError(f"安装备份缺失，已保留现有版本。{old}", kind="cache")
             if not new.exists():
                 intact = (
                     ok(target, models[name])
@@ -245,7 +255,21 @@ def install(package: Path, home: Path):
     stage.mkdir()
     (stage / ".lecturedub").write_text(token, encoding="ascii")
     journal = home / "work/installing.json"
-    write(journal, dict(installation=token, changes=[]), durable=True)
+
+    def checkpoint(changes):
+        originals = [name for name in changes if _inside(home, name).exists()]
+        write(
+            journal,
+            dict(
+                installation=token,
+                changes=changes,
+                originals=originals,
+                digest=digest(token, changes, originals),
+            ),
+            durable=True,
+        )
+
+    checkpoint([])
     try:
         print("正在离线安装 Python 依赖和 GPU 加速库…", flush=True)
         install_packages(package, stage)
@@ -271,7 +295,7 @@ def install(package: Path, home: Path):
             (stage / name / ".lecturedub").write_text(token, encoding="ascii")
         # The previous installation is never owned by TemporaryDirectory.
         # If rollback itself fails, the journal and its backups survive for retry.
-        write(journal, dict(installation=token, changes=changes), durable=True)
+        checkpoint(changes)
         for name in changes:
             target, old = _inside(home, name), stage / "previous" / name
             target.parent.mkdir(exist_ok=True, parents=True)

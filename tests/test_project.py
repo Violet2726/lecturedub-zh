@@ -159,6 +159,43 @@ class ProjectIntegrity(unittest.TestCase):
                             self.assertEqual(snapshot(), {n: f"new:{n}".encode() for n in FILES})
                     self.assertFalse(job.work.exists())
 
+    def test_rollback_can_restart_after_each_of_its_own_file_moves(self):
+        from lecturedub_zh.project import commit, locked, FILES
+
+        original = {}
+        for name in FILES:
+            path = self.folder / name
+            if not path.exists() and name.endswith(".json"):
+                path.write_bytes(b"{}")
+            if path.exists():
+                original[name] = path.read_bytes()
+        replace = os.replace
+
+        def stop_after_switch(src, dst):
+            replace(src, dst)
+            if Path(dst) == self.folder / FILES[-1]:
+                raise SystemExit
+
+        with locked(self.folder):
+            job = self.prepared(20261202)
+            with patch("os.replace", side_effect=stop_after_switch), self.assertRaises(SystemExit):
+                commit(job)
+
+        def stop_after_move(src, dst):
+            replace(src, dst)
+            raise SystemExit
+
+        with patch("os.replace", side_effect=stop_after_move):
+            for i in range(len(FILES) + len(original)):
+                with self.subTest(move=i), self.assertRaises(SystemExit), locked(self.folder):
+                    self.fail("recovery still had work to do")
+        with locked(self.folder):
+            self.assertEqual(
+                {n: (self.folder / n).read_bytes() for n in FILES if (self.folder / n).exists()},
+                original,
+            )
+            self.assertFalse(job.work.exists())
+
     def test_interrupted_recovery_keeps_both_unexpected_edit_and_backup(self):
         from lecturedub_zh.project import commit, locked
 
@@ -180,6 +217,34 @@ class ProjectIntegrity(unittest.TestCase):
         self.assertEqual(blocked.exception.kind, "conflict")
         self.assertEqual(self.job.zh.read_bytes(), b"outside edit")
         self.assertEqual((job.work / "old-zh.srt").read_bytes(), original)
+
+    def test_missing_or_damaged_backup_cannot_erase_the_surviving_working_copy(self):
+        from lecturedub_zh.project import commit, locked
+
+        replace = os.replace
+
+        def crash(src, dst):
+            replace(src, dst)
+            if Path(dst) == self.job.zh:
+                raise KeyboardInterrupt
+
+        old = self.job.zh.read_bytes()
+        with locked(self.folder):
+            job = self.prepared(20261202)
+            with patch("os.replace", side_effect=crash), self.assertRaises(KeyboardInterrupt):
+                commit(job)
+        backup = job.work / "old-zh.srt"
+        backup.unlink()
+        for damaged in (None, b"corrupt"):
+            if damaged:
+                backup.write_bytes(damaged)
+            with self.assertRaises(DubError), locked(self.folder):
+                self.fail("incomplete rollback discarded the only remaining copy")
+            self.assertEqual(self.job.zh.read_bytes(), b"new:zh.srt")
+            self.assertTrue((job.work / "rollback.json").exists())
+        backup.write_bytes(old)
+        with locked(self.folder):
+            self.assertEqual(self.job.zh.read_bytes(), old)
 
     def test_edit_during_generation_and_nonlocal_pointer_are_rejected(self):
         from lecturedub_zh.project import commit, locked

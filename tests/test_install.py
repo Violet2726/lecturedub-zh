@@ -116,6 +116,50 @@ class RuntimeSwitch(unittest.TestCase):
         self.installer.recover(self.home)
         self.assert_old()
 
+    def test_missing_previous_runtime_does_not_remove_the_only_copy(self):
+        from lecturedub_zh.common import read
+
+        rename = Path.rename
+
+        def locked(path, dest):
+            if Path(dest) == self.home / ".tools":
+                raise PermissionError("busy")
+            return rename(path, dest)
+
+        with patch.object(Path, "rename", locked), self.assertRaises(PermissionError):
+            self.installer.install(self.kit, self.home)
+        journal = self.home / "work/installing.json"
+        previous = self.home / "work" / read(journal)["installation"] / "previous/packages"
+        moved = previous.rename(self.home / "elsewhere")
+        with self.assertRaises(DubError):
+            self.installer.recover(self.home)
+        self.assertTrue((self.home / "packages/new").is_file())
+        moved.rename(previous)
+        self.installer.recover(self.home)
+        self.assert_old()
+
+    def test_truncated_switch_list_cannot_discard_the_previous_runtime(self):
+        from lecturedub_zh.common import read, write
+
+        rename = Path.rename
+
+        def locked(path, dest):
+            if Path(dest) == self.home / ".tools":
+                raise PermissionError("busy")
+            return rename(path, dest)
+
+        with patch.object(Path, "rename", locked), self.assertRaises(PermissionError):
+            self.installer.install(self.kit, self.home)
+        journal = self.home / "work/installing.json"
+        plan = read(journal)
+        write(journal, {**plan, "changes": []})
+        with self.assertRaises(DubError):
+            self.installer.recover(self.home)
+        self.assertEqual(len(list(self.home.rglob("old"))), 2)
+        write(journal, plan)
+        self.installer.recover(self.home)
+        self.assert_old()
+
     def test_receipt_failure_rolls_back_models_and_binaries_together(self):
         original = self.installer.write
 
