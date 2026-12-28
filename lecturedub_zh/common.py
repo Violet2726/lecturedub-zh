@@ -320,25 +320,45 @@ def video_packets(path, stream="v:0", interval="%"):
         "file,pipe",
         "-select_streams",
         stream,
-        "-read_intervals",
-        interval,
+        *(["-read_intervals", interval] if interval != "%" else []),
+        "-show_packets",
+        "-count_packets",
         "-show_entries",
-        "packet=pts_time,dts_time,duration_time,flags",
+        "packet=pts_time,dts_time,duration_time,flags:stream=index,nb_read_packets",
         "-of",
-        "csv=p=0",
+        "csv=p=1",
         path,
     ]
+    # The final stream record certifies the scan length. Count discard packets
+    # too, but never treat preroll as a visible frame. MPEG-TS can also emit
+    # program summaries and additional per-packet side data.
+    total, expected = 0, None
     with _stream(args) as output:
         for line in output:
-            fields = line.split(b",", 4)
-            if len(fields) < 4 or b"D" in fields[3]:
+            fields = line.rstrip(b"\r\n").split(b",", 5)
+            if fields[0] == b"stream":
+                if expected is not None or len(fields) < 3:
+                    raise DubError("视频包统计记录不完整或重复。", kind="media")
+                expected = media_count({"nb_read_packets": fields[2]}, "nb_read_packets", default=0)
                 continue
-            pts, dts, duration = fields[:3]
+            if fields[0] != b"packet":
+                continue
+            if len(fields) < 5 or expected is not None:
+                raise DubError("视频包时钟记录不完整或顺序异常。", kind="media")
+            total += 1
+            if b"D" in fields[4]:
+                continue
+            pts, dts, duration = fields[1:4]
             yield (
                 media_number(pts, "pts_time"),
                 media_number(dts, "dts_time"),
                 media_number(duration, "duration_time", default=0.0),
             )
+    if expected is None or total != expected or (not total and interval == "%"):
+        raise DubError(
+            f"视频包扫描不完整。轨道 {stream}，读取 {total}，报告 {expected if expected is not None else '缺失'}。",
+            kind="media",
+        )
 
 
 def _video_clock(path, track, container, start):

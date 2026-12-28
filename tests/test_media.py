@@ -587,6 +587,31 @@ class Media(unittest.TestCase):
 
 
 class MediaIntegrity(unittest.TestCase):
+    def test_packet_scan_requires_a_complete_count_and_valid_clock_rows(self):
+        from io import BytesIO
+        from contextlib import nullcontext
+        from lecturedub_zh.common import video_packets
+
+        def packets(stdout):
+            with patch("lecturedub_zh.common._stream", return_value=nullcontext(BytesIO(stdout))):
+                return list(video_packets(Path("sample.ts")))
+
+        row = b"packet,0.04,N/A,0.04,K__,MPEGTS Stream ID,224\r\n"
+        discard = b"packet,-0.04,-0.08,0.04,_D_\n"
+        for broken in (
+            b"",
+            row,
+            row + b"stream,0,2\n",
+            b"packet,0,1\nstream,0,1\n",
+            row + b"stream,0,1\n" + row,
+            row + b"stream,0,N/A\n",
+        ):
+            with self.subTest(stdout=broken), self.assertRaises(DubError):
+                packets(broken)
+        self.assertEqual(
+            packets(discard + row + b"program,stream,0,2\nstream,0,2\n"), [(0.04, None, 0.04)]
+        )
+
     def test_two_audio_tracks_are_independent(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "short-second-track.mp4"
         ff(
