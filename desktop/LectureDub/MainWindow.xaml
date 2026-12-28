@@ -1,6 +1,5 @@
 <Window x:Class="LectureDub.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:LectureDub"
-        xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
         Title="LectureDub ZH" Width="1540" Height="968" MinWidth="820" MinHeight="500"
         Style="{StaticResource WindowStyle}" WindowStartupLocation="CenterScreen" AllowDrop="True"
         Loaded="OnLoaded" Closing="OnClosing" Closed="OnClosed" SizeChanged="OnSizeChanged"
@@ -255,7 +254,7 @@
                                             <TextBlock Text="从头播放原片"/>
                                         </StackPanel>
                                     </Button>
-                                    <vlc:VideoView x:Name="Video" Focusable="False" AutomationProperties.Name="课程画面"/>
+                                    <Grid x:Name="Video" Focusable="False" AutomationProperties.Name="课程画面"/>
                                 </Grid>
                                 <Grid Grid.Row="1" x:Name="LiveCaptions" Visibility="Collapsed" Margin="20,6" PreviewMouseWheel="ZoomReading">
                                     <Grid.RowDefinitions><RowDefinition x:Name="ChineseLane"/><RowDefinition x:Name="EnglishLane"/></Grid.RowDefinitions>

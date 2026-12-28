@@ -2,6 +2,8 @@ using LibVLCSharp.Shared;
 using LibVLCSharp.WPF;
 using System.Diagnostics;
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using MediaPlayer = LibVLCSharp.Shared.MediaPlayer;
 
@@ -10,9 +12,11 @@ namespace LectureDub;
 /// <summary>Only the dispatcher touches the player. Never re-enter VLC from native callbacks.</summary>
 internal sealed class Playback : IDisposable
 {
-    private readonly VideoView surface;
+    private readonly Grid viewport;
     private readonly LibVLC vlc;
-    private readonly MediaPlayer player;
+    private VideoView active;
+    private VideoView? idle;
+    private MediaPlayer Player => active.MediaPlayer!;
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly Stopwatch clock = new();
     private string? file;
@@ -44,30 +48,67 @@ internal sealed class Playback : IDisposable
     public event Action<bool>? PlayingChanged;
     public event Action<string, int>? StillRequested;
 
-    public Playback(VideoView view, int initialVolume)
+    public Playback(Grid host, int initialVolume)
     {
         Core.Initialize();
         vlc = new LibVLC("--no-video-title-show", "--no-sub-autodetect-file", "--no-snapshot-preview",
             "--no-metadata-network-access", "--no-osd", "--vout=direct3d11");
-        player = new MediaPlayer(vlc) { EnableHardwareDecoding = true, EnableKeyInput = false, EnableMouseInput = false };
-        surface = view;
-        surface.MediaPlayer = player;
+        viewport = host;
+        try { active = CreateView(); }
+        catch { vlc.Dispose(); throw; }
         volume = Math.Clamp(initialVolume, 0, 100);
         timer.Tick += Tick;
     }
 
+    private VideoView CreateView()
+    {
+        var view = new VideoView { Focusable = false };
+        try
+        {
+            view.MediaPlayer = new MediaPlayer(vlc)
+            {
+                EnableHardwareDecoding = true, EnableKeyInput = false, EnableMouseInput = false
+            };
+            viewport.Children.Add(view);
+            view.UpdateLayout();
+            return view;
+        }
+        catch { Release(view); throw; }
+    }
+
+    private void Release(VideoView view)
+    {
+        var native = view.MediaPlayer;
+        view.MediaPlayer = null;
+        native?.Dispose();
+        viewport.Children.Remove(view);
+        view.Dispose();
+    }
+
     public void Show(string path, int ms, int duration, long videoShiftUs, int? hold = null)
     {
-        if (file == path && player.State is not VLCState.Ended and not VLCState.Error)
+        if (file == path && Player.State is not VLCState.Ended and not VLCState.Error)
         {
             Seek(ms, hold);
             return;
         }
-        Close();
         if (!Workspace.IsLocal(path) || !File.Exists(path))
         {
-            Failed?.Invoke("媒体文件不可用，请核对原片位置或重新生成。");
+            Error("媒体文件不可用，请核对原片位置或重新生成。");
             return;
+        }
+        timer.Stop();
+        SetPlaying(false);
+        if (file != null && file != path)
+        {
+            // Detach the input and its file handle, retaining only the output resources.
+            // Each output needs its own HWND or an inactive picture can cover the live one.
+            var next = idle ?? CreateView();
+            Player.Media = null;
+            active.Visibility = Visibility.Hidden;
+            idle = active;
+            active = next;
+            active.Visibility = Visibility.Visible;
         }
         file = path;
         length = duration;
@@ -82,7 +123,7 @@ internal sealed class Playback : IDisposable
         frameMs = 0;
         clock.Restart();
         Seek(ms, hold);
-        if (!player.Play(media)) Error("视频打开失败，请检查本地解码器和文件。");
+        if (!Player.Play(media)) Error("视频打开失败，请检查本地解码器和文件。");
         else timer.Start();
     }
 
@@ -95,7 +136,16 @@ internal sealed class Playback : IDisposable
     public void Close()
     {
         timer.Stop();
-        if (file != null) player.Stop();
+        if (file != null)
+        {
+            Player.Stop();
+            Player.Media = null;
+        }
+        if (idle != null)
+        {
+            Release(idle);
+            idle = null;
+        }
         file = null;
         loading = seekPending = false;
         range = null;
@@ -106,7 +156,7 @@ internal sealed class Playback : IDisposable
 
     public void Seek(int ms, int? hold = null)
     {
-        if (file != null && !loading && player.State == VLCState.Ended)
+        if (file != null && !loading && Player.State == VLCState.Ended)
         {
             Show(file, ms, length, shift * 1000L, hold);
             return;
@@ -127,7 +177,7 @@ internal sealed class Playback : IDisposable
     {
         if (!seekPending) return;
         seekPending = false;
-        player.Time = lastNative = Math.Max(0, FramePosition - shift);
+        Player.Time = lastNative = Math.Max(0, FramePosition - shift);
         clock.Restart();
     }
 
@@ -135,7 +185,7 @@ internal sealed class Playback : IDisposable
     public void Play(int? from = null, (int End, Cue Last)? until = null, bool repeat = false)
     {
         if (file == null) return;
-        if (player.State == VLCState.Ended && !loading)
+        if (Player.State == VLCState.Ended && !loading)
         {
             Show(file, from ?? Position, length, shift * 1000L);
             if (file == null) return;
@@ -155,7 +205,7 @@ internal sealed class Playback : IDisposable
         if (!loading)
         {
             CommitSeek();
-            player.SetPause(false);
+            Player.SetPause(false);
             clock.Restart();
         }
         timer.Start();
@@ -164,10 +214,10 @@ internal sealed class Playback : IDisposable
 
     public void Pause()
     {
-        if (!loading && file != null && player.State == VLCState.Playing)
+        if (!loading && file != null && Player.State == VLCState.Playing)
         {
-            player.SetPause(true);
-            long native = player.Time;
+            Player.SetPause(true);
+            long native = Player.Time;
             if (!seekPending && native >= 0 && native != lastNative)
                 Position = (int)Math.Clamp(native + shift, 0, length);
         }
@@ -179,13 +229,13 @@ internal sealed class Playback : IDisposable
     public void SetVolume(int value)
     {
         volume = Math.Clamp(value, 0, 100);
-        player.Volume = volume;
+        Player.Volume = volume;
     }
 
     public void SetRate(float speed)
     {
         rate = speed;
-        if (file != null && !loading) player.SetRate(rate);
+        if (file != null && !loading) Player.SetRate(rate);
     }
 
     private void SetPlaying(bool value)
@@ -202,7 +252,7 @@ internal sealed class Playback : IDisposable
         range = null;
         SetPlaying(false);
         timer.Stop();
-        if (player.State != VLCState.Ended) player.SetPause(true);
+        if (Player.State != VLCState.Ended) Player.SetPause(true);
         Position = Math.Min(length, cue.End);
         // The exclusive end belongs to the next cue. Hold an interior picture
         // while retaining the full audio range and exact resume point.
@@ -213,7 +263,7 @@ internal sealed class Playback : IDisposable
 
     private void Tick(object? sender, EventArgs args)
     {
-        var state = player.State;
+        var state = Player.State;
         if (state == VLCState.Error) { Error("当前文件无法预览。请检查片源和播放器。"); return; }
         if (loading)
         {
@@ -222,17 +272,17 @@ internal sealed class Playback : IDisposable
                 Error("视频打开超时，请检查文件是否能正常解码。");
                 return;
             }
-            if (state != VLCState.Paused || player.VoutCount == 0) return;
-            using var media = player.Media;
+            if (state != VLCState.Paused || Player.VoutCount == 0) return;
+            using var media = Player.Media;
             var video = media!.Tracks.FirstOrDefault(t => t.TrackType == TrackType.Video).Data.Video;
             frameMs = video.FrameRateNum > 0 && video.FrameRateDen > 0
                 ? (int)Math.Clamp(Math.Ceiling(1000d * video.FrameRateDen / video.FrameRateNum), 1, 100) : 40;
-            player.Volume = volume;
-            player.SetRate(rate);
+            Player.Volume = volume;
+            Player.SetRate(rate);
             loading = false;
             seekPending = true;
             CommitSeek();
-            if (Playing) player.SetPause(false);
+            if (Playing) Player.SetPause(false);
             else timer.Stop();
             return;
         }
@@ -243,7 +293,7 @@ internal sealed class Playback : IDisposable
             return;
         }
         if (!Playing || state != VLCState.Playing) return;
-        long native = player.Time;
+        long native = Player.Time;
         if (native < 0) return;
         // libVLC publishes media clocks a few times per second. Interpolate only
         // between adjacent updates. A stalled decoder must not advance the cursor.
@@ -262,8 +312,7 @@ internal sealed class Playback : IDisposable
     {
         Close();
         timer.Tick -= Tick;
-        surface.MediaPlayer = null;
-        player.Dispose();
+        Release(active);
         vlc.Dispose();
     }
 }

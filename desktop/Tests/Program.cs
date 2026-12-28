@@ -269,6 +269,10 @@ static partial class Program
         Require(when(), description);
     }
 
+    private static LibVLCSharp.Shared.MediaPlayer? CurrentPlayer(MainWindow win) =>
+        win.Video.Children.OfType<LibVLCSharp.WPF.VideoView>()
+            .SingleOrDefault(view => view.Visibility == Visibility.Visible)?.MediaPlayer;
+
     private static async Task Capture(FrameworkElement page, string output, string name, MainWindow? player = null)
     {
         // Rendering a child alone bypasses text rendering settings on its
@@ -284,7 +288,7 @@ static partial class Program
             // at the cursor and fit it inside the measured viewport.
             using var temp = new TestFolder();
             string file = Path.Combine(temp.Root, name + "-video.png");
-            var media = player.Video.MediaPlayer!;
+            var media = CurrentPlayer(player)!;
             var saved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnSnapshot(object? sender, MediaPlayerSnapshotTakenEventArgs args) => saved.TrySetResult();
             media.SnapshotTaken += OnSnapshot;
@@ -317,6 +321,47 @@ static partial class Program
         Directory.CreateDirectory(output);
         using var stream = File.Create(Path.Combine(output, name + ".png"));
         encoder.Save(stream);
+    }
+
+    private static async Task CheckPlaybackSwitches(MainWindow win, Project project, Document doc)
+    {
+        // Compare equivalent paused states after decoder, still and thread-pool warm-up.
+        const int warmup = 4, switches = 32;
+        var mixed = Path.Combine(project.Output, doc.Stage == "mux" ? "dubbed.mp4" : @".cache\preview.mkv");
+        using var process = Process.GetCurrentProcess();
+        var samples = new List<int>();
+        double anchor = win.SeekBar.Value;
+        var elapsed = Stopwatch.StartNew();
+        for (int i = 0; i < warmup + switches; i++)
+        {
+            bool chinese = i % 2 == 0;
+            (chinese ? win.Dubbed : win.Original).IsChecked = true;
+            var player = CurrentPlayer(win)!;
+            await Wait(() => !win.PreviewLoading.IsVisible && win.PreviewPoster.Source != null &&
+                player.State == VLCState.Paused && player.VoutCount > 0, "paused frame after track switch");
+            using var active = player.Media!;
+            var expected = chinese ? mixed : project.Input;
+            if (!string.Equals(new Uri(active.Mrl).LocalPath, expected, StringComparison.OrdinalIgnoreCase) ||
+                Math.Abs(player.Time + (chinese ? 0 : doc.Media.VideoShiftUs / 1000) - win.SeekBar.Value) > 250 ||
+                chinese && player.AudioTrack != player.AudioTrackDescription.First(t => t.Id >= 0).Id)
+                throw new InvalidOperationException($"Wrong media, clock or audio after switch {i + 1}.");
+            Click(win.PlayButton);
+            await Wait(() => player.State == VLCState.Playing && win.SeekBar.Value >= anchor + 450 &&
+                active.Statistics.DisplayedPictures > 0, "active picture and clock advance after switch");
+            Click(win.PlayButton);
+            win.SeekBar.Value = anchor;
+            if (!chinese && i + 1 >= warmup)
+            {
+                process.Refresh();
+                samples.Add(process.HandleCount);
+            }
+        }
+        using var released = File.Open(mixed, FileMode.Open, FileAccess.Read, FileShare.None);
+        Require(win.Video.Children.Count <= 2, "at most one display surface per preview source");
+        Console.WriteLine($"switches_ms {elapsed.ElapsedMilliseconds} handles {string.Join(',', samples)}");
+        // Even one retained handle per switch would grow without bound in a long session.
+        int growth = samples.TakeLast(3).Order().ElementAt(1) - samples.Take(3).Order().ElementAt(1);
+        Require(growth < switches, "repeated playback switches release outputs and file handles");
     }
 
     private static async Task TestReview(Workspace store, string install, string job, string output)
@@ -387,7 +432,7 @@ static partial class Program
         Require(Palette.IsLight, "appearance survives a workspace restart");
         int index = Math.Min(8, doc.Lines.Length - 1);
         win.Lines.SelectedIndex = index;
-        var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Playback not initialized.");
+        var player = CurrentPlayer(win) ?? throw new InvalidOperationException("Playback not initialized.");
         var cue = doc.Lines[index];
         string? lastState = null;
         await Wait(() =>
@@ -423,6 +468,7 @@ static partial class Program
         long position = player.Time;
         Console.WriteLine($"Switching from {position} ms, cursor {win.PlayTime.Text}");
         win.Original.IsChecked = true;
+        player = CurrentPlayer(win)!;
         lastState = null;
         await Wait(() =>
         {
@@ -431,10 +477,11 @@ static partial class Program
             if (win.PlayerInfo.Text.Length != 0) throw new InvalidOperationException(win.PlayerInfo.Text);
             return player.State == VLCState.Paused && Math.Abs(player.Time - position) < 550 && player.VoutCount > 0;
         }, "original and Mandarin preview share a timebase");
+        await CheckPlaybackSwitches(win, project, doc);
         double small = win.Screen.ActualWidth;
         win.ExpandButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         win.UpdateLayout();
-        Require(win.Screen.ActualWidth > small * 1.5 && win.Video.MediaPlayer == player &&
+        Require(win.Screen.ActualWidth > small * 1.5 && CurrentPlayer(win) == player &&
             win.LiveChinese.Text == cue.Chinese && win.LiveEnglish.Text == cue.English,
             "expanded original keeps the decoder and shows both working captions");
         win.PlayButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -471,6 +518,7 @@ static partial class Program
         await Wait(() => player.State == VLCState.Playing && player.Time > doc.Lines[1].Start + 260, "source playback");
         await Capture(win, output, "compact", win);
         win.Close();
+        Require(win.Video.Children.Count == 0, "window close detaches all native video hosts");
         Require(store.GetDraft(project)?.Cues[1].Text == doc.Lines[1].Chinese + "。", "draft retained without touching real SRT");
         var reopen = new MainWindow(store, engine) { ShowActivated = false, Width = 1230, Height = 820 };
         reopen.Show();

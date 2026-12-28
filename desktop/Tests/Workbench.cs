@@ -144,7 +144,7 @@ static partial class Program
         Record("checking_at_editor", !win.EngineButton.IsEnabled);
         Require(win.Chinese.IsEnabled && (win.EngineButton.IsEnabled ||
             !win.ImportButton.IsEnabled && !win.GenerateButton.IsEnabled), "no inference while the engine is being checked");
-        var player = win.Video.MediaPlayer ?? throw new InvalidOperationException("Missing player");
+        var player = CurrentPlayer(win) ?? throw new InvalidOperationException("Missing player");
         await Wait(() => player.State == VLCState.Paused && player.VoutCount > 0, "source decoder ready");
         Record("startup_to_video_ms", timer.ElapsedMilliseconds);
         await Wait(() => win.EngineButton.IsEnabled, "independent engine check settled");
@@ -267,7 +267,7 @@ static partial class Program
         Click(win.AppearanceButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(Palette.IsLight && win.Frame.Background != background && win.PlayTime.Text == previousTime &&
-            win.Lines.SelectedIndex == selectedIndex && win.Video.MediaPlayer == player,
+            win.Lines.SelectedIndex == selectedIndex && CurrentPlayer(win) == player,
             "appearance change keeps the current frame and selection");
         await Picture("light");
         async Task ChooseSize(int size)

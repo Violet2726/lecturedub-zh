@@ -104,7 +104,7 @@ static partial class Program
         Click(win.UndoLine);
         await Wait(() => win.ExportButton.IsEnabled && win.Chinese.Text == entryText, "verified project restored after lookup");
         Click(win.PlayButton);
-        await Wait(() => win.Video.MediaPlayer?.State == LibVLCSharp.Shared.VLCState.Playing, "library playback");
+        await Wait(() => CurrentPlayer(win)?.State == LibVLCSharp.Shared.VLCState.Playing, "library playback");
         await Capture(win, output, "library-tasks", win);
         Click(win.LibraryButton);
         Task import = win.AddFiles([path]);
@@ -146,13 +146,13 @@ static partial class Program
         Require(p.Output != completed.Output && p.Options.NoSeparate && p.Options.English != null && p.Options.Chinese != null
             && !Directory.Exists(p.Output) && p.State == "ready", "import only does not start inference");
 
-        var mediaPlayer = win.Video.MediaPlayer!;
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && mediaPlayer.VoutCount > 0,
+        LibVLCSharp.Shared.MediaPlayer ActivePlayer() => CurrentPlayer(win)!;
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused && ActivePlayer().VoutCount > 0,
             "source preview ready before translation");
         async Task SourcePicture(string name)
         {
             Click(win.PlayButton);
-            await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "preview " + name);
+            await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Playing, "preview " + name);
             await Capture(win, output, name, win);
         }
         Require(!win.EditorPanel.IsVisible && !win.TranscriptHeader.IsVisible &&
@@ -160,7 +160,7 @@ static partial class Program
         await Wait(() => win.StartPreview.IsVisible, "first-frame action available on imported material");
         int previewTime = media.Duration / 3;
         win.SeekBar.Value = previewTime;
-        await Wait(() => Math.Abs(mediaPlayer.Time - Math.Max(0, previewTime - media.VideoShiftUs / 1000)) < 200,
+        await Wait(() => Math.Abs(ActivePlayer().Time - Math.Max(0, previewTime - media.VideoShiftUs / 1000)) < 200,
             "scrub before the first transcript");
         Require(!win.StartPreview.IsVisible, "the start action is not shown at an interior seek");
         await SourcePicture("ready");
@@ -340,39 +340,39 @@ static partial class Program
         Require(win.ToTime.Text == Format.Clock(audition.End, true) && win.ExportButton.IsEnabled &&
             !win.SaveButton.IsEnabled && win.ProjectStatus.Text == "成片就绪", "undoing timing restores the verified edition");
         Click(win.PlayDub);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Playing &&
             win.SeekBar.Value > audition.Start + 300, "audition started");
         Require(win.PlayDub.Background == win.FindResource("Selection") && win.PlaySource.Background != win.PlayDub.Background,
             "the active listening control identifies the take");
         Click(win.PlayButton);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "audition paused");
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused, "audition paused");
         Require(win.PlayDub.Background == win.PlaySource.Background, "listening feedback clears on pause");
         Click(win.PlayButton);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "audition resumed");
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused || win.SeekBar.Value > stop + 200,
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Playing, "audition resumed");
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused || win.SeekBar.Value > stop + 200,
             "reached the end of the audition");
-        Console.WriteLine($"Audition end {stop} ms, cursor {win.SeekBar.Value} ms, decoder {mediaPlayer.Time} ms");
-        Require(mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && win.SeekBar.Value == stop,
+        Console.WriteLine($"Audition end {stop} ms, cursor {win.SeekBar.Value} ms, decoder {ActivePlayer().Time} ms");
+        Require(ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused && win.SeekBar.Value == stop,
             "resuming a sentence preserves the stop point");
         await Wait(() => !win.Video.IsVisible && !win.PreviewLoading.IsVisible &&
             win.PreviewInfo.Text == $"句尾 #{audition.Index:000}" && win.Chinese.Text == audition.Chinese,
             "audition holds the last picture of the reviewed cue");
         Click(win.LoopButton);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing &&
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Playing &&
             win.SeekBar.Value >= audition.Start + 660 && win.SeekBar.Value < stop, "repeat inside the sentence");
         await Wait(() => win.SeekBar.Value >= audition.Start && win.SeekBar.Value < audition.Start + 480,
             "repeat returns to the same start");
         Click(win.LoopButton);
         Click(win.PlayButton);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "repeat can be stopped");
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused, "repeat can be stopped");
         win.Lines.SelectedIndex = original.Lines.Length - 1;
         win.Lines.SelectedIndex = 1;
         Click(win.PlayDub);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Playing, "play after rapid selection");
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Playing, "play after rapid selection");
         await Task.Delay(400);
         Require(win.Video.IsVisible && win.PreviewPoster.Source == null, "late still cannot cover live video");
         Click(win.PlayButton);
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused, "paused before delivery");
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused, "paused before delivery");
 
         _ = win.Dispatcher.InvokeAsync(() => Click(win.ExportButton));
         var cancel = await Panel("导出成片");
@@ -459,7 +459,7 @@ static partial class Program
             win.ExportButton.IsEnabled, "missing source offers relink without discarding verified output");
         catalogEntry.Input = path;
         win.Dubbed.IsChecked = true;
-        await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && mediaPlayer.VoutCount > 0,
+        await Wait(() => ActivePlayer().State == LibVLCSharp.Shared.VLCState.Paused && ActivePlayer().VoutCount > 0,
             "verified video still previews after a missing source");
         // Use a private substitute with the same length and timestamp. The saved project
         // still points to the original content identity, even after the editor reopens.

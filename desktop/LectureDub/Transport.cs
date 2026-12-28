@@ -190,6 +190,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
+            playback?.Close();
             Video.Visibility = Visibility.Hidden;
             CancelFrame();
             PreviewLoading.Visibility = Visibility.Collapsed;
