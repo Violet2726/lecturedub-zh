@@ -34,7 +34,7 @@ jobs:
           $props = "AppVersion=$version;Repository=$env:GITHUB_REPOSITORY;Commit=$env:GITHUB_SHA"
           nuget pack desktop/LectureDub.ZH.Windows.nuspec -BasePath . -Properties $props -OutputDirectory dist -NonInteractive
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          nuget install LectureDub.ZH.Windows -Version $version -Source "$PWD\dist" -OutputDirectory $env:RUNNER_TEMP -ExcludeVersion -DirectDownload -NoCache -NonInteractive
+          nuget install LectureDub.ZH.Windows -Version $version -Source "$PWD\dist" -OutputDirectory $env:RUNNER_TEMP -ExcludeVersion -DirectDownload -NoHttpCache -NonInteractive
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tools = "$env:RUNNER_TEMP\LectureDub.ZH.Windows\tools"
           $exe = Join-Path $tools $meta.name
@@ -54,7 +54,7 @@ jobs:
           & "$app\python\python.exe" -s -B -X utf8 -c "import sys, lecturedub_zh.studio as s; assert s.__version__ == sys.argv[1]" $version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Pop-Location
-          & "desktop\Tests\bin\Release\net10.0-windows\win-x64\LectureDub.Tests.exe" --check-player "$app\libvlc\win-x64"
+          & ".\desktop\Tests\bin\Release\net10.0-windows\win-x64\LectureDub.Tests.exe" --check-player "$app\libvlc\win-x64"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64

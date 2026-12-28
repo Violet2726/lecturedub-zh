@@ -13,9 +13,9 @@
     <tags>windows x64 installer dubbing subtitles offline</tags>
   </metadata>
   <files>
-    <file src="LICENSE" target="" />
-    <file src="NOTICE" target="" />
-    <file src="desktop\README.md" target="" />
+    <file src="LICENSE" target="LICENSE" />
+    <file src="NOTICE" target="NOTICE" />
+    <file src="desktop\README.md" target="README.md" />
     <file src="dist\LectureDub-ZH-$AppVersion$-win-x64-Setup.exe" target="tools" />
     <file src="dist\LectureDub-ZH-$AppVersion$-win-x64-Setup.exe.sha256" target="tools" />
     <file src="dist\LectureDub-ZH-$AppVersion$-win-x64-Setup.exe.build.json" target="tools" />
