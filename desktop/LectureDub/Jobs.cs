@@ -243,6 +243,8 @@ public partial class MainWindow
         var p = active;
         var dest = Dialogs.Delivery(this, p, rows);
         if (dest == null) return;
+        if (!workspace.CanStoreJobs(dest.Value.Folder))
+            throw new InvalidDataException("请在程序和运行库之外选择本地交付位置。");
         using var cancel = new CancellationTokenSource();
         deliverySource = cancel;
         CancelDelivery.IsEnabled = true;

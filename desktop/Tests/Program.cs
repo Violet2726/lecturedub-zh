@@ -164,6 +164,11 @@ static partial class Program
         Require(workspace.Load(errors).Single().Id == p.Id && errors.Count == 1 &&
             File.Exists(Path.Combine(workspace.Root, "Library", entry.Id + ".json")), "bad metadata isolated without deleting a job");
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
+        Require(!Workspace.IsLocal(Path.Combine(workspace.Root, "video.mp4:copy")) &&
+            !Workspace.IsLocal("C:relative") && !Workspace.IsLocal("D:\\bad\0"),
+            "ambiguous and alternate stream names stay outside the engine");
+        Require(!workspace.CanStoreJobs(Path.Combine(AppContext.BaseDirectory, "jobs")),
+            "jobs stay outside the installation");
         Require(workspace.CanStoreJobs(workspace.DefaultStorage) && !workspace.CanStoreJobs(workspace.Runtime) &&
             !workspace.CanStoreJobs(Path.Combine(workspace.RuntimeLocation, "jobs")), "jobs stay outside runtime storage");
     }

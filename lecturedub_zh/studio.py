@@ -38,7 +38,7 @@ from .common import (
 from .language import read_overrides, spoken
 from .offline import deny_ip, local_environment
 from .project import attempt_warning, latest, locked
-from .paths import local_path
+from .paths import destination, local_path
 from .review import _draft, _source_timing, checked_report
 from .subtitles import Cue, has_text, overlaps, parse_srt, read_srt, srt
 
@@ -267,7 +267,7 @@ def deliver(job, request):
     require_revision(job, request["revision"])
     if request.get("edition", job.run.name) != job.run.name:
         raise DubError("当前成片已由另一轮生成更新，请重新载入后再导出。", kind="conflict")
-    target = local_path(request["destination"]).resolve()
+    target = destination(request["destination"])
     if target.exists() or target.is_relative_to(job.path):
         raise DubError("请指定任务目录外的新文件夹，已有文件不会被覆盖。", kind="conflict")
     names = ["dubbed.mp4", "zh.srt", "en.srt"]
@@ -488,7 +488,7 @@ def dispatch(request):
         return media
     if op == "run":
         return run(request)
-    folder = local_path(request["output"]).resolve()
+    folder = destination(request["output"])
     with locked(folder):
         job = latest(folder)
         check_source(local_path(request.get("input") or job.source), job.cfg["sha256"])

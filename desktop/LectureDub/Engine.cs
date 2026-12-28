@@ -243,6 +243,8 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
 
     public Task<Document> Run(Project project, IProgress<EngineEvent> progress, CancellationToken token)
     {
+        if (!workspace.CanStoreJobs(project.Output))
+            throw new EngineException("conflict", "任务目录不可用或位于程序或运行库内。请将完整任务移至独立目录再打开。");
         var opts = project.Options;
         string?[] paths = [project.Input,project.Output,opts.English,opts.Chinese,opts.Reference,opts.Glossary];
         if (paths.Any(path => path != null && !Workspace.IsLocal(path)))

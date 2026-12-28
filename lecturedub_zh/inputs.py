@@ -32,7 +32,9 @@ from .common import (
 def track_files(folder: Path) -> list[Path]:
     def children(path):
         return sorted(
-            p for p in path.iterdir() if not p.name.startswith(".") and not p.is_symlink()
+            p
+            for p in path.iterdir()
+            if not p.name.startswith(".") and not p.is_symlink() and not p.is_junction()
         )
 
     direct = children(folder)

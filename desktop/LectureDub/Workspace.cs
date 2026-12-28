@@ -178,8 +178,38 @@ internal sealed class Workspace(string directory)
         }
     }
 
-    public bool CanStoreJobs(string path) =>
-        IsLocal(path) && !Within(Runtime, path) && !Within(RuntimeLocation, path);
+    // Resolve links on existing ancestors too. A new job's leaf does not exist yet.
+    private static string? Target(string path, int hops = 0)
+    {
+        if (hops > 32 || !IsLocal(path)) return null;
+        string full = Path.GetFullPath(path);
+        string parent = Path.GetPathRoot(full)!;
+        foreach (var segment in full[parent.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var item = new DirectoryInfo(Path.Combine(parent, segment));
+            if (item.LinkTarget is not string link)
+                parent = item.FullName;
+            else if (Target(Path.GetFullPath(link, parent), hops + 1) is string resolved)
+                parent = resolved;
+            else return null;
+        }
+        return parent;
+    }
+
+    public bool CanStoreJobs(string path)
+    {
+        try
+        {
+            return Target(path) is string folder && Target(Runtime) is string runtime &&
+                Target(AppContext.BaseDirectory) is string program &&
+                !Within(runtime, folder) && !Within(program, folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     public string DefaultStorage => Path.Combine(Root, "Jobs");
     private string Catalog => Path.Combine(Root, "Library");
     public string Drafts => Path.Combine(Root, "Drafts");
@@ -346,5 +376,6 @@ internal sealed class Workspace(string directory)
 
     public static bool IsLocal(string? path) => !string.IsNullOrWhiteSpace(path) &&
         Path.IsPathFullyQualified(path) && path.Length > 2 && char.IsAsciiLetter(path[0]) &&
-        path[1] == ':' && new DriveInfo(path[..3]).DriveType != DriveType.Network;
+        path[1] == ':' && path.AsSpan(2).IndexOfAny(':', '\0') < 0 &&
+        new DriveInfo(path[..3]).DriveType != DriveType.Network;
 }

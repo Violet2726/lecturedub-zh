@@ -226,6 +226,26 @@ class RuntimeIntegrity(unittest.TestCase):
                         offline.checked_model(value)
                     self.assertEqual(bad.exception.kind, "dependency")
 
+    @unittest.skipUnless(os.name == "nt", "NTFS junctions")
+    def test_storage_alias_cannot_enter_managed_runtime(self):
+        import _winapi
+        from lecturedub_zh import paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            runtime, link = root / "Runtime", root / "link"
+            runtime.mkdir()
+            _winapi.CreateJunction(str(runtime), str(link))
+            try:
+                with patch.object(paths, "ROOT", runtime):
+                    with self.assertRaises(DubError):
+                        paths.destination(link / "packages/my-task")
+                    self.assertEqual(paths.destination(root / "Jobs"), root / "Jobs")
+                    with self.assertRaises(DubError):
+                        paths.local_path(str(root / "file.mp4") + ":alternate")
+            finally:
+                link.rmdir()
+
     @unittest.skipUnless(os.name == "nt", "Windows byte-range locks")
     def test_short_cleanup_gap_and_persistent_byte_lock(self):
         import threading

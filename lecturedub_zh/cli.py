@@ -30,7 +30,7 @@ from .common import (
 )
 from .gpu import Gpu
 from .mt_backend import CUDA_LIBS, present
-from .paths import local_path, explorer_path
+from .paths import destination, explorer_path, local_path
 from .offline import OFFLINE, deny_ip, local_environment, exclusive
 
 LABELS = {
@@ -126,11 +126,7 @@ def finalize_config(args):
         raise DubError("文件内容和导入时不同，请定位原片或另建任务。", kind="source")
     if source_stat != file_identity(src):
         raise DubError("读取时片源已变化，请待写入完成后再处理。", kind="conflict")
-    out = (
-        (args.output or ROOT / "jobs" / (original.stem[:50] + "-" + fingerprint[:8]))
-        .expanduser()
-        .resolve()
-    )
+    out = destination(args.output or ROOT / "jobs" / (original.stem[:50] + "-" + fingerprint[:8]))
     if out.exists() and not out.is_dir():
         raise DubError("输出路径必须是目录。")
     out.mkdir(parents=True, exist_ok=True)
