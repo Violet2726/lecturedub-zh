@@ -344,6 +344,20 @@ with locked(folder):
         with locked(folder):
             self.assertEqual(studio.latest(folder).run, job.run)
 
+    def test_existing_text_without_origin_requires_explicit_import(self):
+        # An interrupted write or a partial restore can predate job.json origins.
+        original = self.job.zh.read_bytes()
+        self.job.en.write_text(srt([Cue(0, 2500, "Changed source.")]))
+        with self.assertRaisesRegex(DubError, "--chinese") as blocked:
+            translate(self.job)
+        self.assertEqual(blocked.exception.kind, "cache")
+        self.assertFalse(self.job.translation.exists())
+        self.assertEqual(self.job.zh.read_bytes(), original)
+        self.job.cfg["chinese"] = [Cue(0, 2500, "你好。").json()]
+        self.assertEqual(translate(self.job)["generated"], 0)
+        self.assertEqual(read(self.job.translation)["imported"], self.job.cfg["chinese"])
+        self.assertEqual(self.job.zh.read_bytes(), original)
+
     def test_missing_origin_cannot_change_ownership_of_working_text(self):
         from lecturedub_zh.project import begin, commit, locked
 

@@ -286,7 +286,7 @@ def begin(config):
             option = "english" if name == ".cache/asr.json" else "chinese"
             if not config.get(option):
                 raise DubError(
-                    f"{name} 的来源记录缺失或损坏，请还原备份或用 --{option} 明确指定原稿。",
+                    f"{name} 的来源记录缺失或损坏。请还原备份，或核对后新建任务并指定字幕（--{option}）。",
                     kind="cache",
                 )
             continue

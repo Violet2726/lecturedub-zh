@@ -1001,21 +1001,15 @@ def translate(job: Job):
     glossary.update(user)
     tag = job.translation
     old = read(tag, {})
-    if not isinstance(old, dict):
-        old = {}
-    if target and tag.exists() and not job.cfg.get("chinese"):
+    if (target or tag.exists()) and not job.cfg.get("chinese"):
         payload = old.get("imported") or old.get("auto")
         if not payload or old.get("digest") != digest(old.get("key"), old.get("en"), payload):
             raise DubError(
-                "译稿来源记录损坏，已保留 zh.srt。请核对原稿后用 --chinese 明确指定中文稿。",
+                "译稿来源记录缺失或损坏。请还原备份，或核对后新建任务并选择中文定稿（--chinese）。",
                 kind="cache",
             )
     sources = [c.json() for c in en]
     supplied = job.cfg.get("chinese") or old.get("imported")
-    # With no trustworthy automatic baseline, existing Chinese belongs to the editor.
-    if not supplied and target and not old.get("auto"):
-        supplied = [c.json() for c in target]
-        print("未找到自动译稿记录，保留 zh.srt 为人工稿。", flush=True)
     if supplied:
         previous = old.get("imported", old.get("auto"))
         target = accept_track(job, job.zh, supplied, previous)
