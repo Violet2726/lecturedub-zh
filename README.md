@@ -6,6 +6,10 @@
 
 ## Windows 桌面工作站
 
+[**下载 Windows x64 安装包**](https://github.com/Violet2726/lecturedub-zh/releases/latest) · [部署包与校验](desktop/README.md#下载与校验) · [GitHub Packages](https://github.com/users/Violet2726/packages?repo_name=lecturedub-zh)
+
+普通用户在发布页下载文件名以 `-win-x64-Setup.exe` 结尾的安装程序。工作站可独立安装，模型和 CUDA 推理依赖在首次使用时单独准备。生成需要兼容的 NVIDIA 显卡和驱动。
+
 在 Windows 11 x64 上安装 LectureDub ZH，首次打开时点 **准备引擎** 导入离线资源。拖入视频后可直接生成，也可先校对译稿。工作站以 C# / .NET 10 WPF 实现，使用本机 Windows CUDA 进程。安装包内含播放器和解释器，无需 WSL 或常驻服务器。
 
 - **阅读与校对**　左边预览画面和波形，右边对照双语稿。F8 收起修订区，F2 编辑当前句。Ctrl+F 查术语，F4 去下一处待复核，Ctrl+Enter 核对并继续。用稿件旁的 **Aa** 选择字号和排版，右下角切换深浅外观。

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>LectureDub.ZH.Windows</id>
+    <version>$AppVersion$</version>
+    <title>LectureDub ZH · Windows x64</title>
+    <authors>LectureDub-ZH contributors</authors>
+    <license type="file">LICENSE</license>
+    <readme>README.md</readme>
+    <projectUrl>https://github.com/$Repository$</projectUrl>
+    <repository type="git" url="https://github.com/$Repository$" commit="$Commit$" />
+    <description>英文课程本地中文配音与双语校对工作站。Windows x64 安装器、SHA-256 与构建清单位于 tools 目录。请运行安装器，首次使用时在应用内准备模型。还原此包不会自动运行程序。</description>
+    <tags>windows x64 installer dubbing subtitles offline</tags>
+  </metadata>
+  <files>
+    <file src="LICENSE" target="" />
+    <file src="NOTICE" target="" />
+    <file src="desktop\README.md" target="" />
+    <file src="dist\LectureDub-ZH-$AppVersion$-win-x64-Setup.exe" target="tools" />
+    <file src="dist\LectureDub-ZH-$AppVersion$-win-x64-Setup.exe.sha256" target="tools" />
+    <file src="dist\LectureDub-ZH-$AppVersion$-win-x64-Setup.exe.build.json" target="tools" />
+  </files>
+</package>

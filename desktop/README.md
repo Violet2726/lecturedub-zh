@@ -2,9 +2,27 @@
 
 将单人英文讲解转成普通话配音视频。双语校对、预听和导出均在本机完成。只处理有权使用的片源、字幕和声音，交付时请标明中文配音由 AI 合成。
 
-## 安装和升级
+## 下载与校验
 
-本地构建包附带 `.sha256` 和 `.build.json`。后者记录安装包与应用程序集摘要、构建工具和源码输入，可在 PowerShell 中用 `Get-FileHash -Algorithm SHA256 .\LectureDub-ZH-0.13.0-win-x64-Setup.exe` 比对文件摘要。此构建没有 Authenticode 代码签名，摘要用于核对文件完整性。请确认安装包来源。
+从 [GitHub Releases](https://github.com/Violet2726/lecturedub-zh/releases/latest) 下载 `-win-x64-Setup.exe` 及同一版本的 `.exe.sha256`。无需 GitHub 账号。发布页另附 `.exe.build.json`，记录安装程序、应用程序集、工具和源码输入的摘要。不要混用不同构建的校验文件。
+
+在下载目录用 PowerShell 检查完整性。已安装 GitHub CLI 的用户还可用第二组命令核对 [GitHub 构建来源证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。安装器没有 Authenticode 签名，Windows 可能显示未知发布者。
+
+```powershell
+$exe = '.\LectureDub-ZH-0.13.0-win-x64-Setup.exe'
+$expected = ((Get-Content -Raw "$exe.sha256") -split '\s+')[0]
+if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $expected) { throw '文件校验失败' }
+
+gh attestation verify $exe --repo Violet2726/lecturedub-zh --source-ref refs/heads/main --signer-workflow Violet2726/lecturedub-zh/.github/workflows/release.yml
+```
+
+**批量部署**　[GitHub Packages](https://github.com/users/Violet2726/packages?repo_name=lecturedub-zh) 的 `LectureDub.ZH.Windows` 将同一安装程序及两个校验文件放在 `tools` 目录。还原包不会运行安装程序。已配置 [GitHub NuGet 凭据](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) 的部署机可运行下列命令。离线环境也可从发布页下载 `.nupkg`，将 `-Source` 改为本地包目录。
+
+```powershell
+nuget install LectureDub.ZH.Windows -Version 0.13.0 -Source https://nuget.pkg.github.com/Violet2726/index.json -OutputDirectory .\packages -NonInteractive
+```
+
+## 安装和升级
 
 1. 退出正在运行的工作站，运行 `LectureDub-ZH-0.13.0-win-x64-Setup.exe`，从开始菜单打开 **LectureDub ZH**。已在 Windows 11 x64 上验证。按当前用户安装，内含 .NET 10、WPF、LibVLC、Python 3.12 和引擎代码，无需 WSL、系统 Python 或管理员权限。
 2. **首次使用** 时点 **准备引擎 → 导入离线资源**，选择同时包含 `models`、`windows`、`wheelhouse` 和 `.tools/fonts` 的父目录。只在需要下载时点 **联网准备**。下载及展开建议在系统盘预留 30 GB，另为视频任务留足空间。生成依赖本机 NVIDIA CUDA 和可用的显卡驱动。
@@ -110,4 +128,4 @@ dotnet run --project desktop/Tests -c Release --no-restore -- --workflow "安装
 
 界面内嵌 [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) 的三档原始静态字重，按 SIL OFL 1.1 分发，见安装目录 `Fonts/Inter-OFL.txt`。工作站排版的中文优先使用本机 Noto Sans SC，其次为微软雅黑。Windows 排版使用当前用户的消息字体。两种排版的时间码都使用 Cascadia Mono 或 Consolas。列表和译文编辑框使用常规字重，双语阅读行高按对应字号的 1.5 倍向上取整。无需手动安装界面字体。成片字幕使用单独的渲染资源。
 
-播放器采用 [LibVLCSharp 3.10.2](https://www.nuget.org/packages/LibVLCSharp.WPF/3.10.2) 和 [VideoLAN.LibVLC.Windows 3.0.24](https://www.nuget.org/packages/VideoLAN.LibVLC.Windows/3.0.24)，按 LGPL-2.1-or-later 动态加载，许可见 LGPL-2.1.txt。相关源代码见 [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp)、[VLC](https://code.videolan.org/videolan/vlc) 和 [打包脚本](https://code.videolan.org/videolan/libvlc-nuget)。.NET 与 Python 随附各自许可。推理组件和模型见 MODELS.md。对外分发前须另行审阅适用许可、对应源码提供义务和代码签名。
+播放器采用 [LibVLCSharp 3.10.2](https://www.nuget.org/packages/LibVLCSharp.WPF/3.10.2) 和 [VideoLAN.LibVLC.Windows 3.0.24](https://www.nuget.org/packages/VideoLAN.LibVLC.Windows/3.0.24)，按 LGPL-2.1-or-later 动态加载，许可见 LGPL-2.1.txt。可替换为接口兼容的动态库。涉及的源代码见 [LibVLCSharp 3.10.2](https://github.com/videolan/libvlcsharp/tree/3082c09ca955131c705fc4767fde03e9c4a14999)、[VLC 3.0.24](https://download.videolan.org/pub/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz) 和 [打包脚本](https://code.videolan.org/videolan/libvlc-nuget)。.NET 与 Python 随附各自许可。推理组件和模型见 MODELS.md。对外分发前须另行审阅适用许可、对应源码提供义务和代码签名。

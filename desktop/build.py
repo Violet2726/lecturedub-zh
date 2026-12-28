@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -208,10 +209,25 @@ def removals(payload, path):
         emit(payload, "$Tree")
 
 
+def check_distribution(payload):
+    # A portable PDB and the PE debug directory can both reveal the build account.
+    if any(payload.rglob("*.pdb")):
+        raise RuntimeError("Unexpected debug symbols in release payload.")
+    paths = {str(ROOT), str(Path.home()), str(payload)}
+    for name in ("LectureDub.dll", "LectureDub.exe"):
+        data = (payload / name).read_bytes().lower()
+        for path in paths:
+            for value in (path, path.replace("\\", "/")):
+                if any(value.encode(codec).lower() in data for codec in ("utf-8", "utf-16le")):
+                    raise RuntimeError(f"Local build path in {name}")
+
+
 def build(output, cache):
     if sys.platform != "win32":
         raise SystemExit("Run on x64 Windows with .NET 10 SDK and Python 3.12 or later.")
     os.chdir(ROOT)
+    if ElementTree.parse(PROJECT).findtext("./PropertyGroup/Version") != __version__:
+        raise RuntimeError("The engine and desktop release versions must match.")
     sources = inputs()
     sdk = subprocess.check_output(["dotnet", "--version"], text=True).strip()
     assets = [a for a in ASSETS if a["group"] == "windows-build"]
@@ -221,7 +237,18 @@ def build(output, cache):
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as folder:
         stage = Path(folder)
         payload = stage / "payload"
-        run("dotnet", "publish", PROJECT, "--no-restore", "-c", "Release", "-o", payload)
+        run(
+            "dotnet",
+            "publish",
+            PROJECT,
+            "--no-restore",
+            "-c",
+            "Release",
+            "-p:DebugType=none",
+            "-p:DebugSymbols=false",
+            "-o",
+            payload,
+        )
         engine(payload)
         for file in tools:
             if file.name.startswith("cpython-"):
@@ -250,6 +277,7 @@ def build(output, cache):
             "--check-player",
             payload / "libvlc/win-x64",
         )
+        check_distribution(payload)
         remove = stage / "remove.nsh"
         removals(payload, remove)
         name = f"LectureDub-ZH-{__version__}-win-x64-Setup.exe"

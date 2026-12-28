@@ -12,6 +12,24 @@ from lecturedub_zh.common import DubError
 
 
 class Installer(unittest.TestCase):
+    def test_distribution_excludes_debug_symbols_and_build_paths(self):
+        from desktop.build import check_distribution
+
+        with tempfile.TemporaryDirectory() as folder:
+            payload = Path(folder).resolve()
+            dll, pdb = payload / "LectureDub.dll", payload / "LectureDub.pdb"
+            (payload / "LectureDub.exe").write_bytes(b"launcher")
+            dll.write_bytes(b"application")
+            check_distribution(payload)
+            pdb.write_bytes(b"symbols")
+            with self.assertRaisesRegex(RuntimeError, "symbols"):
+                check_distribution(payload)
+            pdb.unlink()
+            for codec in ("utf-8", "utf-16le"):
+                dll.write_bytes(str(pdb).upper().encode(codec))
+                with self.assertRaisesRegex(RuntimeError, "build path"):
+                    check_distribution(payload)
+
     def test_lock_integrity(self):
         paths = set()
         for item in assets.ASSETS:

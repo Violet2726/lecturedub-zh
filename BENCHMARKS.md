@@ -2,6 +2,8 @@
 
 ## Windows 0.13.0 与工程审计（2026-12-28）
 
+下列实机记录和文件摘要对应本机验收构建。GitHub Releases 另在干净的 Windows 运行器上构建，去除调试符号和本地路径。下载时请按同页发布的 SHA-256 与构建来源证明进行核验。
+
 发行源码 [b3b2fad](https://github.com/Violet2726/lecturedub-zh/tree/b3b2fad)，基线 [b283d68](https://github.com/Violet2726/lecturedub-zh/tree/b283d68)。[工程审计](AUDIT.md)列出问题、证据和风险。Windows 11 26300、i5-12500H、16 GB、RTX 3050 Laptop 4 GB、125% 缩放。自包含 WPF、.NET SDK 10.0.405、LibVLC 3.0.24、随包 CPython 3.12.16。短片交错对照共用 D 盘推理环境。长片试验使用从同一离线资源独立安装的隔离副本。所有工作目录、导出和故障注入相互隔离。
 
 ### 短片全自动对照

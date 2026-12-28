@@ -4,5 +4,9 @@ Copyright 2026 LectureDub-ZH contributors
 LectureDub-ZH source code is available under the Apache License, Version 2.0.
 The Windows interface includes unmodified Inter fonts under SIL OFL 1.1.
 See desktop/LectureDub/Fonts/Inter-OFL.txt (installed as Fonts/Inter-OFL.txt).
+The Windows installer also distributes unmodified, dynamically loaded
+VideoLAN LibVLC and LibVLCSharp under LGPL-2.1-or-later. See LGPL-2.1.txt
+and Windows.md for notices and the corresponding source. The installed
+.NET and CPython runtimes carry their own license and notice files.
 No model weights, reference voices, subtitle fonts, media files, FFmpeg builds
 or CUDA runtimes are included in the source release. See MODELS.md.
