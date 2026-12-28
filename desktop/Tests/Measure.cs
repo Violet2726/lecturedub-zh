@@ -47,7 +47,7 @@ internal sealed class Measure : IProgress<EngineEvent>
             cues[index - 1] = original with { Text=request.ReplaceEnglish ?? request.Text ?? original.Text,
                 End=original.End + (request.ShiftEndMs ?? 0) };
             var next = request.Spoken == null ? await engine.Save(project,doc.Revision,track,cues) :
-                await engine.Request<Document>(new {op="spoken",project.Input,project.Output,doc.Revision,index,request.Spoken});
+                await engine.SaveSpoken(project, doc.Revision, index, request.Spoken);
             if (next.Stage=="mux" || next.Revision==doc.Revision) throw new InvalidDataException("Edited revision not marked stale.");
             Console.WriteLine($"Edited {track} {index}, stale media blocked");
         }
@@ -62,7 +62,7 @@ internal sealed class Measure : IProgress<EngineEvent>
             Console.WriteLine(JsonSerializer.Serialize(summary,Format.Json));
             if (request.Delivery != null)
             {
-                await engine.Request<JsonElement>(new {op="deliver", project.Input,project.Output,result.Revision,result.Edition, destination=request.Delivery, voice=true});
+                await engine.Deliver(project, result, request.Delivery, true);
                 Console.WriteLine("Verified delivery completed");
             }
         }

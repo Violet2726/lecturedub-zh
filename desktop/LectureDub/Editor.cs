@@ -842,15 +842,7 @@ public partial class MainWindow
         var reading = Dialogs.Reading(this, current.Original);
         if (reading == null || reading == current.Original.Spoken) return;
         active.Position = ReviewPosition;
-        var doc = await engine.Request<Document>(new
-        {
-            op = "spoken",
-            active.Input,
-            active.Output,
-            document.Revision,
-            current.Index,
-            spoken = reading
-        });
+        var doc = await engine.SaveSpoken(active, document.Revision, current.Index, reading);
         active.State = active.Edition(doc);
         active.Error = active.ErrorKind = null;
         Warn(null);

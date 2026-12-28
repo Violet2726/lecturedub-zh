@@ -431,6 +431,7 @@ def execute(args):
                 print(f"在 Windows 资源管理器打开 {windows}")
         if config["stop_after"] in (None, "translate", "align"):
             print(f"校对 {folder / 'review.html'}")
+        return job.run.name
 
 
 def main():

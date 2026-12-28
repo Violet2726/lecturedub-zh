@@ -12,6 +12,8 @@ internal static class Format
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
+    public static bool IsDigest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+
     public static string Clock(long ms, bool fraction = false)
     {
         ms = Math.Max(ms, 0);
@@ -46,7 +48,8 @@ internal static class Format
 internal sealed record MediaInfo(int Duration, int Width, int Height, string Codec,
     int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1, string? SourceSha256 = null)
 {
-    [JsonIgnore] public bool Valid => Duration > 0 && Width > 0 && Height > 0 && !string.IsNullOrWhiteSpace(Codec);
+    [JsonIgnore] public bool Valid => Duration > 0 && Width > 0 && Height > 0 &&
+        !string.IsNullOrWhiteSpace(Codec) && (SourceSha256 == null || Format.IsDigest(SourceSha256));
 }
 
 internal sealed record Cue(int Start, int End, string Text);
@@ -66,9 +69,10 @@ internal sealed record Document(string Revision, string Stage, MediaInfo Media, 
     // These invariants are required by binary-search navigation, source editing and draft binding.
     internal bool IsValid()
     {
-        if (Media is not { Valid: true } || string.IsNullOrEmpty(Revision) || string.IsNullOrEmpty(Edition) ||
+        if (Media is not { Valid: true, SourceSha256: not null } || !Format.IsDigest(Revision) || string.IsNullOrEmpty(Edition) ||
             Stage is not ("source" or "edited" or "translate" or "align" or "mux") || Options == null ||
-            Lines == null || English == null || Stages == null || Stages.Any(s => s == null) ||
+            Lines == null || English == null || Stages == null ||
+            Stages.Any(s => s == null || string.IsNullOrEmpty(s.Stage) || s.Seconds < 0) ||
             Waveform is { Length: > 96 * 1024 } || (Stage != "source" && Lines.Length == 0)) return false;
         int end = 0;
         foreach (var cue in English)
@@ -83,7 +87,7 @@ internal sealed record Document(string Revision, string Stage, MediaInfo Media, 
             var line = Lines[i];
             if (line == null || line.Index != i + 1 || line.Start < end || line.End <= line.Start ||
                 line.End > Media.Duration || string.IsNullOrWhiteSpace(line.Chinese) ||
-                string.IsNullOrEmpty(line.Identity) || line.English == null || line.Spoken == null ||
+                !Format.IsDigest(line.Identity) || line.English == null || line.Spoken == null ||
                 line.Qc == null || line.Notes == null || line.TranslationChecks == null ||
                 line.TranslationChecks.Any(e => e == null) || line.Sources == null ||
                 line.Sources.Any(n => (uint)n >= (uint)English.Length)) return false;
@@ -101,6 +105,18 @@ internal sealed record Document(string Revision, string Stage, MediaInfo Media, 
 internal sealed record Options(
     string? English = null, string? Chinese = null, string? Reference = null, string? Glossary = null,
     bool NoSeparate = false, bool KeepOriginal = false, string Subtitles = "bilingual", double BgDb = -4);
+
+internal sealed record Delivery(string Version, string Edition, string Revision, bool AiDub,
+    Dictionary<string, string> Sha256)
+{
+    public bool Matches(Document doc, bool voice)
+    {
+        string[] files = voice ? ["dubbed.mp4", "en.srt", "zh.srt", "mandarin.wav"] :
+            ["dubbed.mp4", "en.srt", "zh.srt"];
+        return AiDub && !string.IsNullOrEmpty(Version) && Edition == doc.Edition && Revision == doc.Revision &&
+            Sha256?.Count == files.Length && files.All(name => Sha256.TryGetValue(name, out var hash) && Format.IsDigest(hash));
+    }
+}
 
 internal sealed record EngineEvent(int Protocol, string Event, string? Stage, string? Device, string? Label, string? Summary,
     int Current, int Total, double? PeakMib, string? Kind, string? Message, JsonElement Data);

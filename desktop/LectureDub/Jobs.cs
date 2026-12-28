@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Text.Json;
 using System.Windows;
 using Microsoft.Win32;
 
@@ -243,8 +242,6 @@ public partial class MainWindow
         var p = active;
         var dest = Dialogs.Delivery(this, p, rows);
         if (dest == null) return;
-        if (!workspace.CanStoreJobs(dest.Value.Folder))
-            throw new InvalidDataException("请在程序和运行库之外选择本地交付位置。");
         using var cancel = new CancellationTokenSource();
         deliverySource = cancel;
         CancelDelivery.IsEnabled = true;
@@ -259,16 +256,7 @@ public partial class MainWindow
         });
         try
         {
-            await engine.Request<JsonElement>(new
-            {
-                op = "deliver",
-                p.Input,
-                p.Output,
-                document.Edition,
-                document.Revision,
-                destination = dest.Value.Folder,
-                voice = dest.Value.Voice
-            }, progress, cancel.Token);
+            await engine.Deliver(p, document, dest.Value.Folder, dest.Value.Voice, progress, cancel.Token);
         }
         finally
         {

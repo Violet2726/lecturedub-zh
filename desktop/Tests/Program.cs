@@ -201,6 +201,26 @@ static partial class Program
         Require(project.HasAudio(doc) && !project.HasAudio(doc with { Revision = "old" }) &&
             !project.HasAudio(doc with { Options = new Options(KeepOriginal: true) }),
             "attempt status is independent of a verified edition, revision and settings");
+        project.Media = project.Media with { SourceSha256 = null };
+        project.Confirm(doc);
+        Require(project.Media.SourceSha256 == fingerprint, "a verified open binds an existing catalog record");
+        try
+        {
+            project.Confirm(doc with { Media = doc.Media with { SourceSha256 = new string('0', 64) } });
+            throw new InvalidOperationException("cross-source reply accepted");
+        }
+        catch (EngineException ex) { Require(ex.Kind == "source", "cross-source document rejected"); }
+
+        var files = new Dictionary<string, string> { ["dubbed.mp4"] = fingerprint,
+            ["en.srt"] = fingerprint, ["zh.srt"] = fingerprint };
+        var receipt = new Delivery("1", doc.Edition, doc.Revision, true, files);
+        Require(receipt.Matches(doc, false) && !receipt.Matches(doc, true) &&
+            !receipt.Matches(doc with { Edition = "other" }, false) &&
+            !receipt.Matches(doc with { Revision = "other" }, false), "delivery binds the requested files and edition");
+        files["mandarin.wav"] = fingerprint;
+        Require(receipt.Matches(doc, true), "complete delivery with the requested voice");
+        files["zh.srt"] = "bad";
+        Require(!receipt.Matches(doc, true), "invalid export checksum never confirms delivery");
         project.State = "running";
         Require(!project.HasAudio(doc), "generation closes old audio before a switch");
     }
@@ -223,6 +243,8 @@ static partial class Program
         Invalid(() => new EngineReply<Health>().Accept(result));
         Invalid(() => new EngineReply<Document>().Accept(result));
         Invalid(() => new EngineReply<MediaInfo>().Accept(result));
+        Invalid(() => new EngineReply<MediaInfo>().Accept(
+            """{"protocol":1,"event":"result","data":{"duration":200,"width":640,"height":360,"codec":"h264"}}"""));
         Invalid(() => new EngineReply<JsonElement>().Finish(0, "", default));
         Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":2,"event":"started"}"""));
         Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":1,"event":"progress","current":11,"total":10}"""));

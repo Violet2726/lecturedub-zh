@@ -202,6 +202,25 @@ static partial class Program
             "imported transcript follows the raw preview position");
         Require(win.EditorPanel.IsVisible && win.TranscriptHeader.IsVisible && win.WavePanel.IsVisible,
             "review panels return when the transcript is usable");
+        // Block one cache read in the newly imported test job. A failed worker
+        // must not make the editor adopt its uncommitted run or lose the draft.
+        var verified = await engine.Open(p);
+        string extracted = Path.Combine(p.Output, ".cache", "source.flac");
+        using (File.Open(extracted, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            RunDraft();
+            await Wait(() => p.State == "failed" && win.GenerateButton.IsEnabled, "failed extraction can be retried");
+            var after = await engine.Open(p);
+            Require(after.Stage == "translate" && after.Edition == verified.Edition &&
+                after.Revision == verified.Revision && p.ErrorKind == "permission" && !p.NeedsRecovery &&
+                win.Lines.Items.Count == timeline.Length, "failed regeneration leaves verified manuscript editable");
+        }
+        RunDraft();
+        await Wait(() => p.State == "translate" && win.Projects.IsEnabled, "resume after releasing the cache");
+        var resumed = await engine.Open(p);
+        Require(resumed.Edition != verified.Edition && resumed.Revision == verified.Revision &&
+            resumed.Warning == "" && p.Error == null, "only a successful retry advances the edition");
+
         win.Lines.SelectedIndex = 0;
         string metadata = Path.Combine(store.Root, "Library", p.Id + ".json");
         using (File.OpenRead(metadata))

@@ -37,7 +37,8 @@ internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
             case "result" when ev.Data.ValueKind == JsonValueKind.Object:
                 result = ev.Data.Deserialize<T>(Format.Json);
                 if (result == null || result is Document doc && !doc.IsValid() ||
-                    result is MediaInfo { Valid: false } || result is Health h &&
+                    result is MediaInfo { Valid: false } or MediaInfo { SourceSha256: null } ||
+                    result is Health h &&
                     (h.Missing == null || h.Models == null || h.Device == null || string.IsNullOrEmpty(h.Version)))
                     throw new EngineException("protocol", "引擎返回的数据不完整，已停止载入。");
                 received = true;
@@ -227,21 +228,29 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             return image;
         }, token);
 
-    public async Task<Document> Open(Project project)
+    public async Task<Document> Open(Project project) =>
+        project.Confirm(await Request<Document>(new { op = "open", project.Input, project.Output }));
+
+    public async Task<Document> Save(Project project, string revision, string track, Cue[] cues) =>
+        project.Confirm(await Request<Document>(new { op = "save", project.Input, project.Output, revision, track, cues }));
+
+    public async Task<Document> SaveSpoken(Project project, string revision, int index, string spoken) =>
+        project.Confirm(await Request<Document>(new { op = "spoken", project.Input, project.Output, revision, index, spoken }));
+
+    public async Task Deliver(Project project, Document doc, string destination, bool voice,
+        IProgress<EngineEvent>? progress = null, CancellationToken token = default)
     {
-        var doc = await Request<Document>(new { op = "open", project.Input, project.Output });
-        if (project.Media.SourceSha256 is string id && id != doc.Media.SourceSha256)
-            throw new EngineException("source", "任务库和工作稿指向不同的原片。");
-        if (project.Media.Duration != doc.Media.Duration || project.Media.Width != doc.Media.Width ||
-            project.Media.Height != doc.Media.Height)
-            throw new EngineException("cache", "任务库和工作稿的时长或画幅不一致，请检查任务目录。");
-        return doc;
+        if (!workspace.CanStoreJobs(destination))
+            throw new EngineException("conflict", "请在程序和运行库之外选择本地交付位置。");
+        var receipt = await Request<Delivery>(new
+        {
+            op = "deliver", project.Input, project.Output, doc.Edition, doc.Revision, destination, voice
+        }, progress, token);
+        if (!receipt.Matches(doc, voice))
+            throw new EngineException("protocol", "交付回执与请求的版本或文件清单不符。请检查目标目录。");
     }
 
-    public Task<Document> Save(Project project, string revision, string track, Cue[] cues) =>
-        Request<Document>(new { op = "save", project.Input, project.Output, revision, track, cues });
-
-    public Task<Document> Run(Project project, IProgress<EngineEvent> progress, CancellationToken token)
+    public async Task<Document> Run(Project project, IProgress<EngineEvent> progress, CancellationToken token)
     {
         if (!workspace.CanStoreJobs(project.Output))
             throw new EngineException("conflict", "任务目录不可用或位于程序或运行库内。请将完整任务移至独立目录再打开。");
@@ -249,7 +258,13 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         string?[] paths = [project.Input,project.Output,opts.English,opts.Chinese,opts.Reference,opts.Glossary];
         if (paths.Any(path => path != null && !Workspace.IsLocal(path)))
             throw new EngineException("input","任务的素材和参考文件必须在本机磁盘上。");
-        return Request<Document>(new { op = "run", project.Input, project.Output, project.Options, project.Stop, project.Media.SourceSha256 }, progress, token);
+        var doc = await Request<Document>(new
+        {
+            op = "run", project.Input, project.Output, project.Options, project.Stop, project.Media.SourceSha256
+        }, progress, token);
+        if (doc.Stage != (project.Stop ?? "mux") || doc.Options != opts)
+            throw new EngineException("conflict", "生成结果与所选阶段或设置不符。请重新载入。");
+        return project.Confirm(doc);
     }
 }
 

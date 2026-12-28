@@ -183,8 +183,9 @@ class Studio(unittest.TestCase):
     def test_export_publishes_only_verified_files_and_respects_existing_folder(self):
         target = self.root / "首次交付"
         args = dict(voice=True, revision=self.doc["revision"], destination=str(target))
-        self.do("deliver", **args)
+        receipt = self.do("deliver", **args)
         manifest = read(target / "delivery.json")
+        self.assertEqual(receipt, manifest)
         self.assertEqual(manifest["edition"], self.doc["edition"])
         self.assertEqual(manifest["revision"], self.doc["revision"])
         self.assertEqual(
@@ -262,6 +263,18 @@ class Studio(unittest.TestCase):
         report["lines"][0]["notes"] = ["属于另一轮生成"]
         write(job.path / "review.json", dict(report, digest=digest(report)))
         self.assertEqual(self.do("open")["stage"], "edited")
+
+    def test_run_cannot_claim_another_edition_or_a_changed_working_copy(self):
+        request = dict(op="run", input=str(self.job.source), output=str(self.job.path))
+        with patch.object(studio.cli, "execute", return_value=self.job.run.name):
+            self.assertEqual(studio.run(request)["stage"], "mux")
+            with self.assertRaises(DubError):
+                studio.run({**request, "stop": "translate"})
+            self.job.zh.write_text(srt([Cue(0, 2400, "其他窗口的修订。")]))
+            with self.assertRaises(DubError):
+                studio.run(request)
+        with patch.object(studio.cli, "execute", return_value="other"), self.assertRaises(DubError):
+            studio.run(request)
 
     def test_updated_edition_rejects_an_export_of_the_same_text(self):
         target = self.root / "same-script"

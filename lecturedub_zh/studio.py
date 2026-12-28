@@ -304,22 +304,19 @@ def deliver(job, request):
             if sha(dest) != report["files"].get(name):
                 raise DubError(f"复制校验失败，{source.name} 已改变。", kind="conflict")
             hashes[dest.name] = report["files"][name]
-        write(
-            staging / "delivery.json",
-            dict(
-                version=__version__,
-                edition=job.run.name,
-                revision=request["revision"],
-                ai_dub=True,
-                sha256=hashes,
-            ),
-            durable=True,
+        receipt = dict(
+            version=__version__,
+            edition=job.run.name,
+            revision=request["revision"],
+            ai_dub=True,
+            sha256=hashes,
         )
+        write(staging / "delivery.json", receipt, durable=True)
         require_revision(job, request["revision"])
         if target.exists() or target.is_symlink():
             raise DubError("交付目录刚被占用，请更换名称。", kind="conflict")
         staging.rename(target)
-    return dict(files=list(hashes))
+    return receipt
 
 
 def run(request):
@@ -336,8 +333,11 @@ def run(request):
     parsed = cli.parser().parse_args(args)
     parsed.studio_options = options
     parsed.source_sha256 = request.get("source_sha256")
-    cli.execute(parsed)
-    return dispatch(dict(op="open", input=request["input"], output=request["output"]))
+    edition = cli.execute(parsed)
+    doc = dispatch(dict(op="open", input=request["input"], output=request["output"]))
+    if doc["edition"] != edition or doc["stage"] != (request.get("stop") or "mux"):
+        raise DubError("生成后工作稿或成片已变化，请重新载入核对。", kind="conflict")
+    return doc
 
 
 def health(verify):

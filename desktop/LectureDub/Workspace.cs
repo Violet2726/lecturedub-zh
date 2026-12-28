@@ -27,7 +27,7 @@ internal sealed class Project : Observable
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public required string Input { get; set; }
     public required string Output { get; init; }
-    public required MediaInfo Media { get; init; }
+    public required MediaInfo Media { get; set; }
     public Options Options { get; set; } = new();
     public string? Stop { get; set; }
     public DateTime LastOpened { get; set; } = DateTime.Now;
@@ -123,6 +123,17 @@ internal sealed class Project : Observable
         {
             return null;
         }
+    }
+
+    // A verified open also binds a catalog entry that predates source fingerprints.
+    public Document Confirm(Document doc)
+    {
+        if (doc.Media.SourceSha256 == null || Media.SourceSha256 is string id && id != doc.Media.SourceSha256)
+            throw new EngineException("source", "任务库和工作稿指向不同的原片。");
+        if (Media.Duration != doc.Media.Duration || Media.Width != doc.Media.Width || Media.Height != doc.Media.Height)
+            throw new EngineException("cache", "任务库和工作稿的时长或画幅不一致，请检查任务目录。");
+        if (Media.SourceSha256 == null) Media = Media with { SourceSha256 = doc.Media.SourceSha256 };
+        return doc;
     }
 
     // Preview and delivery are valid only for the rendering options used for this edition.
