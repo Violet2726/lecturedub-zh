@@ -28,6 +28,7 @@ def run(*args):
 
 ENGINE_FILES = (
     "lecturedub_zh/*.py",
+    "lecturedub_zh/pyguard/sitecustomize.py",
     "lecturedub_zh/*.json",
     "lecturedub_zh/*.js",
     "lecturedub_zh/*.html",

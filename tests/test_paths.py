@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 import unittest
@@ -29,7 +30,12 @@ class LocalPaths(unittest.TestCase):
             code = root / "app/engine"
             code.mkdir(parents=True)
             alias = root / "alias"
-            alias.symlink_to(runtime, target_is_directory=True)
+            if os.name == "nt":
+                import _winapi
+
+                _winapi.CreateJunction(str(runtime), str(alias))
+            else:
+                alias.symlink_to(runtime, target_is_directory=True)
             with patch.object(paths, "ROOT", runtime), patch.object(paths, "CODE", code):
                 for path in (alias / "packages/output", runtime / "work", code.parent / "nested"):
                     with self.subTest(path=path), self.assertRaises(DubError):
@@ -45,7 +51,12 @@ class LocalPaths(unittest.TestCase):
     @patch("lecturedub_zh.paths.command", return_value="/mnt/c/Videos/A & B.mp4\n".encode())
     def test_windows(self, call, _):
         value = r"C:\Videos\A & B.mp4"
-        self.assertEqual(local_path(value), Path("/mnt/c/Videos/A & B.mp4"))
+        if os.name == "nt":
+            self.assertEqual(local_path(value), Path(value))
+            call.assert_not_called()
+        with patch("lecturedub_zh.paths.os") as host:
+            host.name = "posix"
+            self.assertEqual(local_path(value), Path("/mnt/c/Videos/A & B.mp4"))
         call.assert_called_once_with(["wslpath", "-u", value])
 
     @unittest.skipUnless(shutil.which("wslpath"), "only in WSL")

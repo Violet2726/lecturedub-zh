@@ -180,10 +180,24 @@ def _audit(event, args):
         raise PermissionError("本地推理禁止网络访问。")
 
 
+_guarded = False
+
+
 def deny_ip():
-    """Linux inherits seccomp. Windows installs the Python hook in every interpreter."""
+    """Linux inherits seccomp. Ordinary Windows Python children inherit our private startup hook."""
+    global _guarded
     if os.name == "nt":
-        sys.addaudithook(_audit)
+        if not _guarded:
+            site = CODE / "lecturedub_zh/pyguard"
+            if not (site / "sitecustomize.py").is_file():
+                raise DubError("缺少离线启动文件，请重新安装工作站。", kind="dependency")
+            sys.addaudithook(_audit)
+            # This interpreter's child environment only. Keep other applications
+            # and the separate resource installer outside the inference policy.
+            paths = [str(site), str(CODE), *os.environ.get("PYTHONPATH", "").split(os.pathsep)]
+            os.environ["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(filter(None, paths)))
+            os.environ["LECTUREDUB_ZH_OFFLINE"] = "1"
+            _guarded = True
         verify_offline()
         return
     try:

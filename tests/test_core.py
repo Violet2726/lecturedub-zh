@@ -246,6 +246,26 @@ class Reuse(unittest.TestCase):
             self.assertEqual(read_srt(self.job.zh, 10000)[1].end, 5800)
             self.assertEqual(read_srt(self.job.zh, 10000)[2].text, "Four.译文")
 
+    def test_offline_grandchild_without_project_imports(self):
+        # A third-party helper can start another ordinary interpreter. This test
+        # never opens a connection, even if the policy is missing.
+        probe = """
+import socket
+for kind in (socket.AF_INET, socket.AF_INET6):
+    try:
+        s = socket.socket(kind, socket.SOCK_STREAM)
+    except PermissionError:
+        continue
+    s.close()
+    raise RuntimeError("unguarded socket")
+"""
+        child = f"import sys,subprocess;subprocess.check_call([sys.executable,'-s','-c',{probe!r}])"
+        parent = (
+            "from lecturedub_zh.offline import deny_ip;deny_ip();import sys,subprocess;"
+            f"subprocess.check_call([sys.executable,'-s','-c',{child!r}])"
+        )
+        subprocess.run([sys.executable, "-c", parent], cwd=ROOT, check=True, timeout=20)
+
     def test_offline_inheritance(self):
         code = (
             "from lecturedub_zh.offline import deny_ip; deny_ip(); import subprocess,sys; "

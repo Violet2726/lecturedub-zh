@@ -73,6 +73,18 @@ def unpack(source, dest, files):
                 shutil.copyfileobj(reader, writer, 1 << 20)
 
 
+def install_ffmpeg(archive, tools):
+    unpack(
+        archive,
+        tools,
+        lambda p: Path(*p.parts[1:])
+        if p.name == "LICENSE.txt"
+        or p.parent.name == "bin"
+        and (p.suffix == ".dll" or p.name in ("ffmpeg.exe", "ffprobe.exe"))
+        else None,
+    )
+
+
 def install_tools(package, stage):
     tools = stage / ".tools"
     bindings = stage / "packages/llama_cpp"
@@ -93,15 +105,7 @@ def install_tools(package, stage):
             continue
         archive = package / entry["path"]
         if archive.name.startswith("ffmpeg-"):
-            unpack(
-                archive,
-                tools,
-                lambda p: Path(*p.parts[1:])
-                if p.name == "LICENSE.txt"
-                or p.parent.name == "bin"
-                and (p.suffix == ".dll" or p.name in ("ffmpeg.exe", "ffprobe.exe"))
-                else None,
-            )
+            install_ffmpeg(archive, tools)
         elif archive.name.startswith("audio-"):
             unpack(
                 archive,

@@ -116,7 +116,7 @@ class FailureReporting(unittest.TestCase):
         ):
             with self.subTest(exc=exc):
                 self.assertEqual(failure_kind(exc), expected)
-        for code in (2, 3, 127, -signal.SIGKILL, -signal.SIGSEGV):
+        for code in (2, 3, 127, -getattr(signal, "SIGKILL", 9), -signal.SIGSEGV, 0xC0000005):
             worker = Mock(return_value=code)
             self.assertEqual(run_device("cuda", True, worker), code)
             worker.assert_called_once_with("cuda")

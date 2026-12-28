@@ -209,6 +209,8 @@ class WindowsRelease(unittest.TestCase):
         metadata = inputs()
         for name in (
             "lecturedub_zh/project.py",
+            "lecturedub_zh/pyguard/sitecustomize.py",
+            "lecturedub_zh/windows-native.json",
             "requirements.lock",
             "desktop/Tests/packages.lock.json",
             "global.json",

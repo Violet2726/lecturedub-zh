@@ -1,7 +1,6 @@
 """Offline contrast tests for the actual translator, separate from speech recognition."""
 
 import argparse
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh.common import ROOT, DubError
 from lecturedub_zh.mt_backend import CUDA_LIBS, Translator
-from lecturedub_zh.offline import deny_ip, local_environment
+from lecturedub_zh.offline import deny_ip, exclusive, local_environment
 from lecturedub_zh.semantics import audit
 from lecturedub_zh.translate import _source_text
 
@@ -350,16 +349,16 @@ def main():
     args = parser.parse_args()
     local_environment()
     # The dynamic loader reads LD_LIBRARY_PATH at process startup.
-    if args.device == "cuda" and str(CUDA_LIBS) not in os.environ["LD_LIBRARY_PATH"].split(":"):
+    if (
+        os.name != "nt"
+        and args.device == "cuda"
+        and str(CUDA_LIBS) not in os.environ["LD_LIBRARY_PATH"].split(":")
+    ):
         os.environ["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + os.environ["LD_LIBRARY_PATH"]
         os.execv(sys.executable, [sys.executable, *sys.argv])
     deny_ip()
     os.environ["LECTUREDUB_ZH_MT_DEVICE"] = args.device
-    with (ROOT / "work/dub.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise DubError("另一任务正在使用本项目，请等它结束。") from exc
+    with exclusive(ROOT / "work/dub.lock"):
         start = time.monotonic()
         model = Translator()
         result = dict(
