@@ -155,6 +155,13 @@ class Bilingual(unittest.TestCase):
                 self.assertEqual(_screen_text(job), bands)
                 self.assertEqual(_screen_text(job), bands)
                 self.assertEqual(scan.call_count, 2)
+            from lecturedub_zh.common import read, write
+
+            path = job.cache / "screen.json"
+            write(path, {**read(path), "frames": [["damaged"]]})
+            with patch("lecturedub_zh.captions._scan", return_value=bands) as rebuild:
+                self.assertEqual(_screen_text(job), bands)
+                rebuild.assert_called_once()
 
     def test_position_stays_stable_and_manual_choice_wins(self):
         layout = Layout(16 / 9)

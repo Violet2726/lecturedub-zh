@@ -40,7 +40,9 @@ class _Backend(ct.Structure):
 def _library():
     """Bind only symbols present in the headers of the pinned build."""
     from .gpu import load_cuda
+    from .offline import checked_model
 
+    checked_model(MODEL)
     load_cuda()
     lib = ct.CDLL(str(LIBRARY))
 

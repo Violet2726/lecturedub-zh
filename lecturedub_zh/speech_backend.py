@@ -28,9 +28,10 @@ def model():
 
         load_cuda()
     from faster_whisper import WhisperModel
+    from .offline import checked_model
 
     return WhisperModel(
-        str(MODELS / "whisper"),
+        str(checked_model(MODELS / "whisper")),
         device=device(),
         compute_type="int8_float16" if device() == "cuda" else "int8",
         cpu_threads=THREADS,

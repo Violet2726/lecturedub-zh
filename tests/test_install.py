@@ -1,6 +1,7 @@
 """Installation checks use a tiny synthetic file and no network."""
 
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -192,3 +193,61 @@ class WindowsRelease(unittest.TestCase):
         actual = packages("LectureDub")
         self.assertTrue(actual)
         self.assertEqual(actual, packages("Tests"))
+
+
+class RuntimeIntegrity(unittest.TestCase):
+    def test_model_is_verified_before_native_load_even_on_equal_length_damage(self):
+        from lecturedub_zh import offline
+        from lecturedub_zh.common import write
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root / "models/speech/model.bin"
+            path.parent.mkdir(parents=True)
+            data = b"exact"
+            path.write_bytes(data)
+            write(
+                root / "assets.lock.json",
+                [
+                    dict(
+                        path="models/speech/model.bin",
+                        group="models",
+                        size=len(data),
+                        sha256=hashlib.sha256(data).hexdigest(),
+                    )
+                ],
+            )
+            with patch.object(offline, "CODE", root), patch.object(offline, "ROOT", root):
+                self.assertEqual(offline.checked_model(path), path)
+                self.assertEqual(offline.checked_model(path.parent), path.parent)
+                path.write_bytes(b"wrong")
+                for value in (path, path.parent, root / "outside"):
+                    with self.subTest(value=value), self.assertRaises(DubError) as bad:
+                        offline.checked_model(value)
+                    self.assertEqual(bad.exception.kind, "dependency")
+
+    @unittest.skipUnless(os.name == "nt", "Windows byte-range locks")
+    def test_short_cleanup_gap_and_persistent_byte_lock(self):
+        import threading
+        import time
+        from lecturedub_zh.offline import exclusive
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.lock"
+            held = threading.Event()
+
+            def transient():
+                with exclusive(path):
+                    held.set()
+                    time.sleep(0.12)
+
+            worker = threading.Thread(target=transient)
+            worker.start()
+            try:
+                self.assertTrue(held.wait(5))
+                with exclusive(path):
+                    with self.assertRaises(DubError) as blocked, exclusive(path):
+                        self.fail("exclusive lock was stolen")
+                    self.assertEqual(blocked.exception.kind, "busy")
+            finally:
+                worker.join()

@@ -360,3 +360,36 @@ class SubtitleTiming(unittest.TestCase):
                 self.assertEqual(bool(result["timing"]), not signal)
                 if not signal:
                     self.assertIsNone(result["timing"][0]["after_ms"])
+
+
+class ReferenceSource(unittest.TestCase):
+    def test_replaced_reference_cannot_poison_the_voice_cache(self):
+        from lecturedub_zh.reference import reference
+        from lecturedub_zh.common import Job, DubError
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(
+                dict(
+                    input="video",
+                    output=tmp,
+                    run=tmp,
+                    media=dict(duration=4000),
+                    reference=str(Path(tmp) / "ref.wav"),
+                )
+            )
+            src = Path(job.cfg["reference"])
+            src.write_bytes(b"first")
+
+            def decode(*_):
+                src.write_bytes(b"other")
+                return np.ones(16000, dtype="float32")
+
+            with (
+                patch("lecturedub_zh.reference.reference_samples", side_effect=decode),
+                self.assertRaises(DubError) as failure,
+            ):
+                reference(job)
+            self.assertEqual(failure.exception.kind, "conflict")
+            self.assertFalse(job.reference.exists())
+            self.assertFalse((job.cache / "reference.json").exists())

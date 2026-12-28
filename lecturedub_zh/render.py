@@ -218,7 +218,8 @@ def _line(job, item, next_start):
     folder = job.cache_dir("aligned")
     out, tag = folder / (key + ".wav"), folder / (key + ".json")
     prev = read(tag, {})
-    if prev.get("key") == key and valid(out, prev.get("audio")):
+    checksum = prev.pop("digest", None)
+    if prev.get("key") == key and checksum == digest(prev) and valid(out, prev.get("audio")):
         return out, prev, False
     raw, rate = sf.read(wav(job, item), dtype="float32")
     if rate != SR or raw.ndim != 1:
@@ -240,7 +241,7 @@ def _line(job, item, next_start):
         speed=ratio,
         audio=record(out),
     )
-    write(tag, info)
+    write(tag, dict(info, digest=digest(info)))
     return out, info, True
 
 

@@ -18,6 +18,7 @@ from .common import (
     valid,
     write,
 )
+from .offline import checked_model
 
 RATE = 44100
 BLOCK = 45 * RATE
@@ -109,7 +110,8 @@ def _blocks(job, source, key):
             stem = path / f"{n:05d}.flac"
             tag = stem.with_suffix(".json")
             old = read(tag, {})
-            if old.get("key") != key or not valid(stem, old.get("data")):
+            block_key = digest(key, start, end, a, b)
+            if old.get("key") != block_key or not valid(stem, old.get("data")):
                 if model is None:
                     import torch
                     from demucs.hf import load_safetensors_model
@@ -118,7 +120,8 @@ def _blocks(job, source, key):
                         raise DubError(
                             "当前环境未检测到 CUDA，请检查驱动和 nvidia-smi。", kind="device"
                         )
-                    model = load_safetensors_model(MODELS / "sep" / "955717e8.safetensors").eval()
+                    weights = checked_model(MODELS / "sep" / "955717e8.safetensors")
+                    model = load_safetensors_model(weights).eval()
                     torch.backends.cuda.matmul.allow_tf32 = True
                 import numpy as np
 
@@ -130,7 +133,7 @@ def _blocks(job, source, key):
                 # Independent channels: mono voice and stereo backing.
                 with atomic(stem) as tmp:
                     sf.write(tmp, data, RATE, subtype="PCM_16")
-                write(tag, {"key": key, "data": record(stem)})
+                write(tag, {"key": block_key, "data": record(stem)})
                 new += 1
             chunks.append(stem)
             progress("分离块", n + 1, total)

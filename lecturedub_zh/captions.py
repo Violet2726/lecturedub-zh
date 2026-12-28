@@ -427,14 +427,22 @@ def _screen_text(job):
     path = job.cache / "screen.json"
     key = digest("screen-v2", job.cfg["sha256"])
     old = read(path, {})
-    if old.get("key") == key and isinstance(old.get("frames"), list):
-        return old["frames"]
+    cached = old.get("frames")
+    if isinstance(cached, list) and old.get("digest") == digest(key, cached):
+        return cached
     if job.duration < 1000:
         return []
     for hardware in (True, False):
         frames = _scan(job, hardware)
         if frames:
-            write(path, dict(key=key, frames=frames, decoder="nvdec" if hardware else "cpu"))
+            write(
+                path,
+                dict(
+                    digest=digest(key, frames),
+                    frames=frames,
+                    decoder="nvdec" if hardware else "cpu",
+                ),
+            )
             return frames
     print("未能检测画面文字，本次使用默认字幕位置。", flush=True)
     return []

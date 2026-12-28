@@ -10,7 +10,18 @@ import numpy as np
 import soundfile as sf
 
 from lecturedub_zh import render
-from lecturedub_zh.common import ROOT, DubError, Job, SR, ff, probe, record, source_info, write
+from lecturedub_zh.common import (
+    ROOT,
+    DubError,
+    Job,
+    SR,
+    ff,
+    probe,
+    read,
+    record,
+    source_info,
+    write,
+)
 from lecturedub_zh.render import align, fit, mux, shorten_pauses
 from lecturedub_zh.review import publish_review
 from lecturedub_zh.separate import extract, separate
@@ -20,6 +31,33 @@ from scripts.verify import check_frames, mix_sync, verify, video_hash
 
 
 class Media(unittest.TestCase):
+    def test_relocated_stem_with_its_own_checksum_is_not_a_valid_block(self):
+        from unittest.mock import MagicMock
+        from lecturedub_zh import separate as separation
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(separation, "BLOCK", 1000),
+            patch.object(separation, "PAD", 50),
+            patch.dict("sys.modules", {"torch": MagicMock(), "demucs.hf": MagicMock()}),
+            patch.object(separation, "checked_model"),
+            patch.object(separation, "cuda_stats", return_value={}),
+            patch.object(separation, "_split", side_effect=lambda _, x: (x[:, 0], x)),
+        ):
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=50)))
+            audio = job.cache / "source.flac"
+            sf.write(audio, np.repeat([0.1, -0.2], 2000).reshape(-1, 2), separation.RATE)
+            parts, generated, _ = separation._blocks(job, audio, "source")
+            self.assertEqual(generated, 2)
+            original = [record(p) for p in parts]
+            self.assertNotEqual(*original)
+            for ext in (".flac", ".json"):
+                first, second = (p.with_suffix(ext) for p in parts)
+                second.write_bytes(first.read_bytes())
+            self.assertEqual(separation._blocks(job, audio, "source")[1], 1)
+            self.assertEqual([record(p) for p in parts], original)
+            self.assertEqual(separation._blocks(job, audio, "source")[1], 0)
+
     def test_excess_pause(self):
         t = np.arange(SR, dtype="float32") / SR
         first = 0.15 * np.cos(2 * np.pi * 240 * t)
@@ -423,6 +461,12 @@ class Media(unittest.TestCase):
         self.assertEqual(align(job)["generated"], 2)
         self.assertTrue(align(job)["cached"])
         aligned = next((job.cache / "aligned").glob("*.wav"))
+        details = aligned.with_suffix(".json")
+        info = read(details)
+        info["speed"] = 9.0
+        write(details, info)
+        self.assertEqual(align(job)["generated"], 1)
+        self.assertLess(read(details)["speed"], 4)
         aligned.write_bytes(b"broken")
         self.assertEqual(align(job)["generated"], 1)
         result = mux(job)

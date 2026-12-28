@@ -75,6 +75,7 @@ class Translator:
         from llama_cpp.llama_chat_format import Jinja2ChatFormatter
 
         from .common import THREADS, MODELS
+        from .offline import checked_model
 
         if cuda:
             register_cuda()
@@ -82,7 +83,7 @@ class Translator:
                 raise RuntimeError("当前 llama.cpp 无法使用 CUDA。")
 
         self.model = model = Llama(
-            model_path=str(MODELS / "mt" / "Hy-MT3-1.8B-Q8_0.gguf"),
+            model_path=str(checked_model(MODELS / "mt" / "Hy-MT3-1.8B-Q8_0.gguf")),
             n_ctx=2048,
             n_batch=192,
             n_threads=2 if cuda else THREADS,

@@ -8,8 +8,9 @@ import errno
 import os
 import socket
 import sys
+import time
 
-from .common import ROOT, AUDIO_THREADS, DubError
+from .common import CODE, ROOT, AUDIO_THREADS, DubError, file_identity, read, valid
 
 
 WINDOWS_BINARIES = (
@@ -32,24 +33,63 @@ OFFLINE = (
 )
 
 
+def checked_model(path):
+    """Only hash model inputs when inference really needs to load them."""
+    files = [
+        (ROOT / item["path"], item)
+        for item in read(CODE / "assets.lock.json", [])
+        if item["group"] == "models" and (ROOT / item["path"]).is_relative_to(path)
+    ]
+    if not files:
+        raise DubError("模型不在锁定的资源清单内。", kind="dependency")
+    for file, item in files:
+        try:
+            before = file_identity(file)
+            if (
+                file.resolve().is_relative_to(ROOT)
+                and valid(file, {"bytes": item["size"], "sha256": item["sha256"]})
+                and file_identity(file) == before
+            ):
+                continue
+        except FileNotFoundError:
+            pass
+        raise DubError(f"模型文件与锁定版本不符，请重新准备资源。{file.name}", kind="dependency")
+    return path
+
+
 @contextmanager
 def exclusive(path):
     with path.open("a") as lock:
+        # After forced termination NTFS byte locks can outlive the process.
+        # Bound the grace period, never remove or replace a contended lock file.
+        deadline = time.monotonic() + (1.0 if os.name == "nt" else 0)
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise DubError(
+                        "同一项目正在运行其他操作，请待其结束后再试。", kind="busy"
+                    ) from exc
+                time.sleep(min(remaining, 0.05))
         try:
+            yield lock
+        finally:
             if os.name == "nt":
-                import msvcrt
-
                 lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EDEADLK):
-                raise
-            raise DubError("同一项目正在运行其他操作，请待其结束后再试。", kind="busy") from exc
-        yield lock
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def local_environment():

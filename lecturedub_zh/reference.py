@@ -5,7 +5,19 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .common import Job, DubError, atomic, digest, ff, read, record, sha, valid, write
+from .common import (
+    Job,
+    DubError,
+    atomic,
+    digest,
+    ff,
+    file_identity,
+    read,
+    record,
+    sha,
+    valid,
+    write,
+)
 from .subtitles import Cue
 
 
@@ -136,6 +148,7 @@ def reference(job: Job):
     old = read(tag, {})
     if custom:
         src = Path(custom)
+        before = file_identity(src)
         key = digest("external-16k-soxr", sha(src))
     else:
         src = job.voice
@@ -164,6 +177,10 @@ def reference(job: Job):
     x = reference_samples(src, start, end)
     with atomic(job.reference) as tmp:
         sf.write(tmp, x, RATE, subtype="PCM_16")
+        if custom and (
+            file_identity(src) != before or digest("external-16k-soxr", sha(src)) != key
+        ):
+            raise DubError("提取期间参考音频发生变化，请确认文件后重试。", kind="conflict")
     info = dict(
         key=key,
         file=record(job.reference),
