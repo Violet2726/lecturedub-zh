@@ -24,6 +24,7 @@ from .common import (
     atomic,
     digest,
     failure_kind,
+    file_identity,
     ff,
     notify,
     read,
@@ -34,25 +35,11 @@ from .common import (
     write,
 )
 from .language import read_overrides, spoken
-from .offline import deny_ip, local_environment, exclusive
+from .offline import deny_ip, local_environment
+from .project import latest, locked
 from .paths import local_path
 from .review import _draft, _source_timing, checked_report
 from .subtitles import Cue, has_text, overlaps, parse_srt, read_srt, srt
-
-
-def latest(folder: Path) -> Job:
-    """Only use files under the chosen task, never follow output paths from a run log."""
-    identity = read(folder / "job.json", {})
-    run = max(folder.glob("runs/*/config.json"), default=None)
-    config = read(run, {}) if run else {}
-    if not identity.get("sha256") or config.get("sha256") != identity["sha256"]:
-        raise DubError("未找到完整的任务记录，请重新运行生成。", kind="cache")
-    if run.is_symlink() or run.resolve().parent.parent.parent != folder:
-        raise DubError("任务记录指向了其他目录。", kind="conflict")
-    for name in ("en.srt", "zh.srt", "dubbed.mp4", "edits", ".cache", "runs", "job.json"):
-        if (folder / name).is_symlink():
-            raise DubError(f"工作文件 {name} 不能是链接。", kind="conflict")
-    return Job({**config, "output": str(folder), "run": str(run.parent)})
 
 
 def revision(job: Job):
@@ -122,7 +109,7 @@ def save_spoken(job, request):
 
 
 def commit_edit(job, path, data, before):
-    with atomic(path) as tmp:
+    with atomic(path, durable=True) as tmp:
         tmp.write_bytes(data.encode("utf-8"))
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = job.path / "edits" / f"{stamp}-{path.name}"
@@ -180,9 +167,13 @@ def snapshot(job, *, include_waveform=True):
         if status == "complete" and current:
             try:
                 report = checked_report(job.path)
+                if "keep_original" in job.cfg and "edition" not in report:
+                    from .render import _validate
+
+                    _validate(job.mp4, job)
                 stage = "mux"
             except DubError as exc:
-                warning = str(exc)
+                report, warning = None, str(exc)
         if status == "paused" and current:
             stop = job.cfg.get("stop_after")
             if stop == "translate":
@@ -205,7 +196,7 @@ def snapshot(job, *, include_waveform=True):
             report = _draft(job)
         if source_matches and stage != "mux":
             _source_timing(job, report)
-    origin = read(job.cache / "translation.json", {})
+    origin = read(job.translation, {})
     initial = origin.get("auto") or origin.get("imported") or []
     baseline = {
         (c["start"], c["end"], c["text"])
@@ -235,6 +226,7 @@ def snapshot(job, *, include_waveform=True):
     require_revision(job, token)
     return dict(
         stage=stage,
+        edition=job.run.name,
         warning=warning,
         revision=token,
         media=job.info,
@@ -272,6 +264,8 @@ def snapshot(job, *, include_waveform=True):
 def deliver(job, request):
     """Verify the copy in a private staging directory before publishing a new folder."""
     require_revision(job, request["revision"])
+    if request.get("edition", job.run.name) != job.run.name:
+        raise DubError("当前成片已由另一轮生成更新，请重新载入后再导出。", kind="conflict")
     if read(job.run / "metrics.json", {}).get("status") != "complete":
         raise DubError("本次尚未完成混音，请先生成成片。", kind="conflict")
     target = local_path(request["destination"]).resolve()
@@ -285,6 +279,10 @@ def deliver(job, request):
         raise DubError(f"交付盘可用空间不足，需要至少 {total / 2**20:.1f} MiB。", kind="disk_full")
     notify("stage", label="正在核对成片与工作稿")
     report = checked_report(job.path)
+    if "keep_original" in job.cfg:
+        from .render import _validate
+
+        _validate(job.mp4, job)
     done = 0
     with tempfile.TemporaryDirectory(prefix=".lecturedub-", dir=target.parent) as tmp:
         staging = Path(tmp)
@@ -329,7 +327,7 @@ def run(request):
     parsed = cli.parser().parse_args(args)
     parsed.studio_options = options
     cli.execute(parsed)
-    return snapshot(latest(local_path(request["output"]).resolve()))
+    return dispatch(dict(op="open", input=request["input"], output=request["output"]))
 
 
 def health(verify):
@@ -419,6 +417,16 @@ def health(verify):
     )
 
 
+def check_source(path, expected):
+    try:
+        before = file_identity(path)
+        if path.is_file() and sha(path) == expected and file_identity(path) == before:
+            return
+    except FileNotFoundError:
+        pass
+    raise DubError("找不到原片或文件内容已改变，请重新定位同一份原片。", kind="source")
+
+
 def dispatch(request):
     op = request["op"]
     if op == "health":
@@ -430,8 +438,7 @@ def dispatch(request):
         media = source_info(source)
         if request.get("output"):
             identity = read(local_path(request["output"]) / "job.json", {})
-            if not identity or identity.get("sha256") != sha(source):
-                raise DubError("文件内容与任务记录不符，请选择同一份原片。", kind="conflict")
+            check_source(source, identity.get("sha256"))
         try:
             frame = ff(
                 "-ss",
@@ -460,10 +467,12 @@ def dispatch(request):
         return media
     if op == "run":
         return run(request)
-    job = latest(local_path(request["output"]).resolve())
-    if op == "open":
-        return snapshot(job)
-    with exclusive(job.cache / "edit.lock"):
+    folder = local_path(request["output"]).resolve()
+    with locked(folder):
+        job = latest(folder)
+        check_source(local_path(request.get("input") or job.source), job.cfg["sha256"])
+        if op == "open":
+            return snapshot(job)
         if op in ("save", "spoken"):
             (save if op == "save" else save_spoken)(job, request)
             return snapshot(job, include_waveform=False)

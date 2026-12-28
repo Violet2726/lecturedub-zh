@@ -142,7 +142,7 @@ def reference(job: Job):
         key = digest(
             "select-vocal-16k-soxr-v2",
             read(job.cache / "separate.json")["voice"],
-            read(job.cache / "asr.json")["original"],
+            read(job.asr)["original"],
         )
     if old.get("key") == key and valid(job.reference, old.get("file")):
         return dict(summary="已复用参考音频", cached=True, reference=old)
@@ -151,7 +151,7 @@ def reference(job: Job):
     if custom:
         start, end, text = 0, 9000, ""
     else:
-        cues = [Cue(**x) for x in read(job.cache / "asr.json")["original"]]
+        cues = [Cue(**x) for x in read(job.asr)["original"]]
         start, end, text = _pick(job, cues)
     if job.cfg.get("stop_after") == "translate":
         # A transcript preview needs the speaker's pace, not a WAV. The source

@@ -1,0 +1,309 @@
+"""Project invariants at process, file and media boundaries."""
+
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from lecturedub_zh import cli, studio
+from lecturedub_zh.common import DubError, Job, read, sha, write
+from lecturedub_zh.offline import exclusive
+from lecturedub_zh.subtitles import Cue, srt
+from lecturedub_zh.translate import translate
+
+
+class ProjectIntegrity(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.src = self.root / "movie.mp4"
+        self.src.write_bytes(b"original video")
+        self.folder = self.root / "course"
+        run = self.folder / "runs/20261201"
+        run.mkdir(parents=True)
+        self.media = dict(duration=5000)
+        cfg = dict(
+            input=str(self.src),
+            output=str(self.folder),
+            run=str(run),
+            sha256=sha(self.src),
+            no_separate=True,
+            media=self.media,
+            stop_after="translate",
+            glossary={},
+        )
+        self.job = Job(cfg)
+        write(self.folder / "job.json", cfg)
+        write(run / "config.json", cfg)
+        write(run / "metrics.json", dict(status="paused"))
+        self.job.en.write_text(srt([Cue(0, 2500, "Hello.")]))
+        self.job.zh.write_text(srt([Cue(0, 2500, "你好。")]))
+        write(run / "asr.json", dict(english_sha256=sha(self.job.en)))
+        write(run / "translate.json", dict(chinese_sha256=sha(self.job.zh)))
+
+    def execute(self):
+        args = cli.parser().parse_args([str(self.src), "-o", str(self.folder), "--no-separate"])
+        with (
+            patch.object(cli, "source_info", return_value=self.media),
+            patch.object(cli.signal, "signal"),
+            patch.object(cli, "ROOT", self.root),
+        ):
+            (self.root / "work").mkdir(exist_ok=True)
+            cli.execute(args)
+
+    def test_busy_attempt_cannot_create_a_run_or_change_active_document(self):
+        before = studio.snapshot(studio.latest(self.folder))
+        self.assertEqual(before["stage"], "translate")
+        with exclusive(self.job.cache / "edit.lock"), self.assertRaises(DubError) as blocked:
+            self.execute()
+        self.assertEqual(blocked.exception.kind, "busy")
+        self.assertEqual(studio.snapshot(studio.latest(self.folder)), before)
+        self.assertEqual(list((self.folder / "runs").iterdir()), [self.job.run])
+
+    def test_failed_attempt_cannot_displace_success(self):
+        rejected = self.folder / "runs/20261202"
+        write(rejected / "config.json", {**self.job.cfg, "run": str(rejected)})
+        write(rejected / "metrics.json", dict(status="failed"))
+        self.assertEqual(studio.latest(self.folder).run, self.job.run)
+        self.assertEqual(
+            studio.dispatch(dict(op="open", output=str(self.folder)))["stage"], "translate"
+        )
+
+    def test_replaced_source_rejected_even_at_same_size_and_date(self):
+        stamp = self.src.stat()
+        self.src.write_bytes(b"replaced video")
+        os.utime(self.src, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        with self.assertRaises(DubError) as blocked:
+            studio.dispatch(dict(op="open", output=str(self.folder), input=str(self.src)))
+        self.assertEqual(blocked.exception.kind, "source")
+
+    def test_interrupted_origin_write_never_converts_machine_text_to_import(self):
+        self.job.zh.unlink()
+        tag = self.job.cache / "translation.json"
+        replace = os.replace
+
+        def full(src, dest):
+            if Path(dest) == tag:
+                raise OSError("cannot publish origin")
+            replace(src, dest)
+
+        rows = [Cue(0, 2500, "第一次。")]
+        with (
+            patch("lecturedub_zh.translate._load", return_value=(rows, 1)),
+            patch("os.replace", side_effect=full),
+            self.assertRaises(OSError),
+        ):
+            translate(self.job)
+        self.job.en.write_text(srt([Cue(0, 2500, "Changed.")]))
+        new = [Cue(0, 2500, "第二次。")]
+        with patch("lecturedub_zh.translate._load", return_value=(new, 1)):
+            translate(self.job)
+        self.assertEqual(self.job.zh.read_text(), srt(new))
+        self.assertNotIn("imported", read(tag))
+
+    def prepared(self, number):
+        from lecturedub_zh.project import begin, FILES
+
+        job = begin(
+            {**self.job.cfg, "run": str(self.folder / f"runs/{number}"), "subtitles": "bilingual"}
+        )
+        for name in FILES:
+            (job.work / name).write_bytes(f"new:{name}".encode())
+        write(job.run / "metrics.json", {"status": "paused"})
+        return job
+
+    def test_every_rename_is_recoverable_before_or_after_the_commit(self):
+        from lecturedub_zh.project import FILES, commit, locked
+
+        # Cover both an in-place upgrade and newly introduced outputs.
+        for i, name in enumerate(FILES):
+            if i % 2 and not (self.folder / name).is_file():
+                (self.folder / name).write_bytes(f"previous:{name}".encode())
+
+        def snapshot():
+            return {
+                name: (self.folder / name).read_bytes()
+                for name in FILES
+                if (self.folder / name).exists()
+            }
+
+        previous = snapshot()
+        count = len(previous) + len(FILES) + 1
+        replace = os.replace
+        for cut in range(1, count + 1):
+            with self.subTest(cut=cut):
+                remaining = cut
+
+                def crash(src, dst):
+                    nonlocal remaining
+                    replace(src, dst)
+                    if Path(dst).name == "rollback.json":
+                        return
+                    remaining -= 1
+                    if not remaining:
+                        raise SystemExit("abrupt exit")
+
+                with locked(self.folder):
+                    job = self.prepared(20261202 + cut)
+                    with patch("os.replace", side_effect=crash), self.assertRaises(SystemExit):
+                        commit(job)
+                # Reopening triggers recovery. Repeating it must be harmless.
+                for _ in range(2):
+                    with locked(self.folder):
+                        current = studio.latest(self.folder)
+                        if cut < count:
+                            self.assertEqual(snapshot(), previous)
+                            self.assertEqual(current.run, self.job.run)
+                        else:
+                            self.assertEqual(current.run, job.run)
+                            self.assertEqual(snapshot(), {n: f"new:{n}".encode() for n in FILES})
+                    self.assertFalse(job.work.exists())
+
+    def test_interrupted_recovery_keeps_both_unexpected_edit_and_backup(self):
+        from lecturedub_zh.project import commit, locked
+
+        replace = os.replace
+
+        def crash(src, dst):
+            replace(src, dst)
+            if Path(dst) == self.job.zh:
+                raise KeyboardInterrupt
+
+        original = self.job.zh.read_bytes()
+        with locked(self.folder):
+            job = self.prepared(20261202)
+            with patch("os.replace", side_effect=crash), self.assertRaises(KeyboardInterrupt):
+                commit(job)
+        self.job.zh.write_bytes(b"outside edit")
+        with self.assertRaises(DubError) as blocked, locked(self.folder):
+            self.fail("outside edit must not be overwritten")
+        self.assertEqual(blocked.exception.kind, "conflict")
+        self.assertEqual(self.job.zh.read_bytes(), b"outside edit")
+        self.assertEqual((job.work / "old-zh.srt").read_bytes(), original)
+
+    def test_edit_during_generation_and_nonlocal_pointer_are_rejected(self):
+        from lecturedub_zh.project import commit, locked
+
+        with locked(self.folder):
+            job = self.prepared(20261202)
+            self.job.zh.write_bytes(b"manual")
+            with self.assertRaises(DubError) as blocked:
+                commit(job)
+            self.assertEqual(blocked.exception.kind, "conflict")
+        with locked(self.folder):
+            self.assertEqual(self.job.zh.read_bytes(), b"manual")
+            self.assertEqual(studio.latest(self.folder).run, self.job.run)
+        path = self.folder / "job.json"
+        write(path, {**read(path), "current": "../other"})
+        with self.assertRaises(DubError):
+            studio.latest(self.folder)
+
+    def test_published_run_is_not_ordered_by_wall_clock(self):
+        from lecturedub_zh.project import commit, locked
+
+        with locked(self.folder):
+            job = self.prepared(20251101)
+            commit(job)
+        with locked(self.folder):
+            self.assertEqual(studio.latest(self.folder).run, job.run)
+            write(job.run / "config.json", {**job.cfg, "readings": {"a": "b"}})
+            with self.assertRaises(DubError):
+                studio.latest(self.folder)
+
+    def test_terminated_process_at_switch_recovers_on_next_open(self):
+        import subprocess
+        import sys
+
+        before = self.job.zh.read_bytes()
+        script = """
+import os,sys
+from pathlib import Path
+from lecturedub_zh.common import read,write
+from lecturedub_zh.project import locked, begin, commit
+
+folder = Path(sys.argv[1])
+with locked(folder):
+    cfg=read(folder / 'job.json')
+    job=begin({**cfg, 'run':str(folder/'runs/20261203'),'subtitles':'bilingual'})
+    job.zh.write_bytes(b'replacement')
+    write(job.run/'metrics.json',dict(status='paused',run=job.run.name))
+    real=os.replace
+    def interrupt(src,dst):
+        real(src,dst)
+        if Path(dst)==folder/'zh.srt':
+            os._exit(75)
+    os.replace=interrupt
+    commit(job)
+"""
+        run = subprocess.run([sys.executable, "-c", script, str(self.folder)], timeout=20)
+        self.assertEqual(run.returncode, 75)
+        self.assertNotEqual(self.job.zh.read_bytes(), before)
+        doc = studio.dispatch(dict(op="open", output=str(self.folder)))
+        self.assertEqual(doc["stage"], "translate")
+        self.assertEqual(self.job.zh.read_bytes(), before)
+        self.assertEqual(read(self.folder / "runs/20261203/metrics.json")["status"], "interrupted")
+        self.assertEqual(read(self.folder / "last-run.json")["run"], "20261203")
+        self.assertEqual(studio.latest(self.folder).run.name, "20261201")
+
+    def test_failed_first_configuration_is_resumable(self):
+        from lecturedub_zh.project import begin, locked, commit
+        import errno
+
+        folder = self.root / "new"
+        folder.mkdir()
+        config = {
+            **self.job.cfg,
+            "output": str(folder),
+            "subtitles": "existing",
+            "run": str(folder / "runs/20261202"),
+        }
+        replace = os.replace
+
+        def full(src, dst):
+            if Path(dst).name == "config.json":
+                raise OSError(errno.ENOSPC, "disk full")
+            replace(src, dst)
+
+        with (
+            locked(folder, create=True),
+            patch("os.replace", side_effect=full),
+            self.assertRaises(OSError),
+        ):
+            begin(config)
+        with locked(folder, create=True):
+            job = begin({**config, "run": str(folder / "runs/20261203")})
+            write(job.run / "metrics.json", dict(status="paused"))
+            commit(job)
+        with locked(folder):
+            self.assertEqual(studio.latest(folder).run, job.run)
+
+    def test_missing_origin_cannot_change_ownership_of_working_text(self):
+        from lecturedub_zh.project import begin, commit, locked
+
+        with locked(self.folder):
+            job = self.prepared(20261202)
+            commit(job)
+        self.job.translation.unlink()
+        with locked(self.folder), self.assertRaisesRegex(DubError, "--chinese"):
+            begin(
+                {**self.job.cfg, "run": str(self.folder / "runs/20261203"), "subtitles": "existing"}
+            )
+        self.assertEqual(self.job.zh.read_bytes(), b"new:zh.srt")
+
+    def test_worker_without_a_fresh_receipt_is_not_a_success(self):
+        from unittest.mock import Mock
+
+        gpu = Mock()
+        gpu.used.return_value = None
+        proc = Mock(returncode=0, pid=12)
+        proc.poll.return_value = 0
+        self.job.lock_fds = ()
+        (self.root / "work").mkdir()
+        with (
+            patch.object(cli, "ROOT", self.root),
+            patch.object(cli.subprocess, "Popen", return_value=proc),
+        ):
+            with self.assertRaises(DubError) as failed:
+                cli.child("translate", self.job, gpu)
+        self.assertEqual(failed.exception.kind, "process")
+        self.assertFalse((self.job.run / "translate.json").exists())

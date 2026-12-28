@@ -105,14 +105,19 @@ def publish_review(job, stage):
         report["files"] = {
             "en.srt": sha(job.en),
             "zh.srt": sha(job.zh),
-            "dubbed.mp4": read(job.cache / "mux.json")["file"]["sha256"],
-            ".cache/mandarin.wav": read(job.cache / "alignment.json")["file"]["sha256"],
+            "dubbed.mp4": read(job.result(".cache/mux.json"))["file"]["sha256"],
+            ".cache/mandarin.wav": read(job.result(".cache/alignment.json"))["file"]["sha256"],
         }
+        report["edition"] = job.run.name
+        report["source_sha256"] = job.cfg.get("sha256")
+        if job.cfg.get("subtitles") == "bilingual":
+            rules = job.path / "subtitle-layout.json"
+            report["layout_sha256"] = sha(rules) if rules.is_file() else None
         if checksum := reading_fingerprint(job.path):
             report["files"]["spoken.json"] = checksum
         report.pop("digest", None)
         report["digest"] = digest(report)
-        write(job.path / "review.json", report)
+        write(job.work / "review.json", report)
     make_page(job, report, stage)
 
 
@@ -121,7 +126,22 @@ def checked_report(folder, *, timeline=False):
     checksum = report.pop("digest", None)
     if not report.get("lines") or checksum != digest(report):
         raise DubError("成片复核记录不完整，请先重新执行配音。", kind="cache")
-    files = report["files"]
+    files = report.get("files")
+    if not isinstance(files, dict):
+        raise DubError("成片复核记录缺少文件清单。", kind="cache")
+    identity = read(folder / "job.json", {})
+    if (
+        report.get("source_sha256")
+        and identity
+        and identity.get("sha256") != report["source_sha256"]
+    ):
+        raise DubError("成片与项目片源不同。", kind="conflict")
+    if "current" in identity and report.get("edition") and identity["current"] != report["edition"]:
+        raise DubError("成片与当前工作版本不同。", kind="conflict")
+    if "layout_sha256" in report:
+        rules = folder / "subtitle-layout.json"
+        if (sha(rules) if rules.is_file() else None) != report["layout_sha256"]:
+            raise DubError("字幕布局已改变，请重新生成。", kind="conflict")
     if files.get("spoken.json") != reading_fingerprint(folder):
         raise DubError("指定读稿已改变，需重新生成。", kind="conflict")
     paths = ["en.srt", "zh.srt", "dubbed.mp4"]
@@ -228,6 +248,6 @@ def make_page(job: Job, report, stage):
         .replace("/*LECTUREDUB_ZH_FORMAT*/", formatter)
         .replace("/*LECTUREDUB_ZH_DATA*/", encoded)
     )
-    dest = job.path / "review.html"
+    dest = job.work / "review.html"
     if not dest.exists() or dest.read_bytes() != content.encode():
         write_text(dest, content)

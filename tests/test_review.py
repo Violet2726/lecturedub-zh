@@ -221,6 +221,13 @@ class ReviewPage(unittest.TestCase):
             self.assertIn('src="dubbed.mp4"', raw)
             self.assertEqual(finished["rows"][0]["evidence"], draft["evidence"])
             self.assertEqual(checked_report(folder, timeline=True)["lines"], [row])
+            job.cfg["subtitles"] = "bilingual"
+            publish_review(job, "mux")
+            layout = folder / "subtitle-layout.json"
+            write(layout, [{"first": 1, "last": 1, "lift_pct": 5}])
+            with self.assertRaisesRegex(DubError, "布局"):
+                checked_report(folder)
+            layout.unlink()
             for path in (job.mp4, job.zh, job.en, timeline):
                 payload = path.read_bytes()
                 path.write_bytes(b"x" * len(payload))

@@ -669,7 +669,7 @@ def compose(job, zh):
     """Build one shared plan used for the final render and its offline checks."""
     layout = Layout(job.info["aspect"], job.info.get("display_height", job.info["height"]))
     en = read_srt(job.en, job.duration)
-    transcript = read(job.cache / "asr.json", {})
+    transcript = read(job.asr, {})
     anchors = transcript.get("words") or transcript.get("submitted", [])
     for entry in transcript.get("timing", []):
         if times := entry["after_ms"]:

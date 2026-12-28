@@ -255,7 +255,7 @@ def _timeline(job, lines):
             writer.writeframesraw(bytes(2 * block))
             n -= block
 
-    dest = job.cache / "mandarin.wav"
+    dest = job.work / ".cache/mandarin.wav"
     with atomic(dest) as tmp, wave.open(str(tmp), "wb") as writer:
         writer.setparams((1, 2, SR, total, "NONE", "not compressed"))
         for start, path in lines:
@@ -268,12 +268,12 @@ def _timeline(job, lines):
 
 def _preview(job):
     """Put the source picture and fitted voice on one seekable clock without encoding."""
-    path = job.cache / "preview.mkv"
+    path = job.work / ".cache/preview.mkv"
     with atomic(path) as tmp:
         ff(
             *video_input(job.source, job.info),
             "-i",
-            job.cache / "mandarin.wav",
+            job.result(".cache/mandarin.wav"),
             "-map",
             f"0:{job.info['video']}",
             "-map",
@@ -321,9 +321,9 @@ def align(job: Job):
     mix_key = digest(keys, job.duration)
     tag = job.cache / "alignment.json"
     last = read(tag, {})
-    if last.get("key") != mix_key or not valid(job.cache / "mandarin.wav", last.get("file")):
+    if last.get("key") != mix_key or not valid(job.result(".cache/mandarin.wav"), last.get("file")):
         last = dict(key=mix_key, file=_timeline(job, aligned))
-        write(tag, last)
+        write(job.work / ".cache/alignment.json", last)
     flags = [r["index"] for r in report if r["notes"]]
     metrics = dict(video_ms=job.duration, count=len(items), review=flags, lines=report)
     write(job.run / "review.json", metrics)
@@ -347,7 +347,7 @@ def align(job: Job):
 
 def _encode(job, tmp, backend, directory, burn):
     """Mix once. Copy compatible streams whenever their content is unchanged."""
-    args = [*video_input(job.source, job.info), "-i", job.cache / "mandarin.wav"]
+    args = [*video_input(job.source, job.info), "-i", job.result(".cache/mandarin.wav")]
     if backend == "nvdec+nvenc":
         args[:0] = ["-hwaccel", "cuda"]
     graph = "[1:a]aresample=48000,pan=stereo|c0=c0|c1=c0[voice];"
@@ -524,7 +524,7 @@ def mux(job: Job):
     picture = digest(MUX, job.cfg["sha256"], job.info, caption_key)
     key = digest(
         picture,
-        read(job.cache / "alignment.json"),
+        read(job.result(".cache/alignment.json")),
         read(job.cache / "separate.json")["key"],
         None if job.cfg["no_separate"] else job.cfg["bg_db"],
         job.cfg["keep_original"],
@@ -536,7 +536,8 @@ def mux(job: Job):
     )
 
     def check_inputs():
-        job.ensure_current(publish=True)
+        # The controller rehashes the input at the edition switch.
+        job.ensure_current()
         if previous != state():
             raise DubError(
                 "封装期间成片或字幕布局已变化，保留现有文件。请重新运行。", kind="conflict"
@@ -558,7 +559,8 @@ def mux(job: Job):
     elif ready:
         backends.insert(0, "remux")
     fallbacks = []
-    with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as directory, atomic(job.mp4) as tmp:
+    movie = job.work / "dubbed.mp4"
+    with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as directory, atomic(movie) as tmp:
         if burn:
             prepare_files(directory, layout, script)
         for backend in backends:
@@ -575,9 +577,9 @@ def mux(job: Job):
                     raise
                 fallbacks.append({"backend": backend, "error": str(exc)})
         check_inputs()
-    output = record(job.mp4)
+    output = record(movie)
     write(
-        tag,
+        job.work / ".cache/mux.json",
         dict(
             key=key, file=output, picture=digest(picture, output), media=media, captions=caption_key
         ),

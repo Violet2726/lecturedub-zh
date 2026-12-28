@@ -20,7 +20,6 @@ from lecturedub_zh.common import (
     AUDIO_THREADS,
     MODELS,
     SR,
-    Job,
     DubError,
     CommandError,
     ff,
@@ -33,6 +32,7 @@ from lecturedub_zh.common import (
 )
 from lecturedub_zh.offline import local_environment, deny_ip, exclusive
 from lecturedub_zh.review import checked_report
+from lecturedub_zh.project import latest, locked
 from lecturedub_zh.render import validate_tracks
 from lecturedub_zh.subtitles import parse_time, read_srt
 from lecturedub_zh.captions import compose, prepare_files, ass
@@ -660,16 +660,6 @@ def speaker_similarity(job):
     )
 
 
-def open_job(directory):
-    runs = sorted(directory.glob("runs/*/config.json"))
-    if not runs:
-        raise DubError("找不到任务记录。")
-    config = read(runs[-1])
-    if config["output"] != str(directory):
-        raise DubError("任务目录已更名，请先重新运行。")
-    return Job(config)
-
-
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("job", type=Path)
@@ -678,8 +668,8 @@ if __name__ == "__main__":
     args = p.parse_args()
     local_environment()
     deny_ip()
-    with exclusive(ROOT / "work/dub.lock"):
-        job = open_job(args.job.resolve())
+    with exclusive(ROOT / "work/dub.lock"), locked(args.job.resolve()):
+        job = latest(args.job.resolve())
         data = verify(job, args.example)
         if args.speaker:
             data["voice_similarity"] = speaker_similarity(job)

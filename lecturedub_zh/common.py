@@ -100,8 +100,22 @@ def read(path: Path, default=None):
         return default
 
 
+def sync_file(path):
+    with path.open("r+b") as stream:
+        os.fsync(stream.fileno())
+
+
+def sync_directory(path):
+    if os.name != "nt":
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 @contextmanager
-def atomic(path: Path):
+def atomic(path: Path, *, durable=False):
     """Leave the old version intact on failure, even for large media."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=".ld-", suffix=path.suffix, dir=path.parent)
@@ -111,18 +125,24 @@ def atomic(path: Path):
         yield part
         if not part.stat().st_size:
             raise DubError(f"生成的文件为空 {path}")
+        if durable:
+            sync_file(part)
         os.replace(part, path)
+        if durable:
+            sync_directory(path.parent)
     finally:
         part.unlink(missing_ok=True)
 
 
-def write_text(path: Path, data: str):
-    with atomic(path) as tmp:
+def write_text(path: Path, data: str, *, durable=False):
+    with atomic(path, durable=durable) as tmp:
         tmp.write_text(data, encoding="utf-8", newline="\n")
 
 
-def write(path: Path, obj):
-    write_text(path, json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
+def write(path: Path, obj, *, durable=False):
+    write_text(
+        path, json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n", durable=durable
+    )
 
 
 def reading_fingerprint(folder):
@@ -494,27 +514,41 @@ def progress(label, i, total, detail=""):
 
 
 class Job:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, staging=False):
         self.cfg = config
         self.source = Path(config["input"])
         self.path = Path(config["output"])
         self.run = Path(config["run"])
         self.cache = self.path / ".cache"
-        if self.cache.is_symlink():
+        if self.cache.is_symlink() or self.cache.is_junction():
             raise DubError("任务缓存目录不能是符号链接。", kind="conflict")
         self.cache.mkdir(exist_ok=True)
         self.info = config["media"]
         self.duration = self.info["duration"]
-        self.en = self.path / "en.srt"
-        self.zh = self.path / "zh.srt"
+        # Workers share only reusable caches. Edition files live in the run until commit.
+        self.work = self.run / "pending" if staging else self.path
+        self.en = self.work / "en.srt"
+        self.zh = self.work / "zh.srt"
+        self.asr = self.work / ".cache/asr.json"
+        self.translation = self.work / ".cache/translation.json"
         self.voice = self.cache / "voice.wav"
         self.music = self.cache / "background.flac"
         self.reference = self.cache / "reference.wav"
         self.asr_wav = self.cache / "speech16.wav"
         self.mp4 = self.path / "dubbed.mp4"
 
+    def result(self, name):
+        """Large unchanged files are read in place, never copied into a new run."""
+        staged = self.work / name
+        return staged if staged.is_file() else self.path / name
+
     def ensure_current(self, *, publish=False):
         """Check known stage inputs. Same-tick writes can evade stat comparisons."""
+        if self.work != self.path:
+            for name, expected in self.cfg["working_files"].items():
+                path = self.path / name
+                if (sha(path) if path.is_file() else None) != expected:
+                    raise DubError(f"运行期间 {name} 已变化，保留当前工作稿。", kind="conflict")
         if self.cfg.get("spoken_sha256") != reading_fingerprint(self.path):
             raise DubError("运行期间指定读稿发生变化，请核对并重新生成。", kind="conflict")
         expected = self.cfg.get("source_stat")
@@ -537,7 +571,11 @@ class Job:
 
     def cache_dir(self, name):
         path = self.cache / name
-        if path.is_symlink() or not path.resolve().is_relative_to(self.cache.resolve()):
+        if (
+            path.is_symlink()
+            or path.is_junction()
+            or not path.resolve().is_relative_to(self.cache.resolve())
+        ):
             raise DubError(f"缓存子目录越界 {path}", kind="conflict")
         path.mkdir(exist_ok=True, parents=True)
         return path

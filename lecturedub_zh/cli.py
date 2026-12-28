@@ -11,14 +11,14 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, speech_backend as speech
+from . import __version__, project, speech_backend as speech
 from .common import (
     THREADS,
     CODE,
     ROOT,
     TOOLS,
     DubError,
-    Job,
+    digest,
     failure_kind,
     file_identity,
     notify,
@@ -131,47 +131,14 @@ def finalize_config(args):
     if out.exists() and not out.is_dir():
         raise DubError("输出路径必须是目录。")
     out.mkdir(parents=True, exist_ok=True)
-    for name in (
-        "job.json",
-        "runs",
-        ".cache",
-        "dubbed.mp4",
-        "en.srt",
-        "zh.srt",
-        "review.json",
-        "review.html",
-        "last-run.json",
-    ):
-        if (out / name).is_symlink():
-            raise DubError(f"任务中的 {name} 是符号链接，已停止写入。", kind="conflict")
     if (
         src == out / "dubbed.mp4"
         or args.reference
         and args.reference.resolve() == out / ".cache/reference.wav"
     ):
         raise DubError("输入和输出文件重名，请改用另一个任务目录。", kind="conflict")
-    identity = out / "job.json"
-    previous = read(identity)
-    if identity.exists() and (
-        not isinstance(previous, dict) or not {"sha256", "no_separate"} <= previous.keys()
-    ):
-        raise DubError(
-            "job.json 已损坏，无法确认片源。保留原目录，请用 -o 选择新目录。", kind="conflict"
-        )
-    if not previous and any(out.iterdir()):
-        raise DubError(f"该目录已有其他文件，未覆盖。请指定空目录或原任务目录 {out}")
-    if previous and (
-        previous["sha256"] != fingerprint or previous["no_separate"] != args.no_separate
-    ):
-        raise DubError("输入内容或分离模式已变。请用 -o 选择新目录，保留原任务和手工字幕。")
-    if not previous:
-        write(
-            identity,
-            dict(input=str(src), sha256=fingerprint, no_separate=args.no_separate, media=media),
-        )
     run = out / "runs" / dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    run.mkdir(parents=True)
-    config = {
+    return {
         **vars(args),
         "english": supplied.get("english"),
         "chinese": supplied.get("chinese"),
@@ -180,7 +147,6 @@ def finalize_config(args):
         "run": str(run),
         "sha256": fingerprint,
         "source_stat": source_stat,
-        "spoken_sha256": reading_fingerprint(out),
         "media": media,
         "glossary": glossary,
         "readings": readings,
@@ -188,8 +154,6 @@ def finalize_config(args):
         "version": __version__,
         "controller_pid": os.getpid(),
     }
-    write(run / "config.json", config)
-    return Job(config)
 
 
 def choose_device(stage, job):
@@ -239,6 +203,9 @@ def child(stage, job, gpu, device=None):
         env["LECTUREDUB_ZH_MT_DEVICE"] = "cuda"
         if os.name != "nt":
             env["LD_LIBRARY_PATH"] = str(CUDA_LIBS) + ":" + env["LD_LIBRARY_PATH"]
+    # A retry must not consume the error or success from the preceding process.
+    receipt = job.run / (stage + ".json")
+    receipt.unlink(missing_ok=True)
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -251,12 +218,13 @@ def child(stage, job, gpu, device=None):
             "lecturedub_zh.worker",
             stage,
             str(job.run / "config.json"),
+            digest(job.cfg),
         ],
         cwd=CODE,
         env=env,
         stdin=subprocess.DEVNULL,
         start_new_session=os.name != "nt",
-        pass_fds=(job.lock_fd,) if os.name != "nt" and getattr(job, "lock_fd", None) else (),
+        pass_fds=job.lock_fds if os.name != "nt" else (),
     )
     try:
         while proc.poll() is None:
@@ -290,7 +258,9 @@ def child(stage, job, gpu, device=None):
         raise
     cpu1 = os.times()
     cpu_s = cpu1.children_user + cpu1.children_system - cpu0.children_user - cpu0.children_system
-    result = read(job.run / (stage + ".json"), {})
+    result = read(receipt, {})
+    if proc.returncode == 0 and (not isinstance(result.get("summary"), str) or result.get("error")):
+        raise DubError(f"{stage} 子进程未写入完整的本轮结果，已停止发布。", kind="process")
     if os.name == "nt":
         cpu_s = result.get("worker_cpu_seconds")
     result.update(
@@ -326,6 +296,7 @@ def orchestrate(job, t0):
     gpu = Gpu()
     wall0 = time.time() - (time.monotonic() - t0)
     info = {
+        "run": job.run.name,
         "device": gpu.name,
         "version": __version__,
         "input_ms": job.duration,
@@ -338,9 +309,9 @@ def orchestrate(job, t0):
     }
     print(f"{gpu.name}  |  {job.duration / 1000:g} 秒  |  {OFFLINE}")
     print(f"任务目录 {job.path}")
-    notify("started", device=gpu.name, duration=job.duration, stages=list(LABELS))
     retry = False
     try:
+        notify("started", device=gpu.name, duration=job.duration, stages=list(LABELS))
         for stage, label in LABELS.items():
             if stage in ("check", "retry", "recheck") and job.cfg["no_check"]:
                 continue
@@ -388,15 +359,10 @@ def orchestrate(job, t0):
             write(job.run / "metrics.json", info)
             if stage == job.cfg["stop_after"]:
                 info["status"] = "paused"
-                if stage in ("translate", "align"):
-                    print(f"校对 {job.path / 'review.html'}")
                 break
         else:
             info["status"] = "complete"
-            print(f"视频 {job.mp4}")
-            print(f"可编辑中文字幕 {job.zh}\n校对 {job.path / 'review.html'}")
-            if folder := explorer_path(job.path):
-                print(f"在 Windows 资源管理器打开 {folder}")
+
     except KeyboardInterrupt:
         info["status"] = "interrupted"
         raise
@@ -414,13 +380,29 @@ def orchestrate(job, t0):
         )
         info["finished"] = dt.datetime.now().astimezone().isoformat()
         gpu.close()
-        try:
-            write(job.run / "metrics.json", info)
-            write(job.path / "last-run.json", info)
-        except OSError as exc:
-            if info["status"] not in ("failed", "interrupted"):
+
+        def record_failure():
+            try:
+                write(job.run / "metrics.json", info)
+            except OSError as exc:
+                print(f"运行记录写入失败。{exc}", file=sys.stderr)
+
+        if info["status"] in ("complete", "paused"):
+            try:
+                write(job.run / "metrics.json", info, durable=True)
+                project.commit(job)
+            except BaseException as exc:
+                # Do not invalidate a successfully switched edition on late cancellation.
+                if read(job.path / "job.json", {}).get("current") != job.run.name:
+                    info.update(
+                        status="interrupted" if isinstance(exc, KeyboardInterrupt) else "failed",
+                        error=str(exc),
+                        error_kind=failure_kind(exc),
+                    )
+                    record_failure()
                 raise
-            print(f"运行记录写入失败。{exc}", file=sys.stderr)
+        else:
+            record_failure()
         print(f"总耗时 {info['seconds']:.2f} 秒。记录 {job.run / 'metrics.json'}")
 
 
@@ -432,10 +414,24 @@ def execute(args):
     t0 = time.monotonic()
     signal.signal(signal.SIGTERM, interrupted)
     with exclusive(ROOT / "work" / "dub.lock") as lock:
-        job = finalize_config(args)
-        job.lock_fd = lock.fileno()
-        with exclusive(job.cache / "edit.lock"):
-            orchestrate(job, t0)
+        config = finalize_config(args)
+        folder = Path(config["output"])
+        with project.locked(folder, create=True) as gate:
+            config["spoken_sha256"] = reading_fingerprint(folder)
+            try:
+                job = project.begin(config)
+                job.lock_fds = (lock.fileno(), gate.fileno())
+                orchestrate(job, t0)
+            finally:
+                if (folder / "job.json").is_file():
+                    project.recover(folder)
+        if not config["stop_after"]:
+            print(f"视频 {job.mp4}")
+            print(f"可编辑中文字幕 {folder / 'zh.srt'}")
+            if windows := explorer_path(folder):
+                print(f"在 Windows 资源管理器打开 {windows}")
+        if config["stop_after"] in (None, "translate", "align"):
+            print(f"校对 {folder / 'review.html'}")
 
 
 def main():

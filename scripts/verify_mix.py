@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
 from lecturedub_zh.common import ROOT, DubError, failure_kind, write
 from lecturedub_zh.review import checked_report
+from lecturedub_zh.project import locked
 from lecturedub_zh.offline import local_environment, deny_ip, verify_offline, exclusive
 from lecturedub_zh.subtitles import read_srt
 
@@ -85,7 +86,7 @@ def main():
         return 0
     local_environment()
     deny_ip()
-    with exclusive(ROOT / "work/dub.lock") as lock:
+    with exclusive(ROOT / "work/dub.lock") as lock, locked(folder) as gate:
         if not (folder / "review.json").is_file():
             raise DubError("找不到 review.json，请指定成片目录。")
 
@@ -96,7 +97,7 @@ def main():
             return subprocess.call(
                 [sys.executable, str(Path(__file__).resolve()), str(folder), "--worker"],
                 cwd=ROOT,
-                pass_fds=() if os.name == "nt" else (lock.fileno(),),
+                pass_fds=() if os.name == "nt" else (lock.fileno(), gate.fileno()),
                 env=env,
             )
 

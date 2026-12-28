@@ -999,7 +999,7 @@ def translate(job: Job):
     override = {k.casefold() for k in user}
     glossary = {k: v for k, v in suggest_terms(en).items() if k.casefold() not in override}
     glossary.update(user)
-    tag = job.cache / "translation.json"
+    tag = job.translation
     old = read(tag, {})
     if not isinstance(old, dict):
         old = {}
@@ -1062,9 +1062,9 @@ def translate(job: Job):
         raise DubError(
             "翻译期间字幕已变更，保留手改稿。重新运行将复用已完成的翻译组。", kind="conflict"
         )
-    job.save_user_file(job.zh, data)
     snapshot = [x.json() for x in automatic]
     write(tag, dict(key=key, en=sources, auto=snapshot, digest=digest(key, sources, snapshot)))
+    job.save_user_file(job.zh, data)
     flags = _flags(en, final, user)
     return dict(
         summary=f"新翻译 {n}/{len(en)} 条，保留手改 {kept} 条，提示核对 {len(flags)} 条",

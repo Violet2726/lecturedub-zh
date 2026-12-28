@@ -446,7 +446,7 @@ def _import(job, tag, old, supplied):
 
 
 def asr(job: Job):
-    tag = job.cache / "asr.json"
+    tag = job.asr
     old = read(tag, {})
     if supplied := job.cfg.get("english") or old.get("submitted"):
         return _import(job, tag, old, supplied)
@@ -481,5 +481,5 @@ def asr(job: Job):
         total=len(cues),
         generated=count,
         **stats,
-        cached=False,
+        cached=count == 0,
     )

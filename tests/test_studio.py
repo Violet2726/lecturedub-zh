@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from lecturedub_zh import studio
+from lecturedub_zh.offline import exclusive
 from lecturedub_zh.common import DubError, Job, digest, read, record, sha, write
 from lecturedub_zh.review import _draft, publish_review
 from lecturedub_zh.subtitles import Cue, srt
@@ -18,10 +19,12 @@ class Studio(unittest.TestCase):
         folder = self.root / "课程 & test"
         run = folder / "runs" / "20261201"
         run.mkdir(parents=True)
+        source = self.root / "source.mp4"
+        source.write_bytes(b"original video")
         self.job = job = Job(
             dict(
-                input=str(self.root / "source.mp4"),
-                sha256="source",
+                input=str(source),
+                sha256=sha(source),
                 run=str(run),
                 output=str(folder),
                 media=dict(duration=6000),
@@ -154,6 +157,18 @@ class Studio(unittest.TestCase):
         self.assertFalse(Path(args["destination"]).exists())
         self.assertEqual(self.do("open")["stage"], "edited")
 
+    def test_updated_edition_rejects_an_export_of_the_same_text(self):
+        target = self.root / "same-script"
+        with self.assertRaises(DubError) as blocked:
+            self.do(
+                "deliver",
+                revision=self.doc["revision"],
+                edition="superseded",
+                destination=str(target),
+            )
+        self.assertEqual(blocked.exception.kind, "conflict")
+        self.assertFalse(target.exists())
+
     def test_export_preflights_space_and_cancels_without_partial_delivery(self):
         from types import SimpleNamespace
 
@@ -251,7 +266,7 @@ class Studio(unittest.TestCase):
 
     def test_saving_during_generation_cannot_race(self):
         with (
-            studio.exclusive(self.job.cache / "edit.lock"),
+            exclusive(self.job.cache / "edit.lock"),
             self.assertRaises(DubError) as failure,
         ):
             self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])

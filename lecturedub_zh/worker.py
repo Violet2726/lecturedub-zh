@@ -8,7 +8,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from .common import DubError, Job, failure_kind, read, sha, write
+from .common import DubError, Job, digest, failure_kind, read, sha, write
 from .offline import deny_ip, verify_offline
 
 MODULES = {
@@ -65,8 +65,12 @@ def usage():
 def main():
     if os.environ.get("LECTUREDUB_ZH_EVENTS") == "1":
         sys.stdout = sys.stderr
-    stage, config = sys.argv[1:]
-    job = Job(read(Path(config)))
+    stage, config, expected = sys.argv[1:]
+    data = read(Path(config), {})
+    if digest(data) != expected or stage not in MODULES:
+        print("工作进程配置已变化，拒绝使用。", file=sys.stderr)
+        return 2
+    job = Job(data, staging=True)
     result = job.run / f"{stage}.json"
     try:
         # Close the worker even when the parent is killed without a chance
@@ -94,6 +98,9 @@ def main():
             from .review import publish_review
 
             publish_review(job, stage)
+            if stage == "mux":
+                # Retain the identities of historical editions without retaining every MP4.
+                data["files"] = read(job.work / "review.json")["files"]
         data.update(usage())
         write(result, data)
     except KeyboardInterrupt:
