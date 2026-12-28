@@ -2,6 +2,7 @@
 
 import ctypes
 import importlib
+import json
 import os
 import signal
 import sys
@@ -9,7 +10,7 @@ import traceback
 from pathlib import Path
 
 from .common import DubError, Job, digest, failure_kind, read, sha, write
-from .offline import deny_ip, verify_offline
+from .offline import deny_ip, model_checks, verify_offline
 
 MODULES = {
     "extract": "separate",
@@ -65,7 +66,7 @@ def usage():
 def main():
     if os.environ.get("LECTUREDUB_ZH_EVENTS") == "1":
         sys.stdout = sys.stderr
-    stage, config, expected = sys.argv[1:]
+    stage, config, expected, pins = sys.argv[1:]
     data = read(Path(config), {})
     if digest(data) != expected or stage not in MODULES:
         print("工作进程配置已变化，拒绝使用。", file=sys.stderr)
@@ -84,6 +85,8 @@ def main():
             deny_ip()
         else:
             verify_offline()
+        model_checks.update(json.loads(pins))
+        previous = {key for key, verified in model_checks.items() if verified}
         job.ensure_current()
         module = importlib.import_module("." + MODULES[stage], "lecturedub_zh")
         data = getattr(module, stage)(job)
@@ -102,6 +105,9 @@ def main():
                 # Retain the identities of historical editions without retaining every MP4.
                 report = read(job.work / "review.json")
                 data.update(files=report["files"], review_digest=report["digest"])
+        verified = {key for key, checked in model_checks.items() if checked} - previous
+        if verified:
+            data["verified_models"] = sorted(verified)
         data.update(usage())
         write(result, data)
     except KeyboardInterrupt:

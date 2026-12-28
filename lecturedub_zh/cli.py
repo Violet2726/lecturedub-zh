@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
 import signal
 import subprocess
@@ -31,7 +32,7 @@ from .common import (
 from .gpu import Gpu
 from .mt_backend import CUDA_LIBS, present
 from .paths import destination, explorer_path, local_path
-from .offline import OFFLINE, deny_ip, local_environment, exclusive
+from .offline import OFFLINE, deny_ip, local_environment, exclusive, pin_models
 
 LABELS = {
     "extract": "提取音频",
@@ -218,6 +219,7 @@ def child(stage, job, gpu, device=None):
             stage,
             str(job.run / "config.json"),
             digest(job.cfg),
+            json.dumps(job.model_checks),
         ],
         cwd=CODE,
         env=env,
@@ -260,6 +262,10 @@ def child(stage, job, gpu, device=None):
     result = read(receipt, {})
     if proc.returncode == 0 and (not isinstance(result.get("summary"), str) or result.get("error")):
         raise DubError(f"{stage} 子进程未写入完整的本轮结果，已停止发布。", kind="process")
+    if not proc.returncode:
+        for stamp in result.get("verified_models", []):
+            if stamp in job.model_checks:
+                job.model_checks[stamp] = True
     if os.name == "nt":
         cpu_s = result.get("worker_cpu_seconds")
     result.update(
@@ -420,7 +426,8 @@ def execute(args):
             try:
                 job = project.begin(config)
                 job.lock_fds = (lock.fileno(), gate.fileno())
-                orchestrate(job, t0)
+                with pin_models() as job.model_checks:
+                    orchestrate(job, t0)
             finally:
                 if (folder / "job.json").is_file():
                     project.recover(folder)

@@ -541,6 +541,7 @@ def progress(label, i, total, detail=""):
 class Job:
     def __init__(self, config: dict, *, staging=False):
         self.cfg = config
+        self.model_checks = {}
         self.source = Path(config["input"])
         self.path = Path(config["output"])
         self.run = Path(config["run"])

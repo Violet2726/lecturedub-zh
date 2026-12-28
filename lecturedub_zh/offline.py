@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes as ct
 import errno
 import os
@@ -55,6 +55,41 @@ OFFLINE = (
 )
 
 
+# One controller per run, one fresh interpreter per stage. No trust survives a run.
+model_checks: dict[str, bool] = {}
+
+
+@contextmanager
+def pin_models():
+    """Hold Windows read-sharing handles from before the first hash until the last worker exits."""
+    held = {}
+    with ExitStack() as stack:
+        if os.name == "nt":
+            import _winapi
+
+            for item in read(CODE / "assets.lock.json", []):
+                if item["group"] != "models":
+                    continue
+                path = ROOT / item["path"]
+                try:
+                    before = file_identity(path)
+                    # FILE_SHARE_READ allows native decoders to open the same bytes,
+                    # but denies competing writers and removal. No model data is read here.
+                    handle = _winapi.CreateFile(
+                        str(path), _winapi.GENERIC_READ, 1, 0, _winapi.OPEN_EXISTING, 0, 0
+                    )
+                    stack.callback(_winapi.CloseHandle, handle)
+                    if file_identity(path) == before:
+                        held[digest(item["path"], item["sha256"], before)] = False
+                except OSError:
+                    # A cache hit needs no weights. An unpinned load still verifies all bytes.
+                    continue
+        try:
+            yield held
+        finally:
+            held.clear()
+
+
 def checked_model(path):
     """Only hash model inputs when inference really needs to load them."""
     files = [
@@ -67,12 +102,17 @@ def checked_model(path):
     for file, item in files:
         try:
             before = file_identity(file)
-            if (
-                file.resolve().is_relative_to(ROOT)
-                and valid(file, {"bytes": item["size"], "sha256": item["sha256"]})
-                and file_identity(file) == before
-            ):
-                continue
+            stamp = digest(item["path"], item["sha256"], before)
+            if file.resolve().is_relative_to(ROOT) and not file.is_symlink():
+                if model_checks.get(stamp):
+                    continue
+                if (
+                    valid(file, {"bytes": item["size"], "sha256": item["sha256"]})
+                    and file_identity(file) == before
+                ):
+                    if stamp in model_checks:
+                        model_checks[stamp] = True
+                    continue
         except FileNotFoundError:
             pass
         raise DubError(f"模型文件与锁定版本不符，请重新准备资源。{file.name}", kind="dependency")

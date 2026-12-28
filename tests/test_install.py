@@ -328,6 +328,49 @@ class RuntimeIntegrity(unittest.TestCase):
             finally:
                 link.rmdir()
 
+    @unittest.skipUnless(os.name == "nt", "Windows sharing modes")
+    def test_weight_validation_lasts_only_while_read_handle_is_pinned(self):
+        from lecturedub_zh import offline
+        from lecturedub_zh.common import write, valid
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        weight = root / "models/demo.bin"
+        weight.parent.mkdir()
+        weight.write_bytes(b"locked")
+        entry = dict(
+            path="models/demo.bin",
+            group="models",
+            size=6,
+            sha256=hashlib.sha256(b"locked").hexdigest(),
+        )
+        write(root / "assets.lock.json", [entry])
+        self.enterContext(patch.object(offline, "ROOT", root))
+        self.enterContext(patch.object(offline, "CODE", root))
+        with patch.object(offline, "valid", wraps=valid) as verify:
+            with offline.pin_models() as held:
+                self.assertEqual(list(held.values()), [False])
+                with patch.object(offline, "model_checks", held):
+                    offline.checked_model(weight)
+                    self.assertEqual(weight.read_bytes(), b"locked")
+                    with self.assertRaises(PermissionError):
+                        weight.write_bytes(b"damage")
+                    with self.assertRaises(PermissionError):
+                        weight.rename(root / "moved")
+                    offline.checked_model(weight)
+                    self.assertEqual(verify.call_count, 1)
+            self.assertEqual(held, {})
+            with weight.open("r+b"), offline.pin_models() as blocked:
+                self.assertFalse(blocked)
+                offline.checked_model(weight)
+                self.assertEqual(verify.call_count, 2)
+            stamp = weight.stat()
+            weight.write_bytes(b"damage")
+            os.utime(weight, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            with offline.pin_models() as held, patch.object(offline, "model_checks", held):
+                with self.assertRaises(DubError):
+                    offline.checked_model(weight)
+            self.assertEqual(verify.call_count, 3)
+
     @unittest.skipUnless(os.name == "nt", "Windows byte-range locks")
     def test_short_cleanup_gap_and_persistent_byte_lock(self):
         import threading
