@@ -38,6 +38,7 @@ ENGINE_FILES = (
     "scripts/windows.py",
     "scripts/verify.py",
     "scripts/verify_mix.py",
+    "scripts/verify_translation.py",
 )
 
 
