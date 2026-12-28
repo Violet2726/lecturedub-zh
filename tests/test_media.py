@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from lecturedub_zh.common import ROOT, Job, SR, ff, probe, record, source_info, write
+from lecturedub_zh import render
+from lecturedub_zh.common import ROOT, DubError, Job, SR, ff, probe, record, source_info, write
 from lecturedub_zh.render import align, fit, mux, shorten_pauses
 from lecturedub_zh.review import publish_review
 from lecturedub_zh.separate import extract, separate
@@ -519,6 +520,143 @@ class Media(unittest.TestCase):
         self.assertTrue(available(job, rows[0]))
         wav(job, rows[0]).write_bytes(b"broken")
         self.assertFalse(available(job, rows[0]))
+
+
+class MediaIntegrity(unittest.TestCase):
+    def test_two_audio_tracks_are_independent(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "short-second-track.mp4"
+        ff(
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=320x180:r=25:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=500:duration=1",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-metadata:s:a:0",
+            "language=zho",
+            "-metadata:s:a:1",
+            "language=eng",
+            "-disposition:a:0",
+            "default",
+            "-disposition:a:1",
+            "0",
+            path,
+        )
+        info = source_info(path)
+        self.assertEqual(info["duration"], 3000)
+        job = Job(
+            dict(
+                input=str(path),
+                output=str(path.parent),
+                run=str(path.parent),
+                media=info,
+                keep_original=True,
+            )
+        )
+        with self.assertRaisesRegex(DubError, "eng|英文") as blocked:
+            render._validate(path, job)
+        self.assertEqual(blocked.exception.kind, "media")
+
+        meta = probe(path)
+        english = meta["streams"][2]
+        english["duration"] = "3.0"
+        self.assertEqual(render.validate_tracks(meta, job)["original_ms"], 3000)
+        for track in meta["streams"]:
+            for value in ("N/A", None, "", "NaN", "-1"):
+                with (
+                    self.subTest(track=track["index"], value=value),
+                    patch.dict(track, duration=value),
+                    self.assertRaises(DubError),
+                ):
+                    render.validate_tracks(meta, job)
+        with patch.dict(english, start_time="0.015"), self.assertRaises(DubError):
+            render.validate_tracks(meta, job)
+
+    def test_source_uses_packet_end_when_duration_unknown(self):
+        video = dict(
+            index=0,
+            codec_type="video",
+            width=1280,
+            height=720,
+            codec_name="h264",
+            duration="N/A",
+            start_time="1.5",
+            avg_frame_rate="25/1",
+        )
+        audio = dict(
+            index=1, codec_type="audio", codec_name="aac", duration="3.4", start_time="1.5"
+        )
+        meta = dict(streams=[video, audio], format=dict(duration="N/A", start_time="1.5"))
+        with (
+            patch("lecturedub_zh.common.probe", return_value=meta),
+            patch(
+                "lecturedub_zh.common.video_packets",
+                return_value=[(1.5, None, 0.04), (4.96, None, 0)],
+            ),
+        ):
+            result = source_info(Path("video.mkv"))
+            self.assertEqual(result["duration"], 3500)
+            self.assertFalse(result["copy_audio"])
+            audio["duration"] = "3.5"
+            self.assertTrue(source_info(Path("video.mkv"))["copy_audio"])
+
+    def test_optional_probe_values_and_bad_required_fields(self):
+        video = dict(
+            index=0,
+            codec_type="video",
+            width=1280,
+            height=720,
+            codec_name="h264",
+            duration="2.5",
+            sample_aspect_ratio="N/A",
+        )
+        audio = dict(index=1, codec_type="audio", codec_name="aac")
+        for field, track in (("nb_frames", video), ("duration", audio), ("start_time", video)):
+            with (
+                self.subTest(field=field),
+                patch.dict(track, {field: "N/A"}),
+                patch(
+                    "lecturedub_zh.common.probe",
+                    return_value=dict(streams=[video, audio], format={}),
+                ),
+            ):
+                info = source_info(Path("video.mkv"))
+                self.assertEqual(
+                    (info["duration"], info["frames"], info["copy_audio"]), (2500, 0, False)
+                )
+        for change in (
+            dict(width=-10),
+            dict(height="NaN"),
+            dict(sample_aspect_ratio="1:0"),
+            dict(duration="inf"),
+            dict(side_data_list=[{"rotation": "NaN"}]),
+        ):
+            with (
+                self.subTest(change=change),
+                patch(
+                    "lecturedub_zh.common.probe",
+                    return_value=dict(streams=[{**video, **change}, audio], format={}),
+                ),
+            ):
+                with self.assertRaises(DubError) as failure:
+                    source_info(Path("video.mkv"))
+                self.assertEqual(failure.exception.kind, "media")
 
 
 if __name__ == "__main__":

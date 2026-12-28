@@ -6,6 +6,7 @@ from fractions import Fraction
 import errno
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -226,8 +227,50 @@ def _stream(args, *, cwd=None):
                 proc.kill()
 
 
+# Keep the copy decision consistent with the final track check. A longer
+# discrepancy requires the same explicit padding/trim as any offset source.
+AUDIO_TOLERANCE_MS = 70
+
+
+def probe_json(data):
+    try:
+        meta = json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise DubError("无法读取媒体探测结果。", kind="media") from exc
+    if (
+        not isinstance(meta, dict)
+        or not isinstance(meta.get("format", {}), dict)
+        or not isinstance(meta.get("streams"), list)
+        or any(not isinstance(s, dict) for s in meta["streams"])
+    ):
+        raise DubError("媒体探测结果缺少有效的轨道信息。", kind="media")
+    return meta
+
+
+def media_number(value, field, *, default=None):
+    """An absent probe hint is recoverable. A malformed number is not."""
+    if value in (None, "", "N/A", b"N/A"):
+        return default
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        number = float(value)
+        if not math.isfinite(number) or abs(number) > 2**53:
+            raise ValueError
+        return number
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise DubError(f"媒体字段 {field} 的数值无效。", kind="media") from exc
+
+
+def media_count(track, field, *, default=None):
+    number = media_number(track.get(field), field, default=default)
+    if number is None or number < 0 or int(number) != number:
+        raise DubError(f"媒体字段 {field} 必须为非负整数。", kind="media")
+    return int(number)
+
+
 def probe(path: Path) -> dict:
-    return json.loads(
+    return probe_json(
         command(
             [
                 TOOLS / "ffprobe",
@@ -272,20 +315,21 @@ def video_packets(path, stream="v:0", interval="%"):
                 continue
             pts, dts, duration = fields[:3]
             yield (
-                None if pts == b"N/A" else float(pts),
-                None if dts == b"N/A" else float(dts),
-                0.0 if duration == b"N/A" else float(duration),
+                media_number(pts, "pts_time"),
+                media_number(dts, "dts_time"),
+                media_number(duration, "duration_time", default=0.0),
             )
 
 
 def _video_clock(path, track, container, start):
     """Measure presentation duration and recover a missing initial decode clock."""
-    if track.get("duration"):
-        return float(track["duration"]), None
+    length = media_number(track.get("duration"), "video.duration")
+    if length is not None:
+        return length, None
 
     # Matroska can report an absolute container end even when the video starts
     # later or is shorter. Read the tail packets without decoding pictures.
-    hint = float(container.get("duration") or 0)
+    hint = media_number(container.get("duration"), "format.duration", default=0)
     last = decode = None
     for interval in [f"{hint - 8:.6f}%", "%"] if hint > 8 else ["%"]:
         for pts, dts, duration in video_packets(path, track["index"], interval):
@@ -299,11 +343,13 @@ def _video_clock(path, track, container, start):
     span = last[1]
     if not span:
         rate = track.get("avg_frame_rate", "0/0")
-        if rate not in {"0/0", "N/A", "0/1"}:
+        if rate not in {None, "", "0/0", "N/A", "0/1"}:
             span = 1 / float(Fraction(rate))
+    if span <= 0 or not math.isfinite(span):
+        raise DubError("缺少可用的末帧时长或帧率。", kind="media")
     end = last[0] + span
     lead = None
-    delay = track.get("has_b_frames", 0)
+    delay = media_count(track, "has_b_frames", default=0)
     if delay and decode[0] is not None and "matroska" in container.get("format_name", ""):
         # MP4 derives duration from the decode clock. With VFR, filling unknown
         # DTS from nominal FPS can lose the final frames. Only fill the absent
@@ -336,71 +382,89 @@ def video_input(source, media):
 
 
 def source_info(path: Path) -> dict:
-    meta = probe(path)
+    try:
+        return _source_info(path, probe(path))
+    except (AttributeError, KeyError, ValueError, TypeError, ArithmeticError) as exc:
+        raise DubError("媒体轨道、时钟或画幅参数无效，请检查片源。", kind="media") from exc
+
+
+def _source_info(path, meta):
+    tracks = meta["streams"]
+    container = meta.get("format", {})
     vid = next(
         (
             s
-            for s in meta["streams"]
-            if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")
+            for s in tracks
+            if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")
         ),
         None,
     )
-    aud = next((s for s in meta["streams"] if s["codec_type"] == "audio"), None)
+    aud = next((s for s in tracks if s.get("codec_type") == "audio"), None)
     if not vid or not aud:
-        raise DubError("输入必须有视频和音频流。")
-    try:
-        origin = float(meta["format"].get("start_time") or 0)
-        v0 = float(vid.get("start_time", origin))
-        a0 = float(aud.get("start_time", origin))
-        length, decode_lead = _video_clock(path, vid, meta["format"], v0)
-    except (KeyError, ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
-        raise DubError("视频时间戳无效，请重新封装后重试。", kind="media") from exc
-    if not 0.001 <= length < float("inf") or not all(
-        abs(t) < float("inf") for t in (origin, v0, a0)
+        raise DubError("输入必须有视频和音频流。", kind="media")
+    video = media_count(vid, "index")
+    audio = media_count(aud, "index")
+    if (
+        video == audio
+        or not isinstance(vid.get("codec_name"), str)
+        or not vid["codec_name"].strip()
     ):
-        raise DubError("未能读取视频时长。请用 FFmpeg 重新封装后重试。", kind="media")
-    tags = meta["format"].get("tags", {})
-    if not vid.get("width") or not vid.get("height"):
-        raise DubError("视频宽高无效。")
-    aspect = vid["width"] / vid["height"]
+        raise DubError("视频编码或音视频轨道编号无效。", kind="media")
+    origin = media_number(container.get("start_time"), "format.start_time", default=0)
+    v0 = media_number(vid.get("start_time"), "video.start_time", default=origin)
+    a0 = media_number(aud.get("start_time"), "audio.start_time", default=origin)
+    length, decode_lead = _video_clock(path, vid, container, v0)
+    if not 0.001 <= length <= (2**31 - 1) / 1000:
+        raise DubError("视频时长无效或超出工作站时间范围。", kind="media")
+    width, height = media_count(vid, "width"), media_count(vid, "height")
+    if not width or not height:
+        raise DubError("视频宽高无效。", kind="media")
+    aspect = width / height
     sar = vid.get("sample_aspect_ratio")
     if sar and sar not in {"0:1", "N/A"}:
         aspect *= float(Fraction(sar.replace(":", "/")))
-    rotated = any(int(d.get("rotation", 0)) % 180 for d in vid.get("side_data_list", []))
-    if rotated:
-        aspect = 1 / aspect
-    audio_ms = round(float(aud.get("duration") or 0) * 1000)
+    if not 0 < aspect < math.inf:
+        raise DubError("视频像素比例无效。", kind="media")
+    rotated = any(
+        media_number(d.get("rotation"), "rotation", default=0) % 180
+        for d in vid.get("side_data_list", [])
+    )
+    audio_length = media_number(aud.get("duration"), "audio.duration")
+    if audio_length is not None and audio_length <= 0:
+        raise DubError("输入音轨时长无效。", kind="media")
     copy_audio = (
         aud.get("codec_name") == "aac"
         and abs(a0 - v0) < 0.001
-        and abs(audio_ms - length * 1000) <= 120
+        and audio_length is not None
+        and abs(round(audio_length * 1000) - round(length * 1000)) <= AUDIO_TOLERANCE_MS
     )
     english_streams = [
-        track["index"]
-        for track in meta["streams"]
-        if track["codec_type"] == "subtitle"
+        media_count(track, "index")
+        for track in tracks
+        if track.get("codec_type") == "subtitle"
         and track.get("codec_name") in {"subrip", "webvtt", "mov_text", "ass", "ssa", "text"}
         and str(track.get("tags", {}).get("language", "")).lower()
         in {"en", "eng", "en-us", "en-gb"}
         and not track.get("disposition", {}).get("forced")
     ]
+    tags = container.get("tags", {})
     return dict(
         english_stream=english_streams[0] if len(english_streams) == 1 else None,
         duration=round(length * 1000),
-        video=vid["index"],
-        audio=aud["index"],
-        audio_streams=sum(s["codec_type"] == "audio" for s in meta["streams"]),
-        copyright=tags.get("copyright", tags.get("COPYRIGHT", ""))[:1400],
+        video=video,
+        audio=audio,
+        audio_streams=sum(s.get("codec_type") == "audio" for s in tracks),
+        copyright=str(tags.get("copyright") or tags.get("COPYRIGHT") or "")[:1400],
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),
         video_shift_us=round((origin - v0) * 1e6),
         decode_lead=decode_lead,
-        aspect=aspect,
-        display_height=vid["width"] if rotated else vid["height"],
-        frames=int(vid.get("nb_frames", 0)),
+        aspect=1 / aspect if rotated else aspect,
+        display_height=width if rotated else height,
+        frames=media_count(vid, "nb_frames", default=0),
         copy_audio=copy_audio,
-        width=vid["width"],
-        height=vid["height"],
+        width=width,
+        height=height,
     )
 
 

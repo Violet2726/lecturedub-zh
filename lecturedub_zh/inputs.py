@@ -8,7 +8,6 @@ project's content-addressed input cache. We never follow media URLs.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from .common import (
@@ -17,6 +16,9 @@ from .common import (
     DubError,
     atomic,
     command,
+    file_identity,
+    media_number,
+    probe_json,
     digest,
     ff,
     read,
@@ -60,7 +62,7 @@ def track_input(path: Path) -> str:
 
 def describe(path):
     url = track_input(path)
-    info = json.loads(
+    info = probe_json(
         command(
             [
                 TOOLS / "ffprobe",
@@ -82,17 +84,23 @@ def describe(path):
     stream = tracks[0]
     if stream.get("codec_tag_string") in ("enca", "encv") or not stream.get("codec_name"):
         raise DubError("仅支持普通未加密轨道。")
-    try:
-        duration = float(stream.get("duration") or info["format"]["duration"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise DubError(f"无法读取 {path.name} 的时长。") from exc
-    if not 0 < duration < float("inf"):
-        raise DubError(f"无效的轨道时长 {path.name}。")
+    duration = media_number(stream.get("duration"), "stream.duration")
+    if duration is None:  # Single-track inputs have no other stream to extend the container.
+        duration = media_number(info.get("format", {}).get("duration"), "format.duration")
+    if duration is None or duration <= 0:
+        raise DubError(f"无效的轨道时长 {path.name}。", kind="media")
     return stream["codec_type"], (url, duration, path)
 
 
 def import_pair(folder: Path, cache: Path | None = None) -> Path:
-    tracks = dict(describe(p) for p in track_files(folder))
+    files = track_files(folder)
+    initial = [file_identity(p) for p in files]
+
+    def ensure_current():
+        if [file_identity(p) for p in files] != initial:
+            raise DubError("合并期间音视频轨已变化，请待写入完成后重试。", kind="conflict")
+
+    tracks = dict(describe(p) for p in files)
     if set(tracks) != {"video", "audio"}:
         raise DubError("需要一条视频轨和一条音频轨，未找到唯一配对。")
     video, audio = tracks["video"], tracks["audio"]
@@ -105,6 +113,7 @@ def import_pair(folder: Path, cache: Path | None = None) -> Path:
     tag = dest.with_suffix(".json")
     old = read(tag, {})
     if old.get("key") == key and valid(dest, old.get("merged")):
+        ensure_current()
         print("已复用本地音视频合并结果。")
         return dest
     print("在项目内合并本地音视频轨，保留源文件。", flush=True)
@@ -128,6 +137,7 @@ def import_pair(folder: Path, cache: Path | None = None) -> Path:
             "-1",
             tmp,
         )
+        ensure_current()
         if abs(source_info(tmp)["duration"] - video[1] * 1000) > 120:
             raise DubError("合并后时长异常，已保留原文件。")
     write(tag, dict(key=key, merged=record(dest)))

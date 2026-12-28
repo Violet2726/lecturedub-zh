@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from lecturedub_zh.common import ROOT, DubError, ff, record, source_info
 from lecturedub_zh.inputs import import_pair, track_files, track_input
@@ -28,6 +29,31 @@ class LocalPair(unittest.TestCase):
         (self.folder / "third.m4s").touch()
         with self.assertRaises(DubError):
             track_files(self.folder)
+
+    def test_source_change_during_pairing_is_never_cached(self):
+        from lecturedub_zh import inputs
+
+        video, audio = self.folder / "0.m4s", self.folder / "1.m4s"
+        video.write_bytes(b"video")
+        audio.write_bytes(b"audio")
+        cache = self.root / "cache"
+
+        def merge(*args):
+            args[-1].write_bytes(b"merged")
+            video.write_bytes(b"new video")
+
+        with (
+            patch.object(
+                inputs,
+                "describe",
+                side_effect=[("video", (str(video), 1, video)), ("audio", (str(audio), 1, audio))],
+            ),
+            patch.object(inputs, "ff", side_effect=merge),
+            self.assertRaisesRegex(DubError, "变化"),
+        ):
+            import_pair(self.folder, cache)
+        self.assertFalse(list(cache.iterdir()))
+        self.assertEqual(video.read_bytes(), b"new video")
 
     def test_video_audio_and_recovery(self):
         sub = self.folder / "sub"

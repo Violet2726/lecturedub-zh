@@ -10,6 +10,9 @@ from .common import (
     THREADS,
     SR,
     MIN_TEMPO,
+    AUDIO_TOLERANCE_MS,
+    media_number,
+    media_count,
     DubError,
     Job,
     atomic,
@@ -441,29 +444,54 @@ def _encode(job, tmp, backend, directory, burn):
 
 
 def _validate(path, job):
-    meta = probe(path)
-    video = [s for s in meta["streams"] if s["codec_type"] == "video"]
-    audio = [s for s in meta["streams"] if s["codec_type"] == "audio"]
+    return validate_tracks(probe(path), job)
+
+
+def validate_tracks(meta, job):
+    """A container duration is the longest track, not proof of any individual track."""
+    streams = meta.get("streams") if isinstance(meta, dict) else None
+    if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
+        raise DubError("输出轨道信息不完整。", kind="media")
+    video = [s for s in streams if s.get("codec_type") == "video"]
+    audio = [s for s in streams if s.get("codec_type") == "audio"]
     expected = ["zho", "eng"] if job.cfg["keep_original"] else ["zho"]
-    if len(video) != 1 or any(s["codec_type"] == "subtitle" for s in meta["streams"]):
-        raise DubError("输出视频流数量异常或重复添加了字幕。")
-    if [s.get("tags", {}).get("language") for s in audio] != expected or [
-        bool(s["disposition"]["default"]) for s in audio
-    ] != [i == 0 for i in range(len(expected))]:
-        raise DubError("输出音轨或默认中文音轨设置不正确。")
-    video_ms = round(float(video[0].get("duration") or meta["format"]["duration"]) * 1000)
-    audio_ms = round(float(audio[0].get("duration") or meta["format"]["duration"]) * 1000)
-    if abs(video_ms - job.duration) > 150 or abs(audio_ms - job.duration) > 70:
-        raise DubError(f"封装后时长错误，视频 {video_ms} ms，音频 {audio_ms} ms。")
-    starts = [round(float(stream.get("start_time") or 0) * 1000, 3) for stream in video + audio]
-    if any(abs(value) > 5 for value in starts):
-        raise DubError(f"封装后轨道起点偏移 {starts} ms。", kind="media")
-    frames = int(video[0].get("nb_frames", 0))
+    if len(video) != 1 or len(streams) != len(audio) + 1 or not video[0].get("codec_name"):
+        raise DubError("输出必须为一条视频轨及指定音轨。", kind="media")
+    if len(audio) != len(expected):
+        raise DubError("输出音轨数量与生成设置不同。", kind="media")
+    for i, (track, language) in enumerate(zip(audio, expected, strict=True)):
+        tags, flags = track.get("tags"), track.get("disposition")
+        if not (
+            isinstance(tags, dict)
+            and tags.get("language") == language
+            and isinstance(flags, dict)
+            and flags.get("default") == int(i == 0)
+        ):
+            raise DubError("输出音轨或默认中文音轨设置不正确。", kind="media")
+
+    starts, durations = [], {}
+    for name, track in zip(["video", *expected], video + audio, strict=True):
+        start = media_number(track.get("start_time"), name + ".start_time")
+        length = media_number(track.get("duration"), name + ".duration")
+        if start is None or abs(start * 1000) > 5:
+            raise DubError(f"封装后 {name} 轨道起点缺失或偏移超过 5 ms。", kind="media")
+        starts.append(round(start * 1000, 3))
+        if length is None or length <= 0:
+            raise DubError(f"无法核实 {name} 轨道时长。", kind="media")
+        durations[name] = round(length * 1000)
+        tolerance = 150 if name == "video" else AUDIO_TOLERANCE_MS
+        if abs(durations[name] - job.duration) > tolerance:
+            raise DubError(
+                f"封装后 {name} 轨道为 {durations[name]} ms，预期 {job.duration} ms。",
+                kind="media",
+            )
+    frames = media_count(video[0], "nb_frames", default=0)
     if job.info["frames"] and frames != job.info["frames"]:
-        raise DubError(f"输出帧数 {frames} 与原片不一致。")
+        raise DubError(f"输出帧数 {frames} 与原片不一致。", kind="media")
     return dict(
-        video_ms=video_ms,
-        audio_ms=audio_ms,
+        video_ms=durations["video"],
+        audio_ms=durations["zho"],
+        original_ms=durations.get("eng"),
         stream_start_ms=starts,
         frames=frames,
         codec=video[0]["codec_name"],
@@ -515,8 +543,15 @@ def mux(job: Job):
             )
 
     if ready and old.get("key") == key:
-        check_inputs()
-        return dict(summary="成片已是最新", cached=True, media=old["media"], **detail)
+        try:
+            media = _validate(job.mp4, job)
+        except DubError as exc:
+            if failure_kind(exc) != "media":
+                raise
+            ready = False
+        else:
+            check_inputs()
+            return dict(summary="成片已是最新", cached=True, media=media, **detail)
     backends = ["nvdec+nvenc", "nvenc", "libx264"]
     if not burn and job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
         backends.insert(0, "copy")

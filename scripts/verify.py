@@ -33,6 +33,7 @@ from lecturedub_zh.common import (
 )
 from lecturedub_zh.offline import local_environment, deny_ip, exclusive
 from lecturedub_zh.review import checked_report
+from lecturedub_zh.render import validate_tracks
 from lecturedub_zh.subtitles import parse_time, read_srt
 from lecturedub_zh.captions import compose, prepare_files, ass
 
@@ -493,12 +494,9 @@ def verify(job, example=None):
 
     result = {}
     out = probe(job.mp4)
+    tracks = validate_tracks(out, job)
     video = next(x for x in out["streams"] if x["codec_type"] == "video")
     audio = next(x for x in out["streams"] if x["codec_type"] == "audio")
-    if any(x["codec_type"] == "subtitle" for x in out["streams"]):
-        raise DubError("出现重复的字幕轨。")
-    if audio["tags"]["language"] != "zho" or not audio["disposition"]["default"]:
-        raise DubError("默认音轨不是中文。")
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
@@ -567,6 +565,7 @@ def verify(job, example=None):
         video_payload_identical=video_hash(job.source) == video_hash(job.mp4),
         video_s=float(video["duration"]),
         audio_s=float(audio["duration"]),
+        original_audio_ms=tracks["original_ms"],
         captions=captions,
         subtitle_tracks=0,
         subtitle_count=len(zh),
