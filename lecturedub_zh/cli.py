@@ -121,6 +121,9 @@ def finalize_config(args):
     media = source_info(src)
     supplied = supplied_tracks(src, media, args.english, args.chinese)
     fingerprint = sha(src)
+    expected = vars(args).pop("source_sha256", None)
+    if expected and expected != fingerprint:
+        raise DubError("文件内容和导入时不同，请定位原片或另建任务。", kind="source")
     if source_stat != file_identity(src):
         raise DubError("读取时片源已变化，请待写入完成后再处理。", kind="conflict")
     out = (

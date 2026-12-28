@@ -18,6 +18,7 @@ from . import __version__
 from . import cli
 from .common import (
     CODE,
+    PROTOCOL,
     ROOT,
     DubError,
     Job,
@@ -229,7 +230,7 @@ def snapshot(job, *, include_waveform=True):
         edition=job.run.name,
         warning=warning,
         revision=token,
-        media=job.info,
+        media={**job.info, "source_sha256": job.cfg["sha256"]},
         # A guarded script edit cannot change the original audio. Null keeps the
         # open waveform and viewport, while an empty string clears missing audio.
         waveform=waveform(job.asr_wav) if include_waveform else None,
@@ -326,6 +327,7 @@ def run(request):
         args.extend(["--stop-after", request["stop"]])
     parsed = cli.parser().parse_args(args)
     parsed.studio_options = options
+    parsed.source_sha256 = request.get("source_sha256")
     cli.execute(parsed)
     return dispatch(dict(op="open", input=request["input"], output=request["output"]))
 
@@ -417,11 +419,13 @@ def health(verify):
     )
 
 
-def check_source(path, expected):
+def check_source(path, expected=None):
     try:
         before = file_identity(path)
-        if path.is_file() and sha(path) == expected and file_identity(path) == before:
-            return
+        if path.is_file():
+            actual = sha(path)
+            if (not expected or actual == expected) and file_identity(path) == before:
+                return actual
     except FileNotFoundError:
         pass
     raise DubError("找不到原片或文件内容已改变，请重新定位同一份原片。", kind="source")
@@ -435,10 +439,16 @@ def dispatch(request):
         source = local_path(request["input"])
         if not source.is_file():
             raise DubError("找不到源视频，请确认位置和文件访问权限。")
-        media = source_info(source)
+        initial = file_identity(source)
+        expected = None
         if request.get("output"):
             identity = read(local_path(request["output"]) / "job.json", {})
-            check_source(source, identity.get("sha256"))
+            expected = identity.get("sha256")
+            if not expected:
+                raise DubError("工作记录缺少原片摘要。", kind="cache")
+        checksum = check_source(source, expected)
+        media = source_info(source)
+        media["source_sha256"] = checksum
         try:
             frame = ff(
                 "-ss",
@@ -464,6 +474,8 @@ def dispatch(request):
             media["poster"] = base64.b64encode(frame).decode()
         except DubError:
             pass  # A missing library thumbnail must not prevent a valid import.
+        if initial != file_identity(source):
+            raise DubError("读取时片源已变化，请重新导入。", kind="source")
         return media
     if op == "run":
         return run(request)
@@ -481,6 +493,72 @@ def dispatch(request):
     raise DubError("未知操作，请检查工作站和引擎版本。")
 
 
+REQUEST_LIMIT = 16 * 1024 * 1024
+
+
+def decode_request(raw):
+    """Validate the single bounded UTF-8 command before accessing project state."""
+
+    def require(condition):
+        if not condition:
+            raise DubError("工作站和引擎的通信格式不匹配，请检查安装版本。", kind="protocol")
+
+    require(len(raw) <= REQUEST_LIMIT and raw.endswith(b"\n"))
+    try:
+        packet = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise DubError("引擎请求不是有效的 UTF-8 JSON。", kind="protocol") from exc
+    require(
+        isinstance(packet, dict)
+        and type(packet.get("protocol")) is int
+        and packet["protocol"] == PROTOCOL
+    )
+    r = packet.get("request")
+    require(isinstance(r, dict))
+    op = r.get("op")
+    require(op in ("health", "probe", "open", "save", "spoken", "run", "deliver"))
+    if op == "health":
+        require(type(r.get("verify", False)) is bool)
+        return r
+
+    def text(key):
+        return isinstance(r.get(key), str) and r[key].strip() and "\0" not in r[key]
+
+    require(text("input"))
+    if op != "probe" or "output" in r:
+        require(text("output"))
+    if op in ("save", "spoken", "deliver"):
+        require(text("revision"))
+    if op == "run":
+        options = r.get("options", {})
+        require(isinstance(options, dict) and r.get("stop") in (None, "translate", "align"))
+        if "source_sha256" in r:
+            require(text("source_sha256") and len(r["source_sha256"]) == 64)
+        for k, v in options.items():
+            if k in ("english", "chinese", "glossary", "reference"):
+                require(isinstance(v, str) and v.strip() and "\0" not in v)
+            elif k in ("no_separate", "keep_original"):
+                require(type(v) is bool)
+            elif k == "bg_db":
+                require(type(v) in (float, int) and -90 <= v <= 6)
+            else:
+                require(k == "subtitles" and v in ("bilingual", "existing"))
+    if op == "save":
+        require(r.get("track") in ("en", "zh") and isinstance(r.get("cues"), list) and r["cues"])
+        for row in r["cues"]:
+            require(
+                isinstance(row, dict)
+                and isinstance(row.get("text"), str)
+                and type(row.get("start")) is int
+                and type(row.get("end")) is int
+            )
+    if op == "spoken":
+        require(type(r.get("index")) is int and isinstance(r.get("spoken"), str))
+    if op == "deliver":
+        require(text("destination") and text("edition") and type(r.get("voice", False)) is bool)
+    return r
+
+
 def watch_parent():
     # The client keeps its end open until the reply. EOF also covers an application crash.
     import _thread
@@ -495,7 +573,7 @@ def main():
     try:
         local_environment()
         deny_ip()
-        request = json.loads(sys.stdin.buffer.readline())
+        request = decode_request(sys.stdin.buffer.readline(REQUEST_LIMIT + 1))
         if request["op"] in ("run", "deliver") or (
             request["op"] == "health" and request.get("verify")
         ):

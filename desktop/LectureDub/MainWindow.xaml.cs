@@ -26,11 +26,13 @@ public partial class MainWindow : Window
     private Document? document;
     private Health? health;
     private Playback? playback;
+    private FileStream? sourceLease;
     private bool busy, initialized, closing, binding, checkingEngine;
 
     internal MainWindow(Workspace workspace, Engine engine)
     {
         this.workspace = workspace;
+        queue = new GenerationQueue(workspace);
         this.engine = engine;
         try { preferences = workspace.Settings; }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
@@ -80,9 +82,8 @@ public partial class MainWindow : Window
     private bool Ready => health is { Missing.Length: 0 };
     private string Storage => preferences.Storage ?? workspace.DefaultStorage;
     private bool Editable => active is { IsBusy: false } && !busy && document != null;
-    private bool CanHear => active?.State is "mux" or "align" && document?.Stage == active.State &&
-        active.Options == document.Options && !Dirty;
-    private bool CanExport => CanHear && active?.State == "mux" && !TimePending;
+    private bool CanHear => active?.HasAudio(document) == true && !Dirty;
+    private bool CanExport => CanHear && document?.Stage == "mux" && !TimePending;
 
     private void AccessibilityChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -234,6 +235,7 @@ public partial class MainWindow : Window
         (string? label, RoutedEventHandler? action) = kind switch
         {
             "draft" => ("打开草稿目录", (_, _) => RevealFolder(workspace.Drafts)),
+            "source" => ("定位原片", Relink),
             "conflict" or "cache" => ("重新载入", Reload),
             "dependency" or "device" or "gpu_memory" => ("检查引擎", EnvironmentMenu),
             "input" or "preview" when active != null && !File.Exists(active.Input) &&
@@ -396,6 +398,8 @@ public partial class MainWindow : Window
         DismissLibrary();
         SetExpanded(false);
         playback?.Close();
+        sourceLease?.Dispose();
+        sourceLease = null;
         if (active != project) SetReading(false);
         active = project;
         PreparePreview();
@@ -415,42 +419,49 @@ public partial class MainWindow : Window
         TotalTime.Text = "/ " + project.Duration;
         Find.Clear();
         AllTab.IsChecked = true;
-        if (!project.IsBusy)
+        bool existing = project.Revision != null || project.HasDraft ||
+            project.State is "translate" or "align" or "edited" or "mux";
+        try
         {
-            bool existing = project.Revision != null || project.HasDraft ||
-                project.State is "translate" or "align" or "edited" or "mux";
-            try
+            bool load = !project.IsBusy && Directory.Exists(Path.Combine(project.Output, "runs"));
+            sourceLease = await project.HoldSource(load && opened == null);
+            if (opened != null || load)
             {
-                if (opened != null || Directory.Exists(Path.Combine(project.Output, "runs")))
-                {
-                    Status.Text = "正在核对稿件与成片…";
-                    var doc = opened ?? await engine.Open(project);
-                    if (active != project) return;
-                    if (project.State is not ("failed" or "interrupted")) project.State = project.Edition(doc);
-                    Bind(doc);
-                }
-                else if (existing)
-                    throw new IOException($"未找到任务的运行记录。请检查磁盘或还原工作目录。{project.Output}");
+                Status.Text = "正在核对稿件与成片…";
+                var doc = opened ?? await engine.Open(project);
+                if (active != project) return;
+                if (project.State is not ("failed" or "interrupted")) project.State = project.Edition(doc);
+                Bind(doc);
             }
-            catch (EngineException ex) when (ex.Kind == "cache" && !existing && project.State is "interrupted" or "failed")
-            {
-                // The first run may stop between creating runs/ and committing its configuration.
-                Warn(ex.Message);
-            }
-            catch (Exception ex)
-            {
-                project.OpenError = ex.Message;
-                Bind(null);
-                if (project.HasDraft && ex is InvalidDataException)
-                    Warn("本地草稿无法读取，原文件未更改。可在草稿目录检查文件后重新载入。", "draft");
-                else Warn(project.OpenError, (ex as EngineException)?.Kind);
-            }
+            else if (existing && !project.IsBusy)
+                throw new IOException($"未找到任务的运行记录。请检查磁盘或还原工作目录。{project.Output}");
+        }
+        catch (EngineException ex) when (ex.Kind == "cache" && !existing && project.State is "interrupted" or "failed")
+        {
+            // The first run may stop between creating runs/ and committing its configuration.
+            Warn(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            sourceLease?.Dispose();
+            sourceLease = null;
+            project.OpenError = ex.Message;
+            Bind(null);
+            if (project.HasDraft && ex is InvalidDataException)
+                Warn("本地草稿无法读取，原文件未更改。可在草稿目录检查文件后重新载入。", "draft");
+            else Warn(project.OpenError, (ex as EngineException)?.Kind);
         }
         if (!project.NeedsRecovery && !string.IsNullOrEmpty(project.Error)) Warn(project.Error, project.ErrorKind);
         if (document == null)
         {
             workspace.Save(project);
-            ShowPreview(false, project.Position);
+            if (sourceLease != null) ShowPreview(false, project.Position);
+            else
+            {
+                PreviewPoster.Source = null;
+                PreviewLoading.Visibility = Visibility.Collapsed;
+                Video.Visibility = Visibility.Hidden;
+            }
             RefreshCounts();
         }
         Status.Text = project.NeedsRecovery ? "工作稿未载入，生成和交付已暂停" :
@@ -554,7 +565,7 @@ public partial class MainWindow : Window
         {
             Input = info.Input,
             Output = folder,
-            Media = info.Media,
+            Media = doc.Media,
             Options = doc.Options,
             State = doc.Stage,
             Revision = doc.Revision
@@ -618,12 +629,17 @@ public partial class MainWindow : Window
     {
         if (active is not { IsBusy: false } p) return;
         var picker = new OpenFileDialog { Filter = Dialogs.VideoTypes, Title = "重新定位同一份原片" };
-        if (!File.Exists(Path.Combine(p.Output, "job.json"))) { Warn("首次生成后才能校验和重新定位原片。"); return; }
+        bool created = File.Exists(Path.Combine(p.Output, "job.json"));
+        if (!created && p.Media.SourceSha256 == null) { Warn("任务没有原片摘要，请重新导入。"); return; }
         if (picker.ShowDialog(this) != true || !Workspace.IsLocal(picker.FileName)) return;
-        await engine.Request<MediaInfo>(new { op = "probe", input = picker.FileName, p.Output });
+        var media = await engine.Request<MediaInfo>(new { op = "probe", input = picker.FileName, output = created ? p.Output : null });
+        if (p.Media.SourceSha256 is string known && media.SourceSha256 != known)
+            throw new EngineException("source", "文件与导入时不同，请选择同一份原片。");
+        string previous = p.Input;
         p.Input = picker.FileName;
+        try { workspace.Save(p); }
+        catch { p.Input = previous; throw; }
         p.RefreshName();
-        workspace.Save(p);
         await SelectProject(p);
     });
 
@@ -644,7 +660,8 @@ public partial class MainWindow : Window
     {
         JobLocation.IsEnabled = active != null && Directory.Exists(active.Output);
         ReopenTask.IsEnabled = RemoveTask.IsEnabled = active is { IsBusy: false };
-        LocateSource.IsEnabled = ReopenTask.IsEnabled && active != null && File.Exists(Path.Combine(active.Output, "job.json"));
+        LocateSource.IsEnabled = ReopenTask.IsEnabled && active != null &&
+            (active.Media.SourceSha256 != null || File.Exists(Path.Combine(active.Output, "job.json")));
     }
 
     private void ShowMenu(object sender, RoutedEventArgs e)
@@ -907,5 +924,6 @@ public partial class MainWindow : Window
         draftTimer.Stop();
         CancelFrame();
         playback?.Dispose();
+        sourceLease?.Dispose();
     }
 }

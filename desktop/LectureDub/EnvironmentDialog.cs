@@ -190,7 +190,7 @@ internal sealed class EnvironmentDialog : Dialogs
                 installer = proc;
                 using var tree = ChildProcesses.Attach(proc);
                 string detail = "";
-                var errors = proc.StandardError.ReadToEndAsync();
+                var errors = Engine.Drain(proc.StandardError);
                 stop.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
                 while (await proc.StandardOutput.ReadLineAsync() is { } line)
                 {

@@ -845,6 +845,7 @@ public partial class MainWindow
         var doc = await engine.Request<Document>(new
         {
             op = "spoken",
+            active.Input,
             active.Output,
             document.Revision,
             current.Index,

@@ -24,6 +24,8 @@ static partial class Program
         {
             using var temp = new TestFolder();
             TestData(new Workspace(temp.Root));
+            TestProtocol().GetAwaiter().GetResult();
+            TestSource(temp.Root).GetAwaiter().GetResult();
             if (args is ["--check-player", var playerRoot])
             {
                 var folder = Path.GetFullPath(playerRoot);
@@ -128,6 +130,34 @@ static partial class Program
         File.WriteAllText(broken, "{\"revision\":\"broken\",\"cues\":[{\"start\":40,\"end\":20,\"text\":\"t\"}]}");
         try { workspace.GetDraft(recovered); throw new InvalidOperationException("inverted timing accepted"); }
         catch (InvalidDataException) { Require(File.Exists(broken), "malformed timeline does not reach the player"); }
+        var queue = new GenerationQueue(workspace);
+        Require(!queue.Enqueue(recovered, "align"), "never queue a project with an unread draft");
+        workspace.ClearDraft(recovered);
+        recovered.State = "mux";
+        recovered.Stop = null;
+        Require(queue.Enqueue(recovered, "translate") && !queue.Enqueue(recovered, null) && queue.Count == 1,
+            "queue acquires a project once");
+        string record = Path.Combine(workspace.Root, "Library", p.Id + ".json");
+        using (File.Open(record, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { queue.Withdraw(recovered); throw new InvalidOperationException("locked catalog overwritten"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Require(recovered.State == "queued" && recovered.Stop == "translate" && queue.Count == 1,
+                    "failed withdrawal preserves queue and requested goal");
+            }
+        }
+        Require(queue.Withdraw(recovered) && recovered.State == "mux" && recovered.Stop == null && queue.Count == 0,
+            "withdrawal restores the previous edition");
+        using (File.Open(record, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { queue.Enqueue(recovered, "align"); throw new InvalidOperationException("locked enqueue"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Require(recovered.State == "mux" && recovered.Stop == null && queue.Count == 0,
+                    "failed enqueue preserves previous edition");
+            }
+        }
         var entry = new Project { Input = p.Input, Output = p.Output, Media = p.Media with { Codec = null! } };
         workspace.Save(entry);
         var errors = new List<string>();
@@ -136,6 +166,73 @@ static partial class Program
         Require(!Workspace.IsLocal(@"\\host\videos\a.mp4") && !Workspace.IsLocal("https://example.invalid"), "local media only");
         Require(workspace.CanStoreJobs(workspace.DefaultStorage) && !workspace.CanStoreJobs(workspace.Runtime) &&
             !workspace.CanStoreJobs(Path.Combine(workspace.RuntimeLocation, "jobs")), "jobs stay outside runtime storage");
+    }
+
+    private static async Task TestSource(string directory)
+    {
+        string file = Path.Combine(directory, "original.dat");
+        File.WriteAllBytes(file, [7, 8, 9]);
+        string fingerprint = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+        var project = new Project
+        {
+            Input = file, Output = directory, Revision = "saved", State = "interrupted",
+            Media = new(6000, 1280, 720, "h264", null, 0, SourceSha256: fingerprint)
+        };
+        using (await project.HoldSource(false))
+        {
+            using var shared = File.OpenRead(file);
+            Require(shared.Length == 3, "source guard permits decoders");
+            shared.Dispose();
+            try { File.WriteAllBytes(file, [1, 2, 3]); throw new InvalidOperationException("held source was replaced"); }
+            catch (IOException) { Require(File.ReadAllBytes(file)[0] == 7, "active source cannot change during audition"); }
+        }
+        var stamp = File.GetLastWriteTimeUtc(file);
+        File.WriteAllBytes(file, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(file, stamp);
+        try { using var invalid = await project.HoldSource(false); throw new InvalidOperationException("replaced source"); }
+        catch (EngineException ex) { Require(ex.Kind == "source", "same-size and same-date source replacement rejected"); }
+        File.Delete(file);
+        var doc = new Document("saved", "mux", project.Media, "", [], [], null, [], 1, 1, new(), "edition");
+        Require(project.HasAudio(doc) && !project.HasAudio(doc with { Revision = "old" }) &&
+            !project.HasAudio(doc with { Options = new Options(KeepOriginal: true) }),
+            "attempt status is independent of a verified edition, revision and settings");
+        project.State = "running";
+        Require(!project.HasAudio(doc), "generation closes old audio before a switch");
+    }
+
+    private static async Task TestProtocol()
+    {
+        const string result = """{"protocol":1,"event":"result","data":{"files":["dubbed.mp4"]}}""";
+        static void Invalid(Action action)
+        {
+            try { action(); }
+            catch (EngineException ex) when (ex.Kind is "protocol" or "process") { return; }
+            throw new InvalidOperationException("Accepted an inconsistent reply");
+        }
+        var reply = new EngineReply<JsonElement>();
+        reply.Accept(result);
+        Require(reply.Finish(0, "", default).GetProperty("files")[0].GetString() == "dubbed.mp4",
+            "typed versioned terminal response");
+        Invalid(() => reply.Accept(result));
+        Invalid(() => reply.Finish(3, "failed", default));
+        Invalid(() => new EngineReply<Health>().Accept(result));
+        Invalid(() => new EngineReply<Document>().Accept(result));
+        Invalid(() => new EngineReply<MediaInfo>().Accept(result));
+        Invalid(() => new EngineReply<JsonElement>().Finish(0, "", default));
+        Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":2,"event":"started"}"""));
+        Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":1,"event":"progress","current":11,"total":10}"""));
+        var lines = new List<string>();
+        var large = new string('圆', 32769);
+        using var input = new StringReader($"{large}\n{result}\n");
+        await foreach (var line in Engine.Messages(input, default)) lines.Add(line);
+        Require(lines.SequenceEqual([large, result]), "framing survives multiple reads and coalesced messages");
+        try
+        {
+            using var truncated = new StringReader(result);
+            await foreach (var _ in Engine.Messages(truncated, default)) { }
+            throw new InvalidOperationException("Accepted message without newline");
+        }
+        catch (EngineException ex) { Require(ex.Kind == "protocol", "truncated reply rejected"); }
     }
 
     private static async Task Wait(Func<bool> when, string description, int timeoutSeconds = 30)

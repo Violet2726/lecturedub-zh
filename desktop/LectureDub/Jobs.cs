@@ -6,9 +6,59 @@ using Microsoft.Win32;
 
 namespace LectureDub;
 
+// Persist a transition before changing queue membership. A failed write must leave
+// the retry goal, displayed state and actual pending work in agreement.
+internal sealed class GenerationQueue(Workspace store)
+{
+    private readonly List<(Project Project, string State, string? Stop)> pending = [];
+    public int Count => pending.Count;
+
+    private void Transition(Project project, string state, string? stop)
+    {
+        var prior = (project.State, project.Stop);
+        project.Stop = stop;
+        project.State = state;
+        try { store.Save(project); }
+        catch
+        {
+            project.Stop = prior.Stop;
+            project.State = prior.State;
+            throw;
+        }
+    }
+
+    public bool Enqueue(Project project, string? stop)
+    {
+        if (project.IsBusy || project.NeedsRecovery || project.HasDraft) return false;
+        var previous = (project, project.State, project.Stop);
+        Transition(project, "queued", stop);
+        pending.Add(previous);
+        return true;
+    }
+
+    public bool Withdraw(Project project)
+    {
+        int i = pending.FindIndex(item => item.Project == project);
+        if (i < 0) return false;
+        var prior = pending[i];
+        Transition(project, prior.State, prior.Stop);
+        pending.RemoveAt(i);
+        return true;
+    }
+
+    public Project Take()
+    {
+        var project = pending[0].Project;
+        pending.RemoveAt(0);
+        project.State = "running";
+        project.Error = project.ErrorKind = null;
+        return project;
+    }
+}
+
 public partial class MainWindow
 {
-    private readonly List<(Project Project, string State, string? Stop)> queue = [];
+    private readonly GenerationQueue queue;
     private bool exitPending;
     private readonly Stopwatch elapsed = new();
     private CancellationTokenSource? stopSource, deliverySource;
@@ -24,21 +74,8 @@ public partial class MainWindow
     private async void Schedule(string? stop) => await Guard(async () =>
     {
         if (active is not { IsRunning: false, NeedsRecovery: false } p || !Ready) return;
-        int waiting = queue.FindIndex(item => item.Project == p);
-        if (waiting >= 0)
+        if (queue.Withdraw(p))
         {
-            var previous = queue[waiting];
-            string? goal = p.Stop;
-            p.State = previous.State;
-            p.Stop = previous.Stop;
-            try { workspace.Save(p); }
-            catch
-            {
-                p.State = "queued";
-                p.Stop = goal;
-                throw;
-            }
-            queue.RemoveAt(waiting);
             if (document == null && File.Exists(Path.Combine(p.Output, "job.json"))) await SelectProject(p);
             UpdateElapsed();
             Status.Text = "已取消排队，原任务状态已恢复";
@@ -50,18 +87,7 @@ public partial class MainWindow
 
     private void Enqueue(Project project, string? stop)
     {
-        if (project.IsBusy) return;
-        var previous = (project, project.State, project.Stop);
-        project.Stop = stop;
-        project.State = "queued";
-        try { workspace.Save(project); }
-        catch
-        {
-            project.State = previous.State;
-            project.Stop = previous.Stop;
-            throw;
-        }
-        queue.Add(previous);
+        if (!queue.Enqueue(project, stop)) return;
         UpdateElapsed();
         if (running == null) _ = ProcessQueue();
         UpdateControls();
@@ -101,10 +127,7 @@ public partial class MainWindow
     {
         while (queue.Count > 0 && !closing)
         {
-            var project = running = queue[0].Project;
-            queue.RemoveAt(0);
-            project.Error = project.ErrorKind = null;
-            project.State = "running";
+            var project = running = queue.Take();
             RunName.Text = project.Name;
             RunName.ToolTip = project.Input;
             RunCard.Visibility = Visibility.Visible;
@@ -146,16 +169,28 @@ public partial class MainWindow
                     };
                 }
             }
-            catch (OperationCanceledException)
-            {
-                project.State = "interrupted";
-                project.Error = "任务已停止。重新生成将从已校验的片段继续。";
-            }
             catch (Exception ex)
             {
-                project.State = "failed";
+                bool stopped = ex is OperationCanceledException;
                 project.ErrorKind = (ex as EngineException)?.Kind;
-                project.Error = ex.Message;
+                project.Error = stopped ? "任务已停止。重新生成将从已校验的片段继续。" : ex.Message;
+                // Keep editing disabled until the engine has recovered a possible
+                // interrupted switch and checked the previous edition again.
+                if (active == project && project.Revision != null && !exitPending && !closing)
+                {
+                    try
+                    {
+                        var recovered = await engine.Open(project);
+                        if (active == project && !closing) Bind(recovered);
+                    }
+                    catch (Exception open)
+                    {
+                        project.OpenError = open.Message;
+                        project.ErrorKind = (open as EngineException)?.Kind;
+                        if (active == project && !closing) Bind(null);
+                    }
+                }
+                project.State = stopped ? "interrupted" : "failed";
             }
             finally
             {
@@ -169,8 +204,9 @@ public partial class MainWindow
             catch (Exception ex) { Report(ex); }
             if (project.Error != null && active == project)
             {
-                Warn(project.Error, project.ErrorKind);
-                Status.Text = project.State == "interrupted" ? "任务可继续" : "生成未完成。请查看任务详情。";
+                Warn(project.OpenError ?? project.Error, project.ErrorKind);
+                Status.Text = CanExport ? "本次未完成，仍可导出上次核验通过的成片" :
+                    project.State == "interrupted" ? "任务可继续" : "生成未完成。请查看任务详情。";
             }
             running = null;
             if (exitPending)
@@ -224,7 +260,9 @@ public partial class MainWindow
             await engine.Request<JsonElement>(new
             {
                 op = "deliver",
+                p.Input,
                 p.Output,
+                document.Edition,
                 document.Revision,
                 destination = dest.Value.Folder,
                 voice = dest.Value.Voice

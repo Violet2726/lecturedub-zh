@@ -442,6 +442,29 @@ static partial class Program
         win.Dubbed.IsChecked = true;
         await Wait(() => mediaPlayer.State == LibVLCSharp.Shared.VLCState.Paused && mediaPlayer.VoutCount > 0,
             "verified video still previews after a missing source");
+        // Use a private substitute with the same length and timestamp. The saved project
+        // still points to the original content identity, even after the editor reopens.
+        string substitute = Path.Combine(store.Root, "substitute.mp4");
+        File.Copy(path, substitute);
+        var date = File.GetLastWriteTimeUtc(substitute);
+        using (var file = File.Open(substitute, FileMode.Open, FileAccess.ReadWrite))
+        {
+            file.Seek(-1,SeekOrigin.End);
+            int value = file.ReadByte();
+            file.Seek(-1,SeekOrigin.End);
+            file.WriteByte((byte)(value ^ 1));
+        }
+        File.SetLastWriteTimeUtc(substitute,date);
+        catalogEntry.Input = substitute;
+        win.ReopenTask.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Wait(() => win.Projects.IsEnabled && catalogEntry.NeedsRecovery, "replaced original blocks the session");
+        Require(!win.Video.IsVisible && win.PreviewPoster.Source == null && !win.GenerateButton.IsEnabled &&
+            !win.ExportButton.IsEnabled && !win.Dubbed.IsEnabled && win.RecoveryButton.Content?.ToString() == "定位原片",
+            "no substituted video, stale transcript or export after a failed identity check");
+        catalogEntry.Input = path;
+        win.ReopenTask.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Wait(() => win.Projects.IsEnabled && win.ExportButton.IsEnabled && !catalogEntry.NeedsRecovery,
+            "correct original restores verified edition");
         win.Close();
         Require((await engine.Open(completed)).Revision == original.Revision, "source job untouched");
     }

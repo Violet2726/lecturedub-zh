@@ -44,7 +44,7 @@ internal static class Format
 }
 
 internal sealed record MediaInfo(int Duration, int Width, int Height, string Codec,
-    int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1)
+    int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1, string? SourceSha256 = null)
 {
     [JsonIgnore] public bool Valid => Duration > 0 && Width > 0 && Height > 0 && !string.IsNullOrWhiteSpace(Codec);
 }
@@ -61,8 +61,37 @@ internal sealed record Metric(string Stage, string? Summary, double Seconds, dou
     int? Generated, int? Total, bool? Cached);
 
 internal sealed record Document(string Revision, string Stage, MediaInfo Media, string Warning, Cue[] English,
-    Line[] Lines, byte[]? Waveform, Metric[] Stages, double? Seconds, double? PeakMib, Options Options)
+    Line[] Lines, byte[]? Waveform, Metric[] Stages, double? Seconds, double? PeakMib, Options Options, string Edition)
 {
+    // These invariants are required by binary-search navigation, source editing and draft binding.
+    internal bool IsValid()
+    {
+        if (Media is not { Valid: true } || string.IsNullOrEmpty(Revision) || string.IsNullOrEmpty(Edition) ||
+            Stage is not ("source" or "edited" or "translate" or "align" or "mux") || Options == null ||
+            Lines == null || English == null || Stages == null || Stages.Any(s => s == null) ||
+            Waveform is { Length: > 96 * 1024 } || (Stage != "source" && Lines.Length == 0)) return false;
+        int end = 0;
+        foreach (var cue in English)
+        {
+            if (cue == null || cue.Start < end || cue.End <= cue.Start || cue.End > Media.Duration ||
+                string.IsNullOrWhiteSpace(cue.Text)) return false;
+            end = cue.End;
+        }
+        end = 0;
+        for (int i = 0; i < Lines.Length; i++)
+        {
+            var line = Lines[i];
+            if (line == null || line.Index != i + 1 || line.Start < end || line.End <= line.Start ||
+                line.End > Media.Duration || string.IsNullOrWhiteSpace(line.Chinese) ||
+                string.IsNullOrEmpty(line.Identity) || line.English == null || line.Spoken == null ||
+                line.Qc == null || line.Notes == null || line.TranslationChecks == null ||
+                line.TranslationChecks.Any(e => e == null) || line.Sources == null ||
+                line.Sources.Any(n => (uint)n >= (uint)English.Length)) return false;
+            end = line.End;
+        }
+        return true;
+    }
+
     [JsonIgnore]
     public string? RunSummary => Seconds is double sec && Media.Duration > 0 ?
         $"上次用时 {sec:0.0} 秒    ·    RTF {sec * 1000 / Media.Duration:0.00}" +
@@ -73,5 +102,5 @@ internal sealed record Options(
     string? English = null, string? Chinese = null, string? Reference = null, string? Glossary = null,
     bool NoSeparate = false, bool KeepOriginal = false, string Subtitles = "bilingual", double BgDb = -4);
 
-internal sealed record EngineEvent(string Event, string? Stage, string? Device, string? Label, string? Summary,
+internal sealed record EngineEvent(int Protocol, string Event, string? Stage, string? Device, string? Label, string? Summary,
     int Current, int Total, double? PeakMib, string? Kind, string? Message, JsonElement Data);

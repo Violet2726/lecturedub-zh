@@ -138,6 +138,16 @@ public partial class MainWindow
     {
         if (active == null || closing) return;
         chinese &= CanHear;
+        if (!chinese && (sourceLease == null ||
+            !string.Equals(sourceLease.Name, active.Input, StringComparison.OrdinalIgnoreCase)))
+        {
+            playback?.Close();
+            CancelFrame();
+            Video.Visibility = Visibility.Hidden;
+            PreviewPoster.Source = null;
+            Warn("原片已移动或尚未通过核对，请重新定位。", "source");
+            return;
+        }
         changingAudio = true;
         Dubbed.IsChecked = chinese;
         Original.IsChecked = !chinese;

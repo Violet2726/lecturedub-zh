@@ -496,10 +496,15 @@ def samples(audio, start, end):
     return audio.read(end - start, dtype="float32")
 
 
+PROTOCOL = 1
+
+
 def notify(event, **data):
     """Keep machine events separate from console output and third-party messages."""
     if os.environ.get("LECTUREDUB_ZH_EVENTS") == "1":
-        message = json.dumps(dict(event=event, **data), ensure_ascii=False, allow_nan=False)
+        message = json.dumps(
+            dict(protocol=PROTOCOL, event=event, **data), ensure_ascii=False, allow_nan=False
+        )
         try:
             sys.__stdout__.buffer.write(message.encode("utf-8") + b"\n")
             sys.__stdout__.buffer.flush()

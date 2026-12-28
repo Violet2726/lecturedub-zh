@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
@@ -126,6 +127,35 @@ internal sealed class Project : Observable
 
     // Preview and delivery are valid only for the rendering options used for this edition.
     public string Edition(Document doc) => doc.Stage is "mux" or "align" && Options != doc.Options ? "edited" : doc.Stage;
+
+    public bool HasAudio(Document? document) => !IsBusy && !NeedsRecovery &&
+        document?.Stage is "align" or "mux" && document.Revision == Revision && document.Options == Options;
+
+    // Keep the original read-shared for the active session, including the time
+    // between a verified open and a later switch from the dub to the original.
+    public async Task<FileStream> HoldSource(bool engineWillCheck)
+    {
+        FileStream? handle = null;
+        try
+        {
+            handle = new FileStream(Input, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (!engineWillCheck && Media.SourceSha256 is string expected)
+            {
+                var actual = await SHA256.HashDataAsync(handle);
+                if (!string.Equals(Convert.ToHexString(actual), expected, StringComparison.OrdinalIgnoreCase))
+                    throw new EngineException("source", "原片内容和导入时不同，请定位原片或另建任务。");
+            }
+            return handle;
+        }
+        catch (Exception ex)
+        {
+            handle?.Dispose();
+            if (ex is IOException or UnauthorizedAccessException)
+                throw new EngineException("source", "无法读取原片，请检查文件位置和占用情况。" + ex.Message);
+            throw;
+        }
+    }
 
     public void RefreshName() => Raise(nameof(Name));
 }
@@ -284,12 +314,16 @@ internal sealed class Workspace(string directory)
         var path = Path.Combine(Drafts, $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.srt");
         using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
         using (var text = new StreamWriter(file))
+        {
             for (int i = 0; i < draft.Cues.Length; i++)
             {
                 var cue = draft.Cues[i];
-                string Stamp(int ms) => TimeSpan.FromMilliseconds(ms).ToString(@"hh\:mm\:ss\,fff");
+                static string Stamp(int ms) => FormattableString.Invariant($"{ms / 3600000:00}:{ms / 60000 % 60:00}:{ms / 1000 % 60:00},{ms % 1000:000}");
                 text.WriteLine($"{i + 1}\n{Stamp(cue.Start)} --> {Stamp(cue.End)}\n{cue.Text}\n");
             }
+            text.Flush();
+            file.Flush(true);
+        }
         ClearDraft(project);
         return path;
     }

@@ -271,3 +271,65 @@ class Studio(unittest.TestCase):
         ):
             self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
         self.assertEqual(failure.exception.kind, "busy")
+
+
+class Protocol(unittest.TestCase):
+    def test_invalid_pipe_messages_stop_before_dispatch(self):
+        for data in (
+            b"{}\n",
+            b"[1,2]\n",
+            b"{broken\n",
+            b"\xff\n",
+            b'{"protocol":false,"request":{"op":"health"}}\n',
+            b'{"protocol":2,"request":{"op":"health"}}\n',
+        ):
+            with self.subTest(data=data), self.assertRaises(DubError) as blocked:
+                studio.decode_request(data)
+            self.assertEqual(blocked.exception.kind, "protocol")
+
+    def test_rejects_type_confusion_and_incomplete_commands(self):
+        for command in (
+            dict(op="health", verify="false"),
+            dict(op="run", input="a", output="b", options=dict(keep_original="false")),
+            dict(op="run", input="a", output="b", options=dict(bg_db=float("inf"))),
+            dict(op="run", input="a", output="b", options=dict(unknown=True)),
+            dict(op="save", input="a", output="b", revision="v", track="other", cues=[]),
+            dict(
+                op="save",
+                input="a",
+                output="b",
+                revision="v",
+                track="en",
+                cues=[dict(start=False, end=100, text="a")],
+            ),
+            dict(op="spoken", input="a", output="b", revision="v", index=True, spoken="a"),
+            dict(op="deliver", input="a", output="b", revision="v", destination="c", voice=True),
+            dict(op="open", output="b"),
+            dict(op="other"),
+            dict(op=[]),
+        ):
+            raw = json.dumps(dict(protocol=1, request=command)).encode() + b"\n"
+            with self.subTest(command=command), self.assertRaises(DubError) as blocked:
+                studio.decode_request(raw)
+            self.assertEqual(blocked.exception.kind, "protocol")
+        raw = b'{"protocol":1,"request":{"op":"health","verify":false}}\n'
+        self.assertEqual(studio.decode_request(raw), dict(op="health", verify=False))
+        with patch.object(studio, "REQUEST_LIMIT", len(raw) - 1), self.assertRaises(DubError):
+            studio.decode_request(raw)
+
+    def test_a_pipe_error_is_one_versioned_terminal_message(self):
+        import subprocess
+        import sys
+        from lecturedub_zh.common import CODE
+
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "lecturedub_zh.studio"],
+            input=b'{"protocol":2,"request":{"op":"health"}}\n',
+            cwd=CODE,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 1)
+        data = json.loads(result.stdout)
+        self.assertEqual((data["event"], data["kind"], data["protocol"]), ("error", "protocol", 1))
+        self.assertNotIn(b"Traceback", result.stderr)

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
@@ -17,8 +18,58 @@ internal sealed class EngineException(string kind, string message) : Exception(m
 internal sealed record Health(string Version, string Device, long? FreeMib, string[] Missing,
     string[] Models, string Offline);
 
+// A controller may stream progress, then produce exactly one terminal event.
+internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
+{
+    private T? result;
+    private EngineException? failure;
+    private bool received;
+
+    public void Accept(string line)
+    {
+        if (failure != null || received)
+            throw new EngineException("protocol", "引擎在结束后仍有输出。");
+        var ev = JsonSerializer.Deserialize<EngineEvent>(line, Format.Json);
+        if (ev?.Protocol != Engine.Protocol)
+            throw new EngineException("protocol", "工作站与引擎通信版本不一致，请重新安装同一版本。");
+        switch (ev.Event)
+        {
+            case "result" when ev.Data.ValueKind == JsonValueKind.Object:
+                result = ev.Data.Deserialize<T>(Format.Json);
+                if (result == null || result is Document doc && !doc.IsValid() ||
+                    result is MediaInfo { Valid: false } || result is Health h &&
+                    (h.Missing == null || h.Models == null || h.Device == null || string.IsNullOrEmpty(h.Version)))
+                    throw new EngineException("protocol", "引擎返回的数据不完整，已停止载入。");
+                received = true;
+                break;
+            case "error" when !string.IsNullOrWhiteSpace(ev.Kind) && !string.IsNullOrWhiteSpace(ev.Message):
+                failure = new EngineException(ev.Kind, ev.Message);
+                break;
+            case "progress" when ev.Total > 0 && ev.Current >= 0 && ev.Current <= ev.Total:
+            case "stage":
+            case "completed":
+            case "started":
+                progress?.Report(ev);
+                break;
+            default:
+                throw new EngineException("protocol", "引擎消息格式不符合协议。");
+        }
+    }
+
+    public T Finish(int code, string tail, CancellationToken cancellation)
+    {
+        if (failure?.Kind == "interrupted" || cancellation.IsCancellationRequested && !received)
+            throw new OperationCanceledException(cancellation);
+        if (failure != null) throw failure;
+        if (code != 0 || !received)
+            throw new EngineException("process", $"引擎退出，代码 {code}。{tail}");
+        return result!;
+    }
+}
+
 internal sealed class Engine(Workspace workspace, string? installation = null)
 {
+    internal const int Protocol = 1;
     private readonly string home = installation ?? AppContext.BaseDirectory;
     public string Code => Path.Combine(home, "engine");
     public string Python => Path.Combine(home, "python", "python.exe");
@@ -36,7 +87,7 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = Encoding.UTF8,
+            StandardOutputEncoding = new UTF8Encoding(false, true),
             StandardErrorEncoding = Encoding.UTF8
         };
         foreach (var arg in new[] { "-s", "-B", "-u", "-X", "utf8", "-m", module })
@@ -61,58 +112,74 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         Task.Run(async () =>
         {
             cancellation.ThrowIfCancellationRequested();
+            var body = JsonSerializer.SerializeToElement(request, Format.Json);
+            var packet = JsonSerializer.Serialize(new { protocol = Protocol, request = body });
+            if (Encoding.UTF8.GetByteCount(packet) + 2 > 16 * 1024 * 1024)
+                throw new EngineException("protocol", "本次工作稿请求超过 16 MiB，未发送。");
             using var process = Process.Start(StartInfo("lecturedub_zh.studio"))!;
             using var tree = ChildProcesses.Attach(process);
             var diagnostics = Drain(process.StandardError);
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, Format.Json));
-            // EOF asks the controller to save its last completed step and release the GPU.
-            // The job handle covers crashes and a native worker stuck in a device call.
-            using var timeout = new CancellationTokenSource();
-            using var cancel = cancellation.Register(() =>
-            {
-                try { process.StandardInput.Close(); } catch (IOException) { }
-                timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try
             {
-                T? result = default;
-                EngineException? failure = null;
-                bool received = false;
-                while (await process.StandardOutput.ReadLineAsync(timeout.Token) is string line)
+                using (var sending = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellation))
+                    await process.StandardInput.WriteLineAsync(packet.AsMemory(), sending.Token);
+                // Long model jobs and deliveries are explicitly cancellable. Loading a
+                // project must not indefinitely trap the application in a busy state.
+                timeout.CancelAfter(body.GetProperty("op").GetString() is "run" or "deliver"
+                    ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(5));
+                using var cancel = cancellation.Register(() =>
                 {
-                    if (line.Length == 0) continue;
-                    var ev = JsonSerializer.Deserialize<EngineEvent>(line, Format.Json)
-                        ?? throw new InvalidDataException("引擎返回了空消息。");
-                    switch (ev.Event)
-                    {
-                        case "result":
-                            result = ev.Data.Deserialize<T>(Format.Json) ?? throw new InvalidDataException("结果不完整。");
-                            received = true;
-                            break;
-                        case "error":
-                            failure = new EngineException(ev.Kind ?? "process", ev.Message ?? "引擎未能完成任务。");
-                            break;
-                        default:
-                            progress?.Report(ev);
-                            break;
-                    }
-                }
+                    // Closing the pipe requests a checkpoint. The job object owns
+                    // the entire process tree if a native call fails to return.
+                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                    try { process.StandardInput.Close(); } catch (IOException) { }
+                });
+                var reply = new EngineReply<T>(progress);
+                await foreach (var line in Messages(process.StandardOutput, timeout.Token))
+                    reply.Accept(line);
                 await process.WaitForExitAsync(timeout.Token);
-                var tail = await diagnostics.WaitAsync(timeout.Token);
-                if (failure?.Kind == "interrupted" || (cancellation.IsCancellationRequested && !received))
-                    throw new OperationCanceledException(cancellation);
-                if (failure != null) throw failure;
-                if (process.ExitCode != 0 || !received)
-                    throw new EngineException("process", $"引擎退出，代码 {process.ExitCode}。{tail}");
-                return result!;
+                return reply.Finish(process.ExitCode, await diagnostics.WaitAsync(timeout.Token), cancellation);
             }
             catch (OperationCanceledException) when (timeout.IsCancellationRequested)
             {
-                throw new OperationCanceledException(cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                throw new EngineException("timeout", "引擎未及时响应，已停止本次请求。请检查磁盘与运行库。");
+            }
+            catch (Exception ex) when (ex is JsonException or DecoderFallbackException)
+            {
+                throw new EngineException("protocol", "无法读取引擎的 UTF-8 JSON 消息，请核对安装版本。");
             }
         }, cancellation);
 
-    private static async Task<string> Drain(StreamReader reader)
+    internal static async IAsyncEnumerable<string> Messages(TextReader reader,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        const int limit = 32 * 1024 * 1024;
+        var tail = new StringBuilder();
+        char[] buffer = new char[8192];
+        int n;
+        while ((n = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
+        {
+            int start = 0;
+            while (start < n)
+            {
+                int next = Array.IndexOf(buffer, '\n', start, n - start);
+                int count = (next < 0 ? n : next) - start;
+                if (tail.Length + count > limit)
+                    throw new EngineException("protocol", "引擎消息过大，已停止接收。");
+                tail.Append(buffer, start, count);
+                if (next < 0) break;
+                yield return tail.ToString();
+                tail.Clear();
+                start = next + 1;
+            }
+        }
+        if (tail.Length != 0)
+            throw new EngineException("protocol", "引擎消息中途截断，请重新载入。");
+    }
+
+    internal static async Task<string> Drain(StreamReader reader)
     {
         var tail = new StringBuilder();
         char[] buffer = new char[1024];
@@ -160,11 +227,19 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             return image;
         }, token);
 
-    public Task<Document> Open(Project project) =>
-        Request<Document>(new { op = "open", project.Output });
+    public async Task<Document> Open(Project project)
+    {
+        var doc = await Request<Document>(new { op = "open", project.Input, project.Output });
+        if (project.Media.SourceSha256 is string id && id != doc.Media.SourceSha256)
+            throw new EngineException("source", "任务库和工作稿指向不同的原片。");
+        if (project.Media.Duration != doc.Media.Duration || project.Media.Width != doc.Media.Width ||
+            project.Media.Height != doc.Media.Height)
+            throw new EngineException("cache", "任务库和工作稿的时长或画幅不一致，请检查任务目录。");
+        return doc;
+    }
 
     public Task<Document> Save(Project project, string revision, string track, Cue[] cues) =>
-        Request<Document>(new { op = "save", project.Output, revision, track, cues });
+        Request<Document>(new { op = "save", project.Input, project.Output, revision, track, cues });
 
     public Task<Document> Run(Project project, IProgress<EngineEvent> progress, CancellationToken token)
     {
@@ -172,7 +247,7 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         string?[] paths = [project.Input,project.Output,opts.English,opts.Chinese,opts.Reference,opts.Glossary];
         if (paths.Any(path => path != null && !Workspace.IsLocal(path)))
             throw new EngineException("input","任务的素材和参考文件必须在本机磁盘上。");
-        return Request<Document>(new { op = "run", project.Input, project.Output, project.Options, project.Stop }, progress, token);
+        return Request<Document>(new { op = "run", project.Input, project.Output, project.Options, project.Stop, project.Media.SourceSha256 }, progress, token);
     }
 }
 
