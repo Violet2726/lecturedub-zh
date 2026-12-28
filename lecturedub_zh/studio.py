@@ -342,7 +342,7 @@ def run(request):
 
 def health(verify):
     from .gpu import Gpu
-    from .offline import OFFLINE, WINDOWS_BINARIES
+    from .offline import OFFLINE, native_files, native_issues
     from .voxcpm import LIBRARY
 
     gpu = Gpu()
@@ -380,31 +380,18 @@ def health(verify):
         import importlib.util
 
         receipt = read(ROOT / "installed.json", {})
+        files = native_files()
+        recorded = receipt.get("files")
         if (
             receipt.get("requirements") != sha(CODE / "requirements.lock")
             or receipt.get("resources") != sha(CODE / "assets.lock.json")
-            or not isinstance(receipt.get("files"), dict)
-            or set(receipt["files"]) != set(WINDOWS_BINARIES)
+            or not isinstance(recorded, dict)
+            or not recorded
+            or any(name not in files or files[name][1] != value for name, value in recorded.items())
             or (ROOT / "work/installing.json").exists()
         ):
             missing.append("运行库安装记录")
-        else:
-            for i, (name, checksum) in enumerate(receipt["files"].items(), 1):
-                path = ROOT / name
-                if verify:
-                    notify(
-                        "progress",
-                        label=f"关键运行库    {path.name}",
-                        current=i,
-                        total=len(receipt["files"]),
-                    )
-                if (
-                    not path.resolve().is_relative_to(ROOT)
-                    or not path.is_file()
-                    or verify
-                    and sha(path) != checksum
-                ):
-                    missing.append(name)
+        missing.extend(native_issues(ROOT, files, verify=verify))
 
         for package in (
             "ctranslate2",

@@ -40,6 +40,40 @@ ENGINE_FILES = (
 )
 
 
+def inventory(stage):
+    """Only archive-supplied code, excluding pip's path-dependent script launchers."""
+    return {
+        file.relative_to(stage).as_posix(): [file.stat().st_size, sha(file)]
+        for folder in (stage / ".tools", stage / "packages")
+        for file in sorted(folder.rglob("*"))
+        if file.suffix.lower() in {".dll", ".pyd"} or file.name in {"ffmpeg.exe", "ffprobe.exe"}
+    }
+
+
+def native_lock(files):
+    from lecturedub_zh.offline import native_digest
+
+    lines = ",\n".join(f"    {json.dumps(k)}: {json.dumps(files[k])}" for k in sorted(files))
+    return '{\n  "digest": "' + native_digest(files) + '",\n  "files": {\n' + lines + "\n  }\n}\n"
+
+
+def lock_runtime(package):
+    """Maintainer operation for an updated Windows dependency set, never run on startup."""
+    from scripts.windows import entries, install_packages, install_tools
+
+    if sys.platform != "win32" or sys.version_info[:2] != (3, 12) or sys.maxsize < 2**32:
+        raise SystemExit("Requires Windows x64 and Python 3.12.")
+    package = Path(package).resolve()
+    for entry in entries():
+        if entry["group"] == "windows":
+            fetch(entry, verify=True, root=package)
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        install_packages(package, stage)
+        install_tools(package, stage)
+        write_text(ROOT / "lecturedub_zh/windows-native.json", native_lock(inventory(stage)))
+
+
 def inputs():
     """Use paths relative to the source tree. Do not disclose host paths or media."""
     patterns = (
@@ -116,6 +150,7 @@ def enable_utf8(python):
         raise SystemExit("Install the Windows SDK manifest tool (mt.exe) to build the installer.")
     run(mt, "-nologo", "-manifest", DESKTOP / "python.manifest", f"-updateresource:{python};#1")
     run(python, "-I", "-B", "-c", "import ctypes; assert ctypes.windll.kernel32.GetACP() == 65001")
+    return sha(Path(mt))
 
 
 def index_python(payload):
@@ -198,7 +233,7 @@ def build(output, cache):
             or not (payload / "libvlc/win-x64/libvlc.dll").is_file()
         ):
             raise SystemExit("Missing interpreter or media player in the published payload")
-        enable_utf8(payload / "python/python.exe")
+        manifest_tool = enable_utf8(payload / "python/python.exe")
         index_python(payload)
         # Index the exact DLLs that ship, using the same LibVLC API as playback.
         run(
@@ -247,7 +282,7 @@ def build(output, cache):
                 platform="win-x64",
                 dotnet_sdk=sdk,
                 build_python=sys.version.split()[0],
-                tools={a["path"]: a["sha256"] for a in assets},
+                tools={"mt.exe": manifest_tool, **{a["path"]: a["sha256"] for a in assets}},
                 application_sha256=sha(payload / "LectureDub.dll"),
                 source_sha256=sources,
             ),

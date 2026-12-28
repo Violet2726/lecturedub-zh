@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.assets import ASSETS, fetch, ok
 from lecturedub_zh.common import CODE, DubError, atomic, digest, read, sha, write
-from lecturedub_zh.offline import WINDOWS_BINARIES, exclusive
+from lecturedub_zh.offline import exclusive, native_files, native_issues
 
 
 def entries():
@@ -152,10 +152,12 @@ def install_packages(package, stage):
 
 
 def check_tree(stage):
-    for name in WINDOWS_BINARIES:
-        if not (stage / name).is_file():
-            raise DubError(f"安装缺少 {name}")
-    return {name: sha(stage / name) for name in WINDOWS_BINARIES}
+    files = native_files()
+    if problems := native_issues(stage, files, verify=True):
+        raise DubError(
+            f"安装文件缺失或校验失败，共 {len(problems)} 项。{problems[0]}", kind="dependency"
+        )
+    return {name: checksum for name, (_, checksum) in files.items()}
 
 
 def _inside(home, name):

@@ -240,6 +240,42 @@ class WindowsRelease(unittest.TestCase):
 
 
 class RuntimeIntegrity(unittest.TestCase):
+    def test_native_release_is_complete_and_detects_same_size_damage(self):
+        from lecturedub_zh import offline
+        from desktop.build import inventory
+
+        files = offline.native_files()
+        self.assertIn(".tools/bin/ffmpeg.exe", files)
+        self.assertIn(".tools/bin/ffprobe.exe", files)
+        for component in ("avcodec-", "avformat-", "avfilter-", "swresample-"):
+            self.assertTrue(any(Path(name).name.startswith(component) for name in files))
+        for suffix in ("audiocpp.dll", "torch_cuda.dll", "llama.dll", ".pyd"):
+            self.assertTrue(any(name.endswith(suffix) for name in files))
+        for name, (size, checksum) in files.items():
+            self.assertGreater(size, 0)
+            self.assertRegex(checksum, "^[0-9a-f]{64}$")
+            self.assertTrue(name.startswith(("packages/", ".tools/")))
+            self.assertNotIn("..", Path(name).parts)
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        lib = root / ".tools/bin/decoder.dll"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(b"locked")
+        (root / "packages").mkdir()
+        (root / "packages/module.pyd").write_bytes(b"python extension")
+        selected = inventory(root)
+        self.assertEqual(set(selected), {".tools/bin/decoder.dll", "packages/module.pyd"})
+        self.assertEqual(offline.native_issues(root, selected, verify=True), [])
+        lib.write_bytes(b"broken")
+        self.assertEqual(offline.native_issues(root, selected, verify=False), [])
+        self.assertEqual(
+            offline.native_issues(root, selected, verify=True), [".tools/bin/decoder.dll"]
+        )
+        lib.unlink()
+        self.assertEqual(
+            offline.native_issues(root, selected, verify=False), [".tools/bin/decoder.dll"]
+        )
+
     def test_model_is_verified_before_native_load_even_on_equal_length_damage(self):
         from lecturedub_zh import offline
         from lecturedub_zh.common import write

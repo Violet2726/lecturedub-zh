@@ -608,8 +608,10 @@ def speaker_similarity(job):
     path = MODELS / "eval" / "campplus.onnx"
     if not path.is_file():
         raise DubError("请先运行 .venv/bin/python scripts/assets.py --groups evaluation")
+    from lecturedub_zh.offline import checked_model
+
     c = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-        model=str(path), num_threads=AUDIO_THREADS, debug=False, provider="cpu"
+        model=str(checked_model(path)), num_threads=AUDIO_THREADS, debug=False, provider="cpu"
     )
     model = sherpa_onnx.SpeakerEmbeddingExtractor(c)
 

@@ -10,22 +10,44 @@ import socket
 import sys
 import time
 
-from .common import CODE, ROOT, AUDIO_THREADS, DubError, file_identity, read, valid
-
-
-WINDOWS_BINARIES = (
-    *(
-        f"packages/torch/lib/{name}.dll"
-        for name in ("cublas64_12", "cublasLt64_12", "cudart64_12", "cufft64_11")
-    ),
-    ".tools/bin/ffmpeg.exe",
-    ".tools/bin/ffprobe.exe",
-    ".tools/audio/audiocpp.dll",
-    ".tools/audio/ggml-cuda.dll",
-    "packages/llama_cpp/lib/ggml-cuda.dll",
-    "packages/llama_cpp/lib/llama.dll",
-    "packages/llama_cpp/lib/ggml-cpu-x64.dll",
+from .common import (
+    CODE,
+    ROOT,
+    AUDIO_THREADS,
+    DubError,
+    digest,
+    file_identity,
+    notify,
+    read,
+    sha,
+    valid,
 )
+
+
+def native_digest(files):
+    return digest(sha(CODE / "assets.lock.json"), sha(CODE / "requirements.lock"), files)
+
+
+def native_files():
+    """The installed receipt is not the authority for which binaries to verify."""
+    lock = read(CODE / "lecturedub_zh/windows-native.json", {})
+    files = lock.get("files")
+    if not isinstance(files, dict) or not files or lock.get("digest") != native_digest(files):
+        raise DubError("运行库清单缺失或与发行版本不符，请重新安装工作站。", kind="dependency")
+    return files
+
+
+def native_issues(root, files, *, verify):
+    missing = []
+    for i, (name, (size, checksum)) in enumerate(files.items(), 1):
+        path = root / name
+        if verify:
+            notify("progress", label=f"原生运行库    {path.name}", current=i, total=len(files))
+        if not path.resolve().is_relative_to(root) or not valid(
+            path, {"bytes": size, "sha256": checksum}, full=verify
+        ):
+            missing.append(name)
+    return missing
 
 
 OFFLINE = (
@@ -38,7 +60,7 @@ def checked_model(path):
     files = [
         (ROOT / item["path"], item)
         for item in read(CODE / "assets.lock.json", [])
-        if item["group"] == "models" and (ROOT / item["path"]).is_relative_to(path)
+        if item["group"] in {"models", "evaluation"} and (ROOT / item["path"]).is_relative_to(path)
     ]
     if not files:
         raise DubError("模型不在锁定的资源清单内。", kind="dependency")
