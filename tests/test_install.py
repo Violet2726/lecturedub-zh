@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import assets
+from lecturedub_zh.common import DubError
 
 
 class Installer(unittest.TestCase):
@@ -46,3 +47,148 @@ class Installer(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 assets.fetch(info, verify=True)
             external.assert_not_called()
+
+
+class RuntimeSwitch(unittest.TestCase):
+    def setUp(self):
+        from scripts import windows
+        from lecturedub_zh.common import write
+
+        self.installer = windows
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home, self.kit = root / "Runtime", root / "kit"
+        (self.home / "work").mkdir(parents=True)
+        self.kit.mkdir()
+        self.model = "models/demo/model.dat"
+        for name in ("packages", ".tools"):
+            part = self.home / name
+            part.mkdir()
+            (part / ".lecturedub").write_text("managed")
+            (part / "old").write_bytes(b"old version")
+        (self.home / self.model).parent.mkdir(parents=True)
+        (self.home / self.model).write_bytes(b"old model")
+        write(self.home / "installed.json", dict(installation="before"))
+        fresh = self.kit / self.model
+        fresh.parent.mkdir(parents=True)
+        fresh.write_bytes(b"new model")
+        entry = dict(
+            group="models", path=self.model, size=9, sha256=hashlib.sha256(b"new model").hexdigest()
+        )
+        self.enterContext(patch.object(windows, "entries", return_value=[entry]))
+
+        def packages(src, stage):
+            for name in ("packages", ".tools"):
+                (stage / name).mkdir()
+                (stage / name / "new").write_bytes(b"new version")
+
+        self.enterContext(patch.object(windows, "install_packages", side_effect=packages))
+        self.enterContext(patch.object(windows, "install_tools"))
+        self.enterContext(patch.object(windows, "check_tree", return_value={"lib": "checksum"}))
+
+    def test_unmanaged_runtime_never_changes_a_model(self):
+        (self.home / ".tools/.lecturedub").unlink()
+        with self.assertRaisesRegex(DubError, "非工作站"):
+            self.installer.install(self.kit, self.home)
+        self.assert_old()
+
+    def assert_old(self):
+        from lecturedub_zh.common import read
+
+        for name in ("packages", ".tools"):
+            self.assertEqual((self.home / name / "old").read_bytes(), b"old version")
+        self.assertEqual((self.home / self.model).read_bytes(), b"old model")
+        self.assertEqual(read(self.home / "installed.json"), dict(installation="before"))
+
+    def test_failed_switch_and_rollback_keep_old_environment_recoverable(self):
+        rename = Path.rename
+
+        def blocked(source, dest):
+            if Path(dest) == self.home / ".tools":
+                raise PermissionError("busy")
+            return rename(source, dest)
+
+        with patch.object(Path, "rename", blocked), self.assertRaises(PermissionError):
+            self.installer.install(self.kit, self.home)
+        self.assertEqual(len(list(self.home.rglob("old"))), 2)
+        self.installer.recover(self.home)
+        self.assert_old()
+        self.installer.recover(self.home)
+        self.assert_old()
+
+    def test_receipt_failure_rolls_back_models_and_binaries_together(self):
+        original = self.installer.write
+
+        def full(path, *args, **kwargs):
+            if path == self.home / "installed.json":
+                raise OSError("full")
+            return original(path, *args, **kwargs)
+
+        with patch.object(self.installer, "write", side_effect=full), self.assertRaises(OSError):
+            self.installer.install(self.kit, self.home)
+        self.assert_old()
+
+    def test_upgrade_preserves_replaced_weights_and_is_repeatable(self):
+        self.installer.install(self.kit, self.home)
+        saved = list((self.home / "work").glob("previous-models-*/demo/model.dat"))
+        self.assertEqual([item.read_bytes() for item in saved], [b"old model"])
+        latest = self.home / self.model
+        stamp = latest.stat().st_mtime_ns
+        self.installer.install(self.kit, self.home)
+        self.assertEqual(stamp, latest.stat().st_mtime_ns)
+        self.assertEqual(latest.read_bytes(), b"new model")
+        self.assertEqual(saved[0].read_bytes(), b"old model")
+        self.assertFalse((self.home / "work/installing.json").exists())
+
+    def test_bad_recovery_record_cannot_select_an_unknown_directory(self):
+        from lecturedub_zh.common import write
+
+        write(self.home / "work/installing.json", dict(installation="../other", changes=[".tools"]))
+        with self.assertRaises(DubError):
+            self.installer.recover(self.home)
+        self.assert_old()
+
+
+class WindowsRelease(unittest.TestCase):
+    def test_project_versions_and_build_materials(self):
+        import json
+        from xml.etree import ElementTree
+        from desktop.build import DESKTOP, PROJECT, inputs
+        from lecturedub_zh import __version__
+
+        self.assertEqual(ElementTree.parse(PROJECT).findtext("PropertyGroup/Version"), __version__)
+        manifest = ElementTree.parse(PROJECT.parent / "app.manifest")
+        self.assertEqual(
+            manifest.find("{urn:schemas-microsoft-com:asm.v1}assemblyIdentity").get("version"),
+            __version__ + ".0",
+        )
+        metadata = inputs()
+        for name in (
+            "lecturedub_zh/project.py",
+            "requirements.lock",
+            "desktop/Tests/packages.lock.json",
+            "global.json",
+            "desktop/installer.nsi",
+            "assets.lock.json",
+        ):
+            self.assertIn(name, metadata)
+        self.assertFalse(
+            any(
+                Path(name).is_absolute() or name.startswith(("jobs/", "models/", "work/"))
+                for name in metadata
+            )
+        )
+
+        def packages(directory):
+            versions = json.loads(
+                (DESKTOP / directory / "packages.lock.json").read_text(encoding="utf-8-sig")
+            )
+            return {
+                name: (v["resolved"], v["contentHash"])
+                for dependencies in versions["dependencies"].values()
+                for name, v in dependencies.items()
+                if v.get("type") != "Project"
+            }
+
+        actual = packages("LectureDub")
+        self.assertTrue(actual)
+        self.assertEqual(actual, packages("Tests"))

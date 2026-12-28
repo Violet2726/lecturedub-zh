@@ -72,8 +72,12 @@ Function .onInit
     !insertmacro CheckRunning
     IfFileExists "$INSTDIR\*.*" 0 ready
     !insertmacro IfPlainDirectory "$INSTDIR"
-        IfFileExists "$INSTDIR\Uninstall.exe" ready 0
+        IfFileExists "$INSTDIR\Uninstall.exe" 0 occupied
+        IfFileExists "$INSTDIR\LectureDub.dll" ready 0
+        ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
+        StrCmp $2 "$INSTDIR" ready occupied
     ${EndIf}
+    occupied:
     MessageBox MB_OK|MB_ICONSTOP "目标目录已有其他文件，已停止安装。" /SD IDOK
     Abort
     ready:
@@ -113,6 +117,11 @@ Section "LectureDub ZH"
     IfFileExists "$INSTDIR\*.*" 0 fresh
     !insertmacro IfPlainDirectory "$INSTDIR"
         IfFileExists "$INSTDIR\Uninstall.exe" 0 failed
+        IfFileExists "$INSTDIR\LectureDub.dll" owned 0
+        ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
+        StrCmp $2 "$INSTDIR" owned failed
+        owned:
+        ClearErrors
         Rename "$INSTDIR" "$Previous"
         IfErrors failed
         Rename "$Stage" "$INSTDIR"
@@ -150,6 +159,10 @@ Section "LectureDub ZH"
     WriteRegStr HKCU "${APPKEY}" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
     WriteRegDWORD HKCU "${APPKEY}" "NoModify" 1
     WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
+    IfErrors 0 registered
+    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但未能登记快捷方式或卸载信息。请检查当前用户权限后重新安装。" /SD IDOK
+    SetErrorLevel 2
+    registered:
     System::Call 'kernel32::CloseHandle(p r8)'
 SectionEnd
 

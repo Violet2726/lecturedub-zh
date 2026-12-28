@@ -58,8 +58,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - name: Build the Windows client and test project recovery
         run: |
-          dotnet restore desktop/LectureDub --locked-mode
-          dotnet run --project desktop/Tests -c Release
+          dotnet restore desktop/Tests --locked-mode
+          dotnet run --project desktop/Tests -c Release --no-restore
+      - name: Verify Windows runtime rollback on NTFS
+        run: python -m unittest discover -s tests -p test_install.py -v

@@ -5,17 +5,18 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
-import tempfile
+import uuid
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.assets import ASSETS, fetch, ok
-from lecturedub_zh.common import CODE, DubError, atomic, sha, write
-from lecturedub_zh.offline import exclusive
+from lecturedub_zh.common import CODE, DubError, atomic, read, sha, write
+from lecturedub_zh.offline import WINDOWS_BINARIES, exclusive
 
 
 def entries():
@@ -125,6 +126,17 @@ def install_packages(package, stage):
         "--target",
         dest,
     ]
+    # Install pinned local GPU wheels in the same target transaction as the
+    # wheelhouse. Two pip invocations can silently skip part of a shared bin/.
+    wheels = stage / "gpu.lock"
+    wheels.write_text(
+        "".join(
+            f"{(package / a['path']).as_uri()} --hash=sha256:{a['sha256']}\n"
+            for a in entries()
+            if Path(a["path"]).name.startswith("torch")
+        ),
+        encoding="utf-8",
+    )
     pip(
         *flags,
         "--require-hashes",
@@ -132,95 +144,151 @@ def install_packages(package, stage):
         package / "wheelhouse",
         "-r",
         CODE / "requirements.lock",
+        "-r",
+        wheels,
     )
-    # Compute libraries are too large to distribute with the application.
-    # Resolve their filenames from the checked resource lock, never from a directory glob.
-    wheels = [package / a["path"] for a in entries() if Path(a["path"]).name.startswith("torch")]
-    pip(*flags, *wheels)
 
 
 def check_tree(stage):
-    required = [
-        "packages/torch/lib/" + name + ".dll"
-        for name in ("cublas64_12", "cublasLt64_12", "cudart64_12", "cufft64_11")
-    ] + [
-        ".tools/bin/ffmpeg.exe",
-        ".tools/bin/ffprobe.exe",
-        ".tools/audio/audiocpp.dll",
-        ".tools/audio/ggml-cuda.dll",
-        "packages/llama_cpp/lib/ggml-cuda.dll",
-        "packages/llama_cpp/lib/llama.dll",
-        "packages/llama_cpp/lib/ggml-cpu-x64.dll",
-    ]
-    for name in required:
+    for name in WINDOWS_BINARIES:
         if not (stage / name).is_file():
             raise DubError(f"安装缺少 {name}")
-    return {name: sha(stage / name) for name in required}
+    return {name: sha(stage / name) for name in WINDOWS_BINARIES}
+
+
+def _inside(home, name):
+    path = home / name
+    if path.is_symlink() or path.is_junction() or path.resolve() != path:
+        raise DubError(f"引擎目录内不能使用链接。{path}", kind="conflict")
+    return path
+
+
+def recover(home):
+    """Recover after a process exit or a blocked rollback without losing the old tree."""
+    journal = _inside(home, "work/installing.json")
+    if not journal.exists():
+        return
+    plan = read(journal, {})
+    token, changes = plan.get("installation"), plan.get("changes")
+    models = {a["path"]: a for a in entries() if a["group"] == "models"}
+    if (
+        not isinstance(token, str)
+        or not re.fullmatch(r"prepare-[a-f0-9]{32}", token)
+        or not isinstance(changes, list)
+        or any(
+            not isinstance(name, str) or name not in (*models, "packages", ".tools")
+            for name in changes
+        )
+        or len(set(changes)) != len(changes)
+    ):
+        raise DubError(
+            "安装恢复记录无效。原有目录已保留，请检查 work/installing.json。", kind="cache"
+        )
+    stage = _inside(home, "work/" + token)
+    marker = _inside(stage, ".lecturedub")
+    if not marker.is_file() or marker.read_text(encoding="ascii") != token:
+        raise DubError("安装暂存目录身份不明，已停止恢复。", kind="conflict")
+    previous = _inside(stage, "previous")
+    if read(_inside(home, "installed.json"), {}).get("installation") != token:
+        for name in reversed(changes):
+            new, target, old = (_inside(root, name) for root in (stage, home, previous))
+            if not new.exists():
+                intact = (
+                    ok(target, models[name])
+                    if name in models
+                    else (
+                        _inside(target, ".lecturedub").is_file()
+                        and (target / ".lecturedub").read_text(encoding="ascii") == token
+                    )
+                )
+                if not intact:
+                    raise DubError(
+                        f"运行库已发生其他变化，原有文件保留在 {previous}", kind="conflict"
+                    )
+                target.rename(new)
+            if old.exists():
+                if target.exists():
+                    raise DubError(f"目标目录已被占用，保留备份 {old}", kind="conflict")
+                old.rename(target)
+    elif (previous / "models").exists():
+        # A replaced model may have been privately modified. Keep its original bytes.
+        saved = home / "work" / ("previous-models-" + token)
+        _inside(previous, "models").rename(saved)
+        print(f"保留被替换的模型文件 {saved}", flush=True)
+    journal.unlink()
+    shutil.rmtree(stage)
 
 
 def install(package: Path, home: Path):
-    """Unpack into staging first. A failed repair leaves installed dependencies usable."""
+    """Check all resources before switching the runtime and its receipt together."""
+    recover(home)
     if not package.is_dir():
         raise DubError("未找到离线资源目录。")
+    for name in ("packages", ".tools"):
+        path = _inside(home, name)
+        marker = _inside(path, ".lecturedub")
+        if path.exists() and (
+            not marker.is_file()
+            or not re.fullmatch(r"managed|prepare-[a-f0-9]{32}", marker.read_text(encoding="ascii"))
+        ):
+            raise DubError(f"发现非工作站管理的目录，不会覆盖 {path}")
+    _inside(home, "installed.json")
+    _inside(home, "models")
     assets = entries()
     for i, entry in enumerate(assets, 1):
         print(f"核验资源 {i}/{len(assets)}    {Path(entry['path']).name}", flush=True)
         fetch(entry, verify=True, root=package)
-    for name in ("packages", ".tools", "models", "work"):
-        path = home / name
-        if path.is_symlink() or path.is_junction() or not path.resolve().is_relative_to(home):
-            raise DubError("引擎目录不能指向外部位置。")
-    with tempfile.TemporaryDirectory(prefix="prepare-", dir=home / "work") as temp:
-        stage = Path(temp)
+    token = "prepare-" + uuid.uuid4().hex
+    stage = home / "work" / token
+    stage.mkdir()
+    (stage / ".lecturedub").write_text(token, encoding="ascii")
+    journal = home / "work/installing.json"
+    write(journal, dict(installation=token, changes=[]), durable=True)
+    try:
         print("正在离线安装 Python 依赖和 GPU 加速库…", flush=True)
         install_packages(package, stage)
         print("正在展开音视频工具和翻译内核…", flush=True)
         install_tools(package, stage)
+        changes = ["packages", ".tools"]
         for entry in assets:
             name = entry["path"]
             if entry["group"] == "windows":
                 continue
-            target = (stage if entry["group"] == "fonts" else home) / name
-            if not target.resolve().is_relative_to(home):
-                raise DubError("模型路径越界。")
-            if ok(target, entry):
-                continue
+            if entry["group"] == "models":
+                if ok(_inside(home, name), entry):
+                    continue
+                changes.append(name)
             print(f"写入并核对 {Path(name).name}", flush=True)
-            with atomic(target) as tmp:
+            with atomic(stage / name, durable=True) as tmp:
                 shutil.copyfile(package / name, tmp)
                 if not ok(tmp, entry):
                     raise DubError(f"复制后校验失败 {name}")
         print("验证运行库完整性…", flush=True)
         hashes = check_tree(stage)
         for name in ("packages", ".tools"):
-            (stage / name / ".lecturedub").write_text("managed", encoding="ascii")
-            if (home / name).exists() and not (home / name / ".lecturedub").is_file():
-                raise DubError(f"发现非工作站管理的目录，不会覆盖 {home / name}")
-        installed = []
-        try:
-            for name in ("packages", ".tools"):
-                target = home / name
-                if target.exists():
-                    target.rename(stage / ("previous-" + name))
-                installed.append(name)
-                (stage / name).rename(target)
-            write(
-                home / "installed.json",
-                dict(
-                    files=hashes,
-                    requirements=sha(CODE / "requirements.lock"),
-                    resources=sha(CODE / "assets.lock.json"),
-                ),
-            )
-        except BaseException:
-            for name in reversed(installed):
-                target = home / name
-                if target.exists():
-                    target.rename(stage / name)
-                before = stage / ("previous-" + name)
-                if before.exists():
-                    before.rename(target)
-            raise
+            (stage / name / ".lecturedub").write_text(token, encoding="ascii")
+        # The previous installation is never owned by TemporaryDirectory.
+        # If rollback itself fails, the journal and its backups survive for retry.
+        write(journal, dict(installation=token, changes=changes), durable=True)
+        for name in changes:
+            target, old = _inside(home, name), stage / "previous" / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            if target.exists():
+                old.parent.mkdir(exist_ok=True, parents=True)
+                target.rename(old)
+            (stage / name).rename(target)
+        write(
+            home / "installed.json",
+            dict(
+                installation=token,
+                files=hashes,
+                requirements=sha(CODE / "requirements.lock"),
+                resources=sha(CODE / "assets.lock.json"),
+            ),
+            durable=True,
+        )
+    finally:
+        recover(home)
     print("引擎已安装。", flush=True)
 
 
@@ -240,8 +308,8 @@ def main():
         raise DubError("安装位置与离线资源目录必须分开。")
     if str(package).startswith("\\\\") or str(home).startswith("\\\\"):
         raise DubError("请使用本地磁盘上的资源和引擎目录。")
-    (home / "work").mkdir(parents=True, exist_ok=True)
-    with exclusive(home / "work/dub.lock"):
+    _inside(home, "work").mkdir(parents=True, exist_ok=True)
+    with exclusive(_inside(home, "work/dub.lock")):
         if args.download:
             download(package)
         if not args.pack_only:

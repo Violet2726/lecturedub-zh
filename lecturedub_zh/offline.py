@@ -12,6 +12,21 @@ import sys
 from .common import ROOT, AUDIO_THREADS, DubError
 
 
+WINDOWS_BINARIES = (
+    *(
+        f"packages/torch/lib/{name}.dll"
+        for name in ("cublas64_12", "cublasLt64_12", "cudart64_12", "cufft64_11")
+    ),
+    ".tools/bin/ffmpeg.exe",
+    ".tools/bin/ffprobe.exe",
+    ".tools/audio/audiocpp.dll",
+    ".tools/audio/ggml-cuda.dll",
+    "packages/llama_cpp/lib/ggml-cuda.dll",
+    "packages/llama_cpp/lib/llama.dll",
+    "packages/llama_cpp/lib/ggml-cpu-x64.dll",
+)
+
+
 OFFLINE = (
     "local models / Python sockets blocked" if os.name == "nt" else "libseccomp IPv4/IPv6 denied"
 )

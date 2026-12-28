@@ -4,9 +4,9 @@
 
 ## 安装和升级
 
-本地构建包附带 `.sha256`，可在 PowerShell 中用 `Get-FileHash -Algorithm SHA256 .\LectureDub-ZH-0.12.0-win-x64-Setup.exe` 比对文件摘要。此构建没有 Authenticode 代码签名，摘要用于核对文件完整性。请确认安装包来源。
+本地构建包附带 `.sha256`，可在 PowerShell 中用 `Get-FileHash -Algorithm SHA256 .\LectureDub-ZH-0.13.0-win-x64-Setup.exe` 比对文件摘要。此构建没有 Authenticode 代码签名，摘要用于核对文件完整性。请确认安装包来源。
 
-1. 退出正在运行的工作站，运行 `LectureDub-ZH-0.12.0-win-x64-Setup.exe`，从开始菜单打开 **LectureDub ZH**。已在 Windows 11 x64 上验证。按当前用户安装，内含 .NET 10、WPF、LibVLC、Python 3.12 和引擎代码，无需 WSL、系统 Python 或管理员权限。
+1. 退出正在运行的工作站，运行 `LectureDub-ZH-0.13.0-win-x64-Setup.exe`，从开始菜单打开 **LectureDub ZH**。已在 Windows 11 x64 上验证。按当前用户安装，内含 .NET 10、WPF、LibVLC、Python 3.12 和引擎代码，无需 WSL、系统 Python 或管理员权限。
 2. **首次使用** 时点 **准备引擎 → 导入离线资源**，选择同时包含 `models`、`windows`、`wheelhouse` 和 `.tools/fonts` 的父目录。只在需要下载时点 **联网准备**。下载及展开建议在系统盘预留 30 GB，另为视频任务留足空间。生成依赖本机 NVIDIA CUDA 和可用的显卡驱动。
 3. **已有安装** 时直接运行新安装包。程序在同一磁盘展开后切换版本，保留模型、任务与校订。若提示文件被占用，关闭应用和打开程序目录的其他工具后重试。点左下角的引擎状态可校验模型与关键运行库、设置新任务目录。启动时只做快速检查。已有工作稿读完即可校对，生成需等引擎就绪。中途取消完整校验不会得到通过结论。
 

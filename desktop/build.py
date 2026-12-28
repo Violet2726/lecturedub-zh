@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +15,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import __version__
+from lecturedub_zh.common import atomic, sha, write, write_text
 from scripts.assets import ASSETS, ROOT, fetch
 
 DESKTOP = ROOT / "desktop"
@@ -26,20 +26,59 @@ def run(*args):
     subprocess.run([str(arg) for arg in args], check=True)
 
 
+ENGINE_FILES = (
+    "lecturedub_zh/*.py",
+    "lecturedub_zh/*.json",
+    "lecturedub_zh/*.js",
+    "lecturedub_zh/*.html",
+    "assets.lock.json",
+    "requirements.lock",
+    "scripts/assets.py",
+    "scripts/windows.py",
+    "scripts/verify.py",
+    "scripts/verify_mix.py",
+)
+
+
+def inputs():
+    """Use paths relative to the source tree. Do not disclose host paths or media."""
+    patterns = (
+        *ENGINE_FILES,
+        "LICENSE",
+        "NOTICE",
+        "MODELS.md",
+        "global.json",
+        "desktop/README.md",
+        "desktop/build.py",
+        "desktop/python.manifest",
+        "desktop/installer.nsi",
+        "desktop/LGPL-2.1.txt",
+        "desktop/LectureDub/*.cs",
+        "desktop/LectureDub/*.xaml",
+        "desktop/LectureDub/*.csproj",
+        "desktop/LectureDub/app.manifest",
+        "desktop/LectureDub/LectureDub.ico",
+        "desktop/LectureDub/Fonts/Inter-*",
+        "desktop/LectureDub/packages.lock.json",
+        "desktop/Tests/*.cs",
+        "desktop/Tests/*.csproj",
+        "desktop/Tests/packages.lock.json",
+    )
+    files = {}
+    for pattern in patterns:
+        found = list(ROOT.glob(pattern))
+        if not found:
+            raise RuntimeError(f"Missing build input {pattern}")
+        for item in found:
+            if not item.is_file() or item.is_symlink() or not item.resolve().is_relative_to(ROOT):
+                raise RuntimeError(f"Invalid build input {item}")
+            files[item.relative_to(ROOT).as_posix()] = sha(item)
+    return dict(sorted(files.items()))
+
+
 def engine(dest):
     source = dest / "engine"
-    for pattern in (
-        "lecturedub_zh/*.py",
-        "lecturedub_zh/*.json",
-        "lecturedub_zh/*.js",
-        "lecturedub_zh/*.html",
-        "assets.lock.json",
-        "requirements.lock",
-        "scripts/assets.py",
-        "scripts/windows.py",
-        "scripts/verify.py",
-        "scripts/verify_mix.py",
-    ):
+    for pattern in ENGINE_FILES:
         for item in ROOT.glob(pattern):
             target = source / item.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -130,9 +169,12 @@ def removals(payload, path):
 def build(output, cache):
     if sys.platform != "win32":
         raise SystemExit("Run on x64 Windows with .NET 10 SDK and Python 3.12 or later.")
+    os.chdir(ROOT)
+    sources = inputs()
+    sdk = subprocess.check_output(["dotnet", "--version"], text=True).strip()
     assets = [a for a in ASSETS if a["group"] == "windows-build"]
     tools = [fetch(a, root=cache) for a in assets]
-    run("dotnet", "restore", PROJECT, "--locked-mode")
+    run("dotnet", "restore", DESKTOP / "Tests", "--locked-mode")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as folder:
         stage = Path(folder)
@@ -157,6 +199,7 @@ def build(output, cache):
         run(
             "dotnet",
             "run",
+            "--no-restore",
             "--project",
             DESKTOP / "Tests",
             "-c",
@@ -181,10 +224,29 @@ def build(output, cache):
             DESKTOP / "installer.nsi",
         )
         target = output / name
-        with (stage / name).open("rb") as stream:
-            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-        shutil.copyfile(stage / name, target)
-        (output / (name + ".sha256")).write_text(f"{checksum}  {name}\n", encoding="ascii")
+        if sources != inputs():
+            raise RuntimeError("Build inputs changed before publication.")
+        checksum = sha(stage / name)
+        with atomic(target) as tmp:
+            shutil.copyfile(stage / name, tmp)
+            if sha(tmp) != checksum:
+                raise RuntimeError("Installer copy checksum mismatch.")
+        write_text(output / (name + ".sha256"), f"{checksum}  {name}\n")
+        write(
+            output / (name + ".build.json"),
+            dict(
+                name=name,
+                version=__version__,
+                sha256=checksum,
+                bytes=target.stat().st_size,
+                platform="win-x64",
+                dotnet_sdk=sdk,
+                build_python=sys.version.split()[0],
+                tools={a["path"]: a["sha256"] for a in assets},
+                application_sha256=sha(payload / "LectureDub.dll"),
+                source_sha256=sources,
+            ),
+        )
         print(target, checksum)
 
 

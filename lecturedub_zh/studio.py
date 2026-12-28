@@ -334,7 +334,7 @@ def run(request):
 
 def health(verify):
     from .gpu import Gpu
-    from .offline import OFFLINE
+    from .offline import OFFLINE, WINDOWS_BINARIES
     from .voxcpm import LIBRARY
 
     gpu = Gpu()
@@ -376,7 +376,8 @@ def health(verify):
             receipt.get("requirements") != sha(CODE / "requirements.lock")
             or receipt.get("resources") != sha(CODE / "assets.lock.json")
             or not isinstance(receipt.get("files"), dict)
-            or not receipt["files"]
+            or set(receipt["files"]) != set(WINDOWS_BINARIES)
+            or (ROOT / "work/installing.json").exists()
         ):
             missing.append("运行库安装记录")
         else:
