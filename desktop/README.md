@@ -59,7 +59,7 @@
 
 ## 构建与验证
 
-在 Windows x64 安装 .NET 10 SDK、Windows SDK（含 mt.exe）和 Python 3.12。在仓库根目录执行 `python desktop/build.py`，从锁文件获取并核对工具，预编译控制进程加载的模块，验证发布目录中的播放器并生成插件索引，运行桌面基础测试，在 `dist` 输出安装程序和 SHA-256。应用内联网准备的资源保存到数据目录 `Resources`，也可用 `python -I scripts/windows.py D:\LectureDub\Runtime --download D:\LectureDub\Resources --pack-only` 生成独立的离线包。请遵守各资源的使用许可。
+在 Windows x64 安装 .NET 10 SDK、Windows SDK（含 mt.exe）和 Python 3.12。在仓库根目录执行 `python -X utf8 desktop/build.py`，从锁文件获取并核对工具，预编译控制进程加载的模块，验证发布目录中的播放器并生成插件索引，运行桌面基础测试，在 `dist` 输出安装程序和 SHA-256。应用内联网准备的资源保存到数据目录 `Resources`，也可用 `python -I -X utf8 scripts/windows.py D:\LectureDub\Runtime --download D:\LectureDub\Resources --pack-only` 生成独立的离线包。请遵守各资源的使用许可。
 
 以下命令使用已安装的 Windows 引擎和本地项目。将每条命令的参数换成实际路径，输出目录请各自新建。不要把个人媒体、工作日志或截图提交到仓库。
 

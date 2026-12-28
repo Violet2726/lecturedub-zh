@@ -28,6 +28,8 @@ def pip(*args):
         [
             sys.executable,
             "-I",
+            "-X",
+            "utf8",
             "-B",
             "-m",
             "pip",

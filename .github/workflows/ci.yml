@@ -64,4 +64,4 @@ jobs:
           dotnet restore desktop/Tests --locked-mode
           dotnet run --project desktop/Tests -c Release --no-restore
       - name: Verify Windows runtime rollback on NTFS
-        run: python -m unittest discover -s tests -p test_install.py -v
+        run: python -X utf8 -m unittest discover -s tests -p test_install.py -v
