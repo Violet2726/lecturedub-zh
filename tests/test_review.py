@@ -220,24 +220,24 @@ class ReviewPage(unittest.TestCase):
             raw, finished = page()
             self.assertIn('src="dubbed.mp4"', raw)
             self.assertEqual(finished["rows"][0]["evidence"], draft["evidence"])
-            self.assertEqual(checked_report(folder, timeline=True)["lines"], [row])
+            self.assertEqual(checked_report(job, timeline=True)["lines"], [row])
             job.cfg["subtitles"] = "bilingual"
             publish_review(job, "mux")
             layout = folder / "subtitle-layout.json"
             write(layout, [{"first": 1, "last": 1, "lift_pct": 5}])
             with self.assertRaisesRegex(DubError, "布局"):
-                checked_report(folder)
+                checked_report(job)
             layout.unlink()
             for path in (job.mp4, job.zh, job.en, timeline):
                 payload = path.read_bytes()
                 path.write_bytes(b"x" * len(payload))
                 with self.assertRaises(DubError) as caught:
-                    checked_report(folder, timeline=True)
+                    checked_report(job, timeline=True)
                 self.assertEqual(caught.exception.kind, "conflict")
                 path.write_bytes(payload)
             corrupted = read(previous)
             corrupted["lines"][0]["speech_end"] -= 500
             write(previous, corrupted)
             with self.assertRaises(DubError) as caught:
-                checked_report(folder)
+                checked_report(job)
             self.assertEqual(caught.exception.kind, "cache")

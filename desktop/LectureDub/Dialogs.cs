@@ -574,7 +574,7 @@ internal class Dialogs : Window
         d.ShowError(p.OpenError ?? p.Error);
         if (doc is { Stages.Length: > 0 })
         {
-            d.Section("上次运行");
+            d.Section("当前版本的生成记录");
             var stats = new UniformGrid { Rows = 1 };
             void Number(string label, string value)
             {

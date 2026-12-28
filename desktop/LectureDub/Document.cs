@@ -94,7 +94,7 @@ internal sealed record Document(string Revision, string Stage, MediaInfo Media, 
 
     [JsonIgnore]
     public string? RunSummary => Seconds is double sec && Media.Duration > 0 ?
-        $"上次用时 {sec:0.0} 秒    ·    RTF {sec * 1000 / Media.Duration:0.00}" +
+        $"生成用时 {sec:0.0} 秒    ·    RTF {sec * 1000 / Media.Duration:0.00}" +
         (PeakMib is double peak ? $"    ·    整卡峰值 {peak:0} MiB" : "") : null;
 }
 

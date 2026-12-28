@@ -103,6 +103,16 @@ def latest(folder):
     return Job({**config, "output": str(folder), "run": str(run)})
 
 
+def attempt_warning(job):
+    """The last attempt is independent of the metrics for the edition on screen."""
+    attempt = read(job.path / "job.json", {}).get("attempt")
+    if not attempt or attempt == job.run.name:
+        return ""
+    status = read(_run(job.path, attempt) / "metrics.json", {}).get("status")
+    reason = "失败" if status == "failed" else "中断"
+    return f"最近一次生成{reason}。当前载入的是上一次提交的版本和本地工作稿。"
+
+
 def proof(run):
     names = ("config.json", "metrics.json", "asr.json", "translate.json", "align.json", "mux.json")
     return digest([_value(_ordinary(run / name)) for name in names])
@@ -283,7 +293,11 @@ def commit(job):
     """The final atomic job.json replacement is the only commit point."""
     folder, work = job.path, job.work
     identity = _identity(folder)
-    if identity.get("attempt") != job.run.name or identity["sha256"] != job.cfg["sha256"]:
+    if (
+        identity.get("attempt") != job.run.name
+        or identity["sha256"] != job.cfg["sha256"]
+        or digest(read(job.run / "config.json")) != digest(job.cfg)
+    ):
         raise DubError("项目身份已变化，请重新载入。", kind="conflict")
     files = {}
     for name in FILES:
@@ -295,19 +309,29 @@ def commit(job):
             continue
         sync_file(path)
         files[name] = checksum
+    approved = {}
+    if not job.cfg["stop_after"]:
+        from .review import manifest
+
+        approved = manifest(job)["files"]
+        if "review.json" not in files or any(
+            approved.get(name) != _value(work / name) for name in TRACKS[:2]
+        ):
+            raise DubError("缺少当前工作稿的有效复核记录。", kind="cache")
     for name, tag in (
         ("dubbed.mp4", ".cache/mux.json"),
         (".cache/mandarin.wav", ".cache/alignment.json"),
     ):
-        if name in files and job.cfg["stop_after"] in (None, "align"):
-            recorded = read(job.result(tag), {}).get("file")
-            if not isinstance(recorded, dict) or recorded.get("sha256") != files[name]:
-                raise DubError(f"{name} 与阶段校验记录不符，保留原版本。", kind="cache")
-    if not job.cfg["stop_after"]:
-        report = read(work / "review.json", {})
-        signature = report.pop("digest", None)
-        if signature != digest(report) or report.get("edition") != job.run.name:
-            raise DubError("缺少当前成片的有效复核记录。", kind="cache")
+        if not approved and (name not in files or job.cfg["stop_after"] != "align"):
+            continue
+        recorded = read(job.result(tag), {}).get("file")
+        checksum = recorded.get("sha256") if isinstance(recorded, dict) else None
+        if (
+            not checksum
+            or files.get(name, checksum) != checksum
+            or (approved and approved.get(name) != checksum)
+        ):
+            raise DubError(f"{name} 与阶段校验记录不符，保留原版本。", kind="cache")
     sync_directory(work / ".cache")
     write(
         work / "rollback.json", dict(files=files, digest=digest(job.run.name, files)), durable=True

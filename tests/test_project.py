@@ -241,6 +241,8 @@ with locked(folder):
         doc = studio.dispatch(dict(op="open", output=str(self.folder)))
         self.assertEqual(doc["stage"], "translate")
         self.assertEqual(self.job.zh.read_bytes(), before)
+        self.assertIn("中断", doc["warning"])
+        self.assertEqual(doc["edition"], self.job.run.name)
         self.assertEqual(read(self.folder / "runs/20261203/metrics.json")["status"], "interrupted")
         self.assertEqual(read(self.folder / "last-run.json")["run"], "20261203")
         self.assertEqual(studio.latest(self.folder).run.name, "20261201")

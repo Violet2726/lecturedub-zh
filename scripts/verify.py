@@ -500,8 +500,9 @@ def verify(job, example=None):
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
-    report = checked_report(job.path, timeline=True)
+    report = checked_report(job, timeline=True)
     files = report["files"]
+    result.update(edition=job.run.name, video_sha256=files["dubbed.mp4"])
     times, result["frame_timing"] = check_timing(job)
     captions = check_captions(job, zh, times, files["dubbed.mp4"])
     if captions:

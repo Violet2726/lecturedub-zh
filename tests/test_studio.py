@@ -140,6 +140,8 @@ class Studio(unittest.TestCase):
         args = dict(voice=True, revision=self.doc["revision"], destination=str(target))
         self.do("deliver", **args)
         manifest = read(target / "delivery.json")
+        self.assertEqual(manifest["edition"], self.doc["edition"])
+        self.assertEqual(manifest["revision"], self.doc["revision"])
         self.assertEqual(
             set(manifest["sha256"]), {"en.srt", "zh.srt", "dubbed.mp4", "mandarin.wav"}
         )
@@ -155,6 +157,65 @@ class Studio(unittest.TestCase):
         with self.assertRaises(DubError):
             self.do("deliver", **args)
         self.assertFalse(Path(args["destination"]).exists())
+        self.assertEqual(self.do("open")["stage"], "edited")
+
+    def test_commit_checks_staged_media_against_approved_file_set(self):
+        from lecturedub_zh.project import begin, commit, locked
+
+        original = self.job.mp4.read_bytes()
+        with locked(self.job.path):
+            self.job.cfg["no_separate"] = False
+            write(self.job.path / "job.json", self.job.cfg)
+            job = begin(
+                {
+                    **self.job.cfg,
+                    "run": str(self.job.path / "runs/20261202"),
+                    "stop_after": None,
+                    "subtitles": "existing",
+                }
+            )
+            write(job.run / "metrics.json", dict(status="complete"))
+            write(job.run / "review.json", _draft(job))
+            movie = job.work / "dubbed.mp4"
+            movie.write_bytes(b"approved version")
+            mux = job.work / ".cache/mux.json"
+            write(mux, dict(file=record(movie)))
+            publish_review(job, "mux")
+            approved = read(job.work / "review.json")
+            write(
+                job.run / "mux.json",
+                dict(files=approved["files"], review_digest=approved["digest"]),
+            )
+            movie.write_bytes(b"another version")
+            write(mux, dict(file=record(movie)))
+            with self.assertRaises(DubError):
+                commit(job)
+        self.assertEqual(self.do("open")["edition"], self.job.run.name)
+        self.assertEqual(self.job.mp4.read_bytes(), original)
+
+    def test_self_consistent_files_from_another_run_do_not_authorize_export(self):
+        job = self.job
+        manifest = read(job.path / "review.json")
+        write(job.run / "mux.json", dict(files=manifest["files"], review_digest=manifest["digest"]))
+        self.assertEqual(self.do("open")["stage"], "mux")
+        # Restore an older MP4 together with the matching review, project texts unchanged.
+        job.mp4.write_bytes(b"different movie")
+        manifest.pop("digest")
+        manifest["files"]["dubbed.mp4"] = sha(job.mp4)
+        write(job.path / "review.json", dict(manifest, digest=digest(manifest)))
+        self.assertEqual(self.do("open")["stage"], "edited")
+        target = self.root / "wrong-version"
+        with self.assertRaises(DubError):
+            self.do("deliver", revision=self.doc["revision"], destination=str(target))
+        self.assertFalse(target.exists())
+
+    def test_restoring_a_previous_report_does_not_rebind_the_approved_version(self):
+        job = self.job
+        report = read(job.path / "review.json")
+        write(job.run / "mux.json", dict(files=report["files"], review_digest=report["digest"]))
+        report.pop("digest")
+        report["lines"][0]["notes"] = ["属于另一轮生成"]
+        write(job.path / "review.json", dict(report, digest=digest(report)))
         self.assertEqual(self.do("open")["stage"], "edited")
 
     def test_updated_edition_rejects_an_export_of_the_same_text(self):
@@ -234,7 +295,7 @@ class Studio(unittest.TestCase):
         self.assertEqual(old[1], new[1])
         self.assertEqual(tracks, [sha(job.en), sha(job.zh)])
         with self.assertRaises(DubError):
-            checked_report(job.path)
+            checked_report(job)
         with self.assertRaises(DubError):
             job.ensure_current()
         job.cfg["spoken_sha256"] = reading_fingerprint(job.path)

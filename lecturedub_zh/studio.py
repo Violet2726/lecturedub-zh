@@ -37,7 +37,7 @@ from .common import (
 )
 from .language import read_overrides, spoken
 from .offline import deny_ip, local_environment
-from .project import latest, locked
+from .project import attempt_warning, latest, locked
 from .paths import local_path
 from .review import _draft, _source_timing, checked_report
 from .subtitles import Cue, has_text, overlaps, parse_srt, read_srt, srt
@@ -167,7 +167,7 @@ def snapshot(job, *, include_waveform=True):
         current = source_matches and text_matches and script_matches
         if status == "complete" and current:
             try:
-                report = checked_report(job.path)
+                report = checked_report(job)
                 if "keep_original" in job.cfg and "edition" not in report:
                     from .render import _validate
 
@@ -228,7 +228,7 @@ def snapshot(job, *, include_waveform=True):
     return dict(
         stage=stage,
         edition=job.run.name,
-        warning=warning,
+        warning=warning or attempt_warning(job),
         revision=token,
         media={**job.info, "source_sha256": job.cfg["sha256"]},
         # A guarded script edit cannot change the original audio. Null keeps the
@@ -267,8 +267,6 @@ def deliver(job, request):
     require_revision(job, request["revision"])
     if request.get("edition", job.run.name) != job.run.name:
         raise DubError("当前成片已由另一轮生成更新，请重新载入后再导出。", kind="conflict")
-    if read(job.run / "metrics.json", {}).get("status") != "complete":
-        raise DubError("本次尚未完成混音，请先生成成片。", kind="conflict")
     target = local_path(request["destination"]).resolve()
     if target.exists() or target.is_relative_to(job.path):
         raise DubError("请指定任务目录外的新文件夹，已有文件不会被覆盖。", kind="conflict")
@@ -279,7 +277,7 @@ def deliver(job, request):
     if shutil.disk_usage(target.parent).free < total:
         raise DubError(f"交付盘可用空间不足，需要至少 {total / 2**20:.1f} MiB。", kind="disk_full")
     notify("stage", label="正在核对成片与工作稿")
-    report = checked_report(job.path)
+    report = checked_report(job)
     if "keep_original" in job.cfg:
         from .render import _validate
 
@@ -306,7 +304,17 @@ def deliver(job, request):
             if sha(dest) != report["files"].get(name):
                 raise DubError(f"复制校验失败，{source.name} 已改变。", kind="conflict")
             hashes[dest.name] = report["files"][name]
-        write(staging / "delivery.json", dict(version=__version__, ai_dub=True, sha256=hashes))
+        write(
+            staging / "delivery.json",
+            dict(
+                version=__version__,
+                edition=job.run.name,
+                revision=request["revision"],
+                ai_dub=True,
+                sha256=hashes,
+            ),
+            durable=True,
+        )
         require_revision(job, request["revision"])
         if target.exists() or target.is_symlink():
             raise DubError("交付目录刚被占用，请更换名称。", kind="conflict")

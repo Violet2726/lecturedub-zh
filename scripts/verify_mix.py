@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
 from lecturedub_zh.common import ROOT, DubError, failure_kind, write
 from lecturedub_zh.review import checked_report
-from lecturedub_zh.project import locked
+from lecturedub_zh.project import latest, locked
 from lecturedub_zh.offline import local_environment, deny_ip, verify_offline, exclusive
 from lecturedub_zh.subtitles import read_srt
 
@@ -28,7 +28,8 @@ def check(folder):
     from lecturedub_zh.quality import compare, transcribe
 
     start = time.monotonic()
-    report = checked_report(folder)
+    job = latest(folder)
+    report = checked_report(job)
     path = folder / "dubbed.mp4"
     rows = report["lines"]
     subs = read_srt(folder / "zh.srt", report["video_ms"])
@@ -50,6 +51,7 @@ def check(folder):
         device=speech_backend.device(),
         model="faster-whisper-large-v2",
         audio="MP4 first AAC",
+        edition=job.run.name,
         video_sha256=report["files"]["dubbed.mp4"],
         total=len(rows),
         edits=edits,

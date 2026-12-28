@@ -100,7 +100,8 @@ def main():
             publish_review(job, stage)
             if stage == "mux":
                 # Retain the identities of historical editions without retaining every MP4.
-                data["files"] = read(job.work / "review.json")["files"]
+                report = read(job.work / "review.json")
+                data.update(files=report["files"], review_digest=report["digest"])
         data.update(usage())
         write(result, data)
     except KeyboardInterrupt:

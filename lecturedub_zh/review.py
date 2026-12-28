@@ -121,23 +121,42 @@ def publish_review(job, stage):
     make_page(job, report, stage)
 
 
-def checked_report(folder, *, timeline=False):
-    report = read(folder / "review.json", {})
+def manifest(job: Job):
+    """Bind a coherent file set to the generating run, even after a folder restore."""
+    report = read(job.result("review.json"), {})
     checksum = report.pop("digest", None)
     if not report.get("lines") or checksum != digest(report):
         raise DubError("成片复核记录不完整，请先重新执行配音。", kind="cache")
     files = report.get("files")
     if not isinstance(files, dict):
         raise DubError("成片复核记录缺少文件清单。", kind="cache")
-    identity = read(folder / "job.json", {})
-    if (
-        report.get("source_sha256")
-        and identity
-        and identity.get("sha256") != report["source_sha256"]
+    receipt = read(job.run / "mux.json", {})
+    if job.work != job.path and not (
+        receipt.get("review_digest") and receipt.get("files") and report.get("edition")
     ):
-        raise DubError("成片与项目片源不同。", kind="conflict")
-    if "current" in identity and report.get("edition") and identity["current"] != report["edition"]:
-        raise DubError("成片与当前工作版本不同。", kind="conflict")
+        raise DubError("未取得合成阶段的完整复核凭据。", kind="cache")
+    if (
+        report.get("edition", job.run.name) != job.run.name
+        or report.get("source_sha256", job.cfg.get("sha256")) != job.cfg.get("sha256")
+        or receipt.get("files", files) != files
+        or receipt.get("review_digest", checksum) != checksum
+    ):
+        raise DubError("成片或复核记录与生成版本不同。", kind="conflict")
+    return report
+
+
+def checked_report(job: Job, *, timeline=False):
+    folder = job.path
+    identity = read(folder / "job.json", {})
+    if identity and (
+        identity.get("current", job.run.name) != job.run.name
+        or identity.get("completed", job.run.name) != job.run.name
+        or identity.get("sha256") != job.cfg["sha256"]
+        or read(job.run / "metrics.json", {}).get("status") != "complete"
+    ):
+        raise DubError("当前版本未生成可交付成片。", kind="conflict")
+    report = manifest(job)
+    files = report["files"]
     if "layout_sha256" in report:
         rules = folder / "subtitle-layout.json"
         if (sha(rules) if rules.is_file() else None) != report["layout_sha256"]:
