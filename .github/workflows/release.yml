@@ -2,6 +2,11 @@ name: Windows distribution
 
 on:
   workflow_dispatch:
+    inputs:
+      draft:
+        description: "On main, stage the verified build in a new release draft"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
       DOTNET_NOLOGO: "1"
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
@@ -81,6 +86,38 @@ jobs:
           subject-path: dist/*
           create-storage-record: false
 
+  draft:
+    needs: attest
+    if: inputs.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+          path: dist
+      - name: Stage only verified assets for manual release review
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version ./*.exe.build.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          exe="LectureDub-ZH-$version-win-x64-Setup.exe"
+          files=("$exe" "$exe.sha256" "$exe.build.json" "LectureDub.ZH.Windows.$version.nupkg")
+          for file in "${files[@]}"; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+          sha256sum "${files[@]}"
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --title "LectureDub ZH $version" --notes "Build $GITHUB_SHA" "${files[@]}"
+
   packages:
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Violet2726/lecturedub-zh'
     runs-on: windows-2025
@@ -112,4 +149,15 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $pkg = "LectureDub.ZH.Windows.$version.nupkg"
           $source = "https://nuget.pkg.github.com/Violet2726/index.json"
-          dotnet nuget push $pkg --source $source --api-key $env:NUGET_API_KEY
+          dotnet nuget add source $source --name Publisher
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:NuGetPackageSourceCredentials_Publisher = "Username=$env:GITHUB_ACTOR;Password=$env:NUGET_API_KEY"
+          dotnet nuget push $pkg --source Publisher --api-key $env:NUGET_API_KEY --skip-duplicate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Re-read the package so a duplicate version can never silently replace this build.
+          nuget install LectureDub.ZH.Windows -Version $version -Source Publisher -OutputDirectory $env:RUNNER_TEMP -ExcludeVersion -DirectDownload -NoHttpCache -NonInteractive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $copy = "$env:RUNNER_TEMP\LectureDub.ZH.Windows\LectureDub.ZH.Windows.nupkg"
+          if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $pkg).Hash) {
+            throw "Registered package differs from the attested release"
+          }

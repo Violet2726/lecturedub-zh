@@ -106,6 +106,10 @@ $job = 'D:\Courses\Jobs\example'
 
 ## 构建与验证
 
+**发布流程**　维护者在 GitHub Actions 手动运行 [Windows distribution](https://github.com/Violet2726/lecturedub-zh/actions/workflows/release.yml)。选择 `main` 构建，勾选 `draft` 后才创建新草稿。流程使用干净的 Windows 主机打包，从本地 NuGet 源还原并安装，验证程序集、引擎及播放器，并在独立作业中生成构建来源证明。
+
+检查同一提交的两项 CI、发行文件、对应第三方源码和许可。将标签 `v<版本>` 指向通过验证的提交，核对发行说明和摘要后手动发布。再对该标签运行相同工作流，会核验 Release 和来源证明，将同一 `.nupkg` 推送至 GitHub Packages，随后还原比对。普通代码推送不会创建公开发行版。
+
 在 Windows x64 安装 global.json 指定的 .NET SDK 10.0.405、Windows SDK（含 mt.exe）和 Python 3.12。在仓库根目录执行 `python -X utf8 desktop/build.py`，从锁文件获取并核对工具，预编译控制进程加载的模块，验证发布目录中的播放器并生成插件索引，运行桌面基础测试，在 `dist` 输出安装程序、SHA-256 和构建输入清单。应用内联网准备的资源保存到数据目录 `Resources`，也可用 `python -I -X utf8 scripts/windows.py D:\LectureDub\Runtime --download D:\LectureDub\Resources --pack-only` 生成独立的离线包。请遵守各资源的使用许可。
 
 以下命令使用已安装的 Windows 引擎和本地项目。将每条命令的参数换成实际路径，输出目录请各自新建。不要把个人媒体、工作日志或截图提交到仓库。
