@@ -219,7 +219,7 @@ def snapshot(job, *, include_waveform=True):
             row["english"],
             row["chinese"],
             row["spoken"],
-            row.get("raw_key"),
+            row.get("audio_sha256", row.get("raw_key")),
             row.get("speed"),
             row["qc"].get("transcript"),
             row["notes"],

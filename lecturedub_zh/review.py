@@ -44,6 +44,7 @@ def annotate(item, english, glossary, info=None):
         **row,
         take=item["take"],
         raw_key=item["key"],
+        audio_sha256=info["audio"]["sha256"],
         **{
             k: info[k]
             for k in ("raw_ms", "fitted_ms", "speed", "pause_removed_ms", "pause_added_ms")

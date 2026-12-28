@@ -108,6 +108,41 @@ class StableVoice(unittest.TestCase):
         b["qc"]["suspect"] = True
         self.assertGreater(quality._rank(b), quality._rank(a))
 
+    def test_missing_or_mismatched_synthesis_evidence_requeues_only_that_line(self):
+        import numpy as np
+        import soundfile as sf
+        from lecturedub_zh.common import record, write, SR
+        from lecturedub_zh.synthesize import _run, wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=3000)))
+            job.cache_dir("tts")
+            rows = [dict(index=n, key=f"item-{n}", spoken=f"第{n}句", take=0) for n in (1, 2)]
+            job.reference.write_bytes(b"reference")
+            write(job.cache / "reference.json", dict(file=record(job.reference)))
+            original = []
+            for row in rows:
+                path = wav(job, row)
+                sf.write(path, 0.10 * np.sin(np.arange(SR) * 0.1), SR)
+                info = dict(**row, ms=1000, limit=False, audio=record(path))
+                write(path.with_suffix(".json"), info)
+                original.append(info)
+            first = wav(job, rows[0]).with_suffix(".json")
+            with (
+                patch("lecturedub_zh.synthesize.VoxCPM"),
+                patch("lecturedub_zh.synthesize._generate"),
+            ):
+                self.assertTrue(_run(job, rows)["cached"])
+                for damaged in (
+                    {k: v for k, v in original[0].items() if k != "limit"},
+                    dict(original[0], spoken="另一句"),
+                    dict(original[0], take=1),
+                    dict(original[0], ms=123456),
+                ):
+                    with self.subTest(fields=damaged.keys()):
+                        write(first, damaged)
+                        self.assertEqual(_run(job, rows)["generated_lines"], [1])
+
     def test_safe_retry_and_finite_audio(self):
         import numpy as np
         from lecturedub_zh.synthesize import _speak, trim, SR

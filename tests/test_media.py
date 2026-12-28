@@ -456,7 +456,17 @@ class Media(unittest.TestCase):
             phase = 2 * np.pi * ((275 + 100 * i) * sec + 38 * sec**2)
             x = (np.sin(phase) * (0.18 + 0.06 * np.sin(11 * sec))).astype("float32")
             sf.write(p, x, SR)
-            write(p.with_suffix(".json"), dict(audio=record(p), ms=3000, key=row["key"]))
+            write(
+                p.with_suffix(".json"),
+                dict(
+                    audio=record(p),
+                    ms=3000,
+                    key=row["key"],
+                    spoken=row["spoken"],
+                    take=row["take"],
+                    limit=False,
+                ),
+            )
         write(job.run / "selected.json", rows)
         self.assertEqual(align(job)["generated"], 2)
         self.assertTrue(align(job)["cached"])
@@ -496,7 +506,17 @@ class Media(unittest.TestCase):
         voice = wav(job, rows[0])
         audio, sr = sf.read(voice, dtype="float32")
         sf.write(voice, -audio, sr)
-        write(voice.with_suffix(".json"), dict(audio=record(voice), ms=3000, key=rows[0]["key"]))
+        write(
+            voice.with_suffix(".json"),
+            dict(
+                audio=record(voice),
+                ms=3000,
+                key=rows[0]["key"],
+                spoken=rows[0]["spoken"],
+                take=rows[0]["take"],
+                limit=False,
+            ),
+        )
         self.assertEqual(align(job)["generated"], 1)
         self.assertEqual(mux(job)["backend"], "remux")
         self.assertEqual(video_hash(job.mp4), video)

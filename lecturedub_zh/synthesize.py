@@ -61,13 +61,30 @@ def metadata(job, item):
 
 
 def available(job, item):
+    import wave
+
     old = metadata(job, item)
-    return (
+    path = wav(job, item)
+    if not (
         old.get("key") == item["key"]
+        and old.get("spoken") == item["spoken"]
+        and old.get("take") == item["take"]
+        and type(old.get("limit")) is bool
         and type(old.get("ms")) is int
         and old["ms"] > 0
-        and valid(wav(job, item), old.get("audio"))
-    )
+        and valid(path, old.get("audio"))
+    ):
+        return False
+    try:
+        with wave.open(str(path), "rb") as audio:
+            return (
+                audio.getnchannels() == 1
+                and audio.getsampwidth() == 2
+                and audio.getframerate() == SR
+                and old["ms"] == round(audio.getnframes() * 1000 / SR)
+            )
+    except (FileNotFoundError, EOFError, wave.Error):
+        return False
 
 
 def trim(x, pad_ms=42):

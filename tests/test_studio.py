@@ -135,6 +135,51 @@ class Studio(unittest.TestCase):
         self.assertEqual(current["stage"], "edited")
         self.assertEqual(current["lines"][1]["english"], "open main.cpp.")
 
+    def test_same_text_and_duration_cannot_approve_a_different_recording(self):
+        from lecturedub_zh.render import align
+        from lecturedub_zh.synthesize import make_plan, wav
+        from lecturedub_zh.common import SR
+        import numpy as np
+        import soundfile as sf
+
+        job = self.job
+        write(job.cache / "reference.json", {"file": {"sha256": "reference"}})
+        job.cache_dir("tts")
+        rows = make_plan(job)
+        write(job.run / "selected.json", rows)
+
+        def record_line(n, frequency):
+            item = rows[n]
+            file = wav(job, item)
+            duration = item["end"] - item["start"]
+            x = 0.12 * np.sin(2 * np.pi * frequency * np.arange(duration * SR // 1000) / SR)
+            sf.write(file, x, SR)
+            write(
+                file.with_suffix(".json"),
+                dict(
+                    key=item["key"],
+                    spoken=item["spoken"],
+                    take=item["take"],
+                    audio=record(file),
+                    ms=duration,
+                    limit=False,
+                ),
+            )
+
+        def identifiers():
+            align(job)
+            publish_review(job, "mux")
+            return [r["identity"] for r in self.do("open")["lines"]]
+
+        record_line(0, 200)
+        record_line(1, 230)
+        first = identifiers()
+        self.assertEqual(identifiers(), first)
+        record_line(0, 260)
+        second = identifiers()
+        self.assertEqual(second[1], first[1])
+        self.assertNotEqual(second[0], first[0])
+
     def test_export_publishes_only_verified_files_and_respects_existing_folder(self):
         target = self.root / "首次交付"
         args = dict(voice=True, revision=self.doc["revision"], destination=str(target))
