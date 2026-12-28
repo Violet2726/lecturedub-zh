@@ -246,6 +246,28 @@ class Reuse(unittest.TestCase):
             self.assertEqual(read_srt(self.job.zh, 10000)[1].end, 5800)
             self.assertEqual(read_srt(self.job.zh, 10000)[2].text, "Four.译文")
 
+    def test_worker_inherits_read_only_imports(self):
+        import os
+
+        # -B on a controller does not automatically apply to a new interpreter.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "local_probe.py").write_text("loaded = True")
+            env = dict(os.environ, LECTUREDUB_ZH_HOME=tmp)
+            env.pop("PYTHONDONTWRITEBYTECODE", None)
+            env.pop("PYTHONPYCACHEPREFIX", None)
+            code = """
+import subprocess, sys
+from lecturedub_zh.offline import local_environment
+local_environment()
+subprocess.run([sys.executable, "-c", "import local_probe; assert local_probe.loaded"],
+               cwd=sys.argv[1], check=True)
+"""
+            subprocess.run(
+                [sys.executable, "-B", "-c", code, tmp], cwd=ROOT, env=env, check=True, timeout=20
+            )
+            self.assertFalse((folder / "__pycache__").exists())
+
     def test_offline_grandchild_without_project_imports(self):
         # A third-party helper can start another ordinary interpreter. This test
         # never opens a connection, even if the policy is missing.

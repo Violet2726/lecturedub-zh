@@ -193,6 +193,7 @@ def local_environment():
             "OPENBLAS_NUM_THREADS": str(AUDIO_THREADS),
             "PYTHONUNBUFFERED": "1",
             "PYTHONNOUSERSITE": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
             "PATH": os.pathsep.join(
                 [str(ROOT / ".tools/bin"), str(ROOT / ".venv/bin"), os.environ.get("PATH", "")]
