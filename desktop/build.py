@@ -158,9 +158,14 @@ def removals(payload, path):
                     emit(item, target)
                 else:
                     print(f'Delete "{target}"', file=output)
+            # An unknown entry should keep its folder without reporting a failed
+            # uninstall. Locked package files must leave the retry entry intact.
+            print("IfErrors 0 +2", "StrCpy $RemoveFailed 1", sep="\n", file=output)
             if folder == payload:
+                print('StrCmp $RemoveFailed "1" +2', file=output)
                 print(f'Delete "{name}\\Uninstall.exe"', file=output)
-            print(f'RMDir "{name}"', file=output)
+                print("IfErrors 0 +2", "StrCpy $RemoveFailed 1", sep="\n", file=output)
+            print(f'RMDir "{name}"', "ClearErrors", sep="\n", file=output)
             print("${EndIf}", file=output)
 
         emit(payload, "$Tree")

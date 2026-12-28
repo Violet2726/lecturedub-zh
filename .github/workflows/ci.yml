@@ -38,8 +38,8 @@ jobs:
         run: |
           bash -n dub
           bash -n install.sh
-          .venv/bin/ruff check lecturedub_zh tests scripts main.py desktop/build.py
-          .venv/bin/ruff format --check lecturedub_zh tests scripts main.py desktop/build.py
+          .venv/bin/ruff check lecturedub_zh tests scripts main.py desktop/build.py desktop/Tests/installer.py
+          .venv/bin/ruff format --check lecturedub_zh tests scripts main.py desktop/build.py desktop/Tests/installer.py
           ./dub --help
       - name: Verify offline behavior, cache recovery and real media
         run: |
@@ -65,3 +65,5 @@ jobs:
           dotnet run --project desktop/Tests -c Release --no-restore
       - name: Verify Windows runtime rollback on NTFS
         run: python -X utf8 -m unittest discover -s tests -p test_install.py -v
+      - name: Test installer ownership, failed upgrade, junctions and retryable uninstall
+        run: python -X utf8 desktop/Tests/installer.py

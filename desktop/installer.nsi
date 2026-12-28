@@ -3,6 +3,7 @@ RequestExecutionLevel user
 SetCompressor zlib
 AllowSkipFiles off
 Var Tree
+Var RemoveFailed
 Var Stage
 Var Previous
 !include MUI2.nsh
@@ -63,6 +64,16 @@ ShowInstDetails nevershow
     ${EndIf}
 !macroend
 
+!macro CheckTarget empty owned foreign
+    IfFileExists "$INSTDIR\*.*" 0 ${empty}
+    !insertmacro IfPlainDirectory "$INSTDIR"
+        IfFileExists "$INSTDIR\Uninstall.exe" 0 ${foreign}
+        ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
+        StrCmp $2 "$INSTDIR" ${owned} ${foreign}
+    ${EndIf}
+    Goto ${foreign}
+!macroend
+
 Function .onInit
     ${IfNot} ${RunningX64}
         MessageBox MB_OK|MB_ICONSTOP "需要 64 位 Windows。" /SD IDOK
@@ -70,15 +81,9 @@ Function .onInit
     ${EndIf}
     StrCpy $INSTDIR "$LOCALAPPDATA\Programs\LectureDub-ZH"
     !insertmacro CheckRunning
-    IfFileExists "$INSTDIR\*.*" 0 ready
-    !insertmacro IfPlainDirectory "$INSTDIR"
-        IfFileExists "$INSTDIR\Uninstall.exe" 0 occupied
-        IfFileExists "$INSTDIR\LectureDub.dll" ready 0
-        ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
-        StrCmp $2 "$INSTDIR" ready occupied
-    ${EndIf}
+    !insertmacro CheckTarget ready ready occupied
     occupied:
-    MessageBox MB_OK|MB_ICONSTOP "目标目录已有其他文件，已停止安装。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "目标目录不属于已登记的安装。请先将该目录另存，再运行安装程序。" /SD IDOK
     Abort
     ready:
 FunctionEnd
@@ -88,6 +93,10 @@ Function un.onInit
     StrCmp $INSTDIR "$LOCALAPPDATA\Programs\LectureDub-ZH" valid
     Abort
     valid:
+    !insertmacro IfPlainDirectory "$INSTDIR"
+        Return
+    ${EndIf}
+    Abort
 FunctionEnd
 
 Function CleanTree
@@ -98,7 +107,9 @@ Section "LectureDub ZH"
     SetShellVarContext current
     !insertmacro LockStudio
     ; Extract on the destination volume. Until the switch the old app stays intact.
+    ClearErrors
     SetOutPath "$LOCALAPPDATA\Programs"
+    IfErrors failed
     System::Call 'kernel32::GetCurrentProcessId() i.r0'
     StrCpy $Stage "$INSTDIR.setup.$0"
     StrCpy $Previous "$INSTDIR.previous.$0"
@@ -109,18 +120,14 @@ Section "LectureDub ZH"
     ${EndIf}
     ClearErrors
     SetOutPath "$Stage"
+    IfErrors failed
     SetDateSave on
     File /r "${SOURCE}\*.*"
     WriteUninstaller "$Stage\Uninstall.exe"
     SetOutPath "$LOCALAPPDATA\Programs"
     IfErrors failed
-    IfFileExists "$INSTDIR\*.*" 0 fresh
-    !insertmacro IfPlainDirectory "$INSTDIR"
-        IfFileExists "$INSTDIR\Uninstall.exe" 0 failed
-        IfFileExists "$INSTDIR\LectureDub.dll" owned 0
-        ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
-        StrCmp $2 "$INSTDIR" owned failed
-        owned:
+    !insertmacro CheckTarget fresh owned failed
+    owned:
         ClearErrors
         Rename "$INSTDIR" "$Previous"
         IfErrors failed
@@ -131,8 +138,6 @@ Section "LectureDub ZH"
         IfFileExists "$Previous\*.*" 0 installed
         MessageBox MB_OK|MB_ICONINFORMATION "已保留旧目录中的其他文件。$\r$\n$Previous" /SD IDOK
         Goto installed
-    ${EndIf}
-    Goto failed
 
     fresh:
         Rename "$Stage" "$INSTDIR"
@@ -160,7 +165,7 @@ Section "LectureDub ZH"
     WriteRegDWORD HKCU "${APPKEY}" "NoModify" 1
     WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
     IfErrors 0 registered
-    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但未能登记快捷方式或卸载信息。请检查当前用户权限后重新安装。" /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但未能登记快捷方式或卸载信息。请先从安装目录运行 Uninstall.exe，再重新安装。" /SD IDOK
     SetErrorLevel 2
     registered:
     System::Call 'kernel32::CloseHandle(p r8)'
@@ -170,8 +175,16 @@ Section "Uninstall"
     SetShellVarContext current
     !insertmacro LockStudio
     SetOutPath "$TEMP"
-    Delete "$SMPROGRAMS\LectureDub ZH.lnk"
     StrCpy $Tree "$INSTDIR"
+    ClearErrors
     !include "${REMOVE_LIST}"
+    StrCmp $RemoveFailed "1" incomplete
+    Delete "$SMPROGRAMS\LectureDub ZH.lnk"
     DeleteRegKey HKCU "${APPKEY}"
+    IfErrors incomplete
+    Goto removed
+    incomplete:
+        MessageBox MB_OK|MB_ICONEXCLAMATION "卸载未完成。请关闭占用程序文件的应用，检查权限后重试。任务和草稿已保留。" /SD IDOK
+        SetErrorLevel 2
+    removed:
 SectionEnd
