@@ -6,7 +6,7 @@ import re
 import math
 import time
 from .reference import median_pitch
-from .language import spoken
+from .language import pronunciation
 from .notation import UNITS, _DIGITS, number
 from .semantics import math_key
 
@@ -116,7 +116,7 @@ def compare(text, transcript):
     heard = re.sub(r"(?<=[a-zA-Z])(?=\d+\.\d)", " ", transcript)
     heard = re.sub(r"大\s*[欧噢哦]\s*(?=[A-Za-z])", "大 O ", heard)
     heard = re.sub(r"(?i)python(?=[a-z]+\.py)", "python ", heard)
-    heard = spoken(re.sub("(?i)pytorch", "PyTorch", heard))
+    heard = pronunciation(re.sub("(?i)pytorch", "PyTorch", heard))
     a, b = _normal(text), _normal(heard)
     ref, hyp = _tokens(a), _tokens(b)
     edits = Levenshtein.distance(ref, hyp)

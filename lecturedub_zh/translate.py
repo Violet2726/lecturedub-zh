@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -21,13 +22,14 @@ from .notation import (
     formulas,
     prose,
     without_code,
+    ungroup,
     verbal_math,
     arithmetic,
 )
 from .semantics import HALF, _CN, audit, half_count
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v16"
+VERSION = "hy-mt3-03e24699-q8-utterance-v17"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -141,13 +143,10 @@ def suggest_terms(cues):
         r"\bcompil\w+\b",
         r"\b(?:javascript|typescript|golang|rust)\b",
         r"\btext editor\b",
-        r"\b(?:arguments|parameters)\b",
         r"\b(?:pytorch|tensorflow|kubernetes|docker)\b",
         r"\b(?:data structures?|machine code|binary search|garbage collection)\b",
         r"\b(?:neural networks?|gradient descent|backpropagation)\b",
         r"\b(?:malloc|memory allocation|compilers?|source files?|runtime errors?)\b",
-        r"\bvariables\b",
-        r"\bfunctions\b",
     )
     body = " ".join(c.text for c in cues)
     hints = {
@@ -170,8 +169,15 @@ def suggest_terms(cues):
         "general-purpose": "通用",
         "diving right in": "直接上手",
     }
-    if sum(bool(re.search(pattern, body, re.I)) for pattern in signals) >= 3:
+    code = sum(bool(re.search(p, body, re.I)) for p in signals)
+    shared = (r"\b(?:arguments|parameters)\b", r"\bvariables\b", r"\bfunctions\b")
+    if code + sum(bool(re.search(p, body, re.I)) for p in shared) >= 3:
         hints.update(read(Path(__file__).with_name("programming.json")))
+        # Statistics and machine learning share this vocabulary. Only
+        # programming-specific evidence supports the function-call senses.
+        if code < 3:
+            for term in ("argument", "arguments", "parameter", "parameters"):
+                hints.pop(term, None)
     math_terms = (
         r"\b(?:matrices|matrix|vectors?)\b",
         r"\b(?:eigenvalues?|eigenvectors?|linear transformation)\b",
@@ -276,15 +282,30 @@ def units(text):
     return value
 
 
+_SCALES = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12, "万": 4, "亿": 8, "万亿": 12}
+
+
+def _amounts(text):
+    """Compare stated quantities across English and Chinese decimal groupings."""
+    for m in re.finditer(
+        r"(\d+(?:\.\d+)?)(?:\s*(万亿|[万亿]|(?ai:thousand|million|billion|trillion)\b))?",
+        ungroup(text),
+    ):
+        value = m[1]
+        if m[2]:
+            value = format(Decimal(value + "e" + str(_SCALES[m[2].lower()])), "f")
+        yield value
+
+
 def warnings(en, zh, *, evidence=None):
     if evidence is None:
         evidence = audit(_source_text(en), zh)
     issues = [item["message"] for item in evidence]
     numeric_text = _render_math(en, zh)
+    fractions = _fraction_hints(en)
     quantities = {f"{m[1]}/{m[2]}" for m in _FRACTION.finditer(without_code(numeric_text))}
     if any(
-        token not in quantities and not (token == "1/2" and half_count(zh))
-        for token in _fraction_hints(en)
+        token not in quantities and not (token == "1/2" and half_count(zh)) for token in fractions
     ):
         issues.append("分子分母需核对")
     for token, words in _powers(en).items():
@@ -332,16 +353,17 @@ def warnings(en, zh, *, evidence=None):
     if re.search(r"(?:而|因为|分为|翻译为|变得|因此|以及|以及其)[。…]+$", zh):
         issues.append("句末可能不完整")
     # Compare exact values even when a different numeral is present elsewhere.
-    number_token = r"\d+(?:\.\d+)?"
-    digits = set(re.findall(number_token, en.replace(",", "")))
+    # Fractions are already compared as pairs. Their separate digits need
+    # not be repeated in words such as 一半.
+    digits = set(_amounts(_FRACTION.sub(" ", en) if fractions else en))
     digits.difference_update(s.text[:4] for s in technical_spans(normalized) if s.kind == "decade")
-    found = set(re.findall(number_token, zh.replace(",", "")))
+    found = set(_amounts(zh))
     for value in digits - found:
         expected = number(value).replace("两", "二")
+        if len(value) > 12 and value.endswith("0" * 12):
+            expected = number(value[:-12]).replace("两", "二") + "万亿"
         if not re.search(
-            r"(?<![零一二三四五六七八九十百千万点])"
-            + re.escape(expected)
-            + r"(?![零一二三四五六七八九十百千万点])",
+            rf"(?<![{_CN}点])" + re.escape(expected) + rf"(?![{_CN}点])",
             canonical,
         ):
             issues.append("数字需核对")

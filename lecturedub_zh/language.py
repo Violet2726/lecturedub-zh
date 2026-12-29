@@ -55,8 +55,7 @@ def _pronounce_terms(text, readings):
     )
 
 
-def _prepare(text, readings):
-    text = _pronounce_terms(text, readings)
+def _prepare(text):
     text = re.sub(r"[「」『』“”\"《》]", "", text)
     text = re.sub(r"(?<![A-Za-z0-9_])C\+\+(?!\+)", "C plus plus", text)
     text = re.sub(r"(?<![A-Za-z0-9_])C#", "C sharp", text)
@@ -79,7 +78,22 @@ def _prepare(text, readings):
 
 def spoken(text, readings=None):
     """Create the exact TTS script without changing the visible cue."""
-    text = formulas(prose(text, lambda s: _prepare(s, readings)))
+    # The closing particle in 当…三时 sounds like the 十 in 三十.
+    # Expand it only for synthesis, never when interpreting an ASR result.
+    phrase = prose(
+        text,
+        lambda s: re.sub(
+            r"(当[^当时，。；！？,;!?]*?(?:[=<>≤≥≠为到成]|[等大小]于)\s*[2-9二三四五六七八九])\s*时(?=\s*[,，])",
+            r"\1的时候",
+            _pronounce_terms(s, readings),
+        ),
+    )
+    return pronunciation(phrase)
+
+
+def pronunciation(text):
+    """Read written tokens without adding words to the utterance."""
+    text = formulas(prose(text, _prepare))
     text = re.sub(r"(?i)(?<![a-zA-Z0-9_])(python|pip)([23])\b", r"\1 \2", text)
     text = re.sub(r"([A-Za-z0-9])\.(?=[A-Za-z])", r"\1 点 ", text)
     text = re.sub(

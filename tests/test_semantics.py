@@ -67,6 +67,34 @@ class SemanticChecks(unittest.TestCase):
         self.assertEqual(warnings("Copy `the 1940s`.", "复制 `the 1940s`。"), [])
         self.assertEqual(_source_text("s to the third power."), "s^3.")
 
+    def test_decimal_scale_uses_the_complete_value_in_both_languages(self):
+        for src, good, wrong in (
+            (
+                "A 3.7 million parameter model.",
+                "一个 370 万参数的模型。",
+                "一个 3.7 万参数的模型。",
+            ),
+            ("Store 4 billion samples.", "保存四十亿个样本。", "保存 4 亿个样本。"),
+            ("Use 400 million entries.", "使用 4 亿条记录。", "使用 400 万条记录。"),
+            ("Measured 250 million events.", "共测得 2.5 亿次事件。", "共测得 250 次事件。"),
+            ("Use 1,000 rows.", "使用一千行。", "使用一百万行。"),
+            ("A 2 trillion byte limit.", "限制为两万亿字节。", "限制为两亿字节。"),
+            ("Select rows 1,2,3.", "选择第 1、2、3 行。", "选择第 123 行。"),
+            ("A 2 trillion byte limit.", "限制为 2 万亿字节。", "限制为 2 亿字节。"),
+            ("Include 1.5 thousand values.", "包含 1500 个数值。", "包含 1.5 个数值。"),
+            ("2 clients.", "两个客户端。", "两亿个客户端。"),
+        ):
+            with self.subTest(source=src):
+                self.assertNotIn("数字需核对", warnings(src, good))
+                self.assertIn("数字需核对", warnings(src, wrong))
+        self.assertNotIn("数字需核对", warnings("Take 1/2 of them.", "取其中一半。"))
+        self.assertIn("数字需核对", warnings("Take 1/2 and add 2.", "取一半并相加。"))
+        self.assertNotIn("运算顺序需核对", warnings("Use (1/2).", "采用 1/2。"))
+        self.assertNotIn("数值与单位需核对", warnings("Allocate 1,024 MB.", "分配 1024 MB。"))
+        self.assertNotIn("数值与单位需核对", warnings("Allocate 1024 MB.", "分配 1,024 MB。"))
+        self.assertNotIn("数字需核对", warnings("Use 16 kHz.", "使用 16 千赫兹。"))
+        self.assertNotIn("数字需核对", warnings("Use 64 samples.", "使用 64 个样本。"))
+
     def test_unit_checks_require_matching_quantities_not_partial_strings(self):
         for en, good, bad in (
             ("Allow 3 ms and 13 ms.", "允许三毫秒和十三毫秒。", "允许三秒和十三毫秒。"),
@@ -141,6 +169,32 @@ class SemanticChecks(unittest.TestCase):
             ("Set `half of 1/2`.", "设为 `half of 1/2`。"),
         ):
             self.assertNotIn("分子分母需核对", warnings(src, zh))
+
+    def test_logarithm_base_ends_at_the_argument_delimiter(self):
+        from lecturedub_zh.language import spoken
+
+        for source, expression, script in [
+            ("log base one half of p.", "log_{1/2}(p)。", "以二分之一为底，p 的对数。"),
+            ("log base 3/4 of y.", "log_{3/4}(y)。", "以四分之三为底，y 的对数。"),
+            ("log base b of n.", "log_b(n)。", "以 b 为底，n 的对数。"),
+            ("log base pi of x.", "log_{π}(x)。", "以派为底，x 的对数。"),
+            ("log base 0.5 of q.", "log_{0.5}(q)。", "以零点五为底，q 的对数。"),
+            ("log base (1/2) of p.", "log_{1/2}(p)。", "以二分之一为底，p 的对数。"),
+        ]:
+            with self.subTest(source=source):
+                line = _infer(None, source, {}, None, 5)
+                self.assertEqual(line.text, expression)
+                self.assertEqual(spoken(line.text), script)
+                self.assertEqual(line.notes, [])
+        src = "The log base one half of p."
+        self.assertIn("对数底数与实参需核对", warnings(src, "看 log_2(p)。"))
+        self.assertEqual(
+            _source_text("log base 2 of 1 divided by p."), "log base 2 of 1 divided by p."
+        )
+        self.assertEqual(
+            _source_text("log base one half of this distribution."),
+            "log base 1/2 of this distribution.",
+        )
 
     def test_function_arguments_and_ambiguous_power_scope(self):
         source = _source_text("Consider f of x times g of y.")

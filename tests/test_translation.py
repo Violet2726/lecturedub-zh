@@ -103,8 +103,26 @@ class LocalTranslation(unittest.TestCase):
     def test_glossary_scope(self):
         regular = suggest_terms([Cue(0, 2000, "The function of a bicycle is transportation.")])
         self.assertNotIn("function", regular)
+        statistics = suggest_terms(
+            [Cue(0, 4200, "The variables and parameters of density functions.")]
+        )
+        self.assertNotIn("argument", statistics)
+        self.assertNotIn("parameters", statistics)
+        learning = suggest_terms(
+            [
+                Cue(
+                    0,
+                    5200,
+                    "We use backpropagation to train the model parameters. Here is the source code.",
+                )
+            ]
+        )
+        self.assertNotIn("parameters", learning)
+        self.assertEqual(learning["loss function"], "损失函数")
+        self.assertEqual(learning["backpropagation"], "反向传播")
         technical = suggest_terms([Cue(0, 3500, "Use a text editor to write code in Python.")])
         self.assertEqual(technical["functions"], "函数")
+        self.assertEqual(technical["argument"], "参数")
         self.assertEqual(_source_text("Run node of app.js."), "Run “node app.js”.")
         words = "Sum, open parenthesis, quote, sample, close quote, close parenthesis."
         self.assertEqual(

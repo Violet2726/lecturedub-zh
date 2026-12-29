@@ -6,20 +6,20 @@
 
 从 [GitHub Releases](https://github.com/Violet2726/lecturedub-zh/releases/latest) 下载 `-win-x64-Setup.exe` 及同一版本的 `.exe.sha256`。无需 GitHub 账号。发布页另附 `.exe.build.json`，记录安装程序、应用程序集、工具和源码输入的摘要。不要混用不同构建的校验文件。
 
-以下下载与部署命令用已发布的 0.13.0 举例，版本号应与所下载的文件一致。在下载目录用 PowerShell 检查完整性。已安装 GitHub CLI 的用户还可用第二组命令核对 [GitHub 构建来源证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。安装器没有 Authenticode 签名，Windows 可能显示未知发布者。
+命令以本包 0.15.0 为例，下载或部署其他版本时请换成对应发布标签中的版本号。在下载目录用 PowerShell 检查完整性。已安装 GitHub CLI 的用户还可用第二组命令核对 [GitHub 构建来源证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。安装器没有 Authenticode 签名，Windows 可能显示未知发布者。
 
 ```powershell
-$exe = '.\LectureDub-ZH-0.13.0-win-x64-Setup.exe'
+$exe = '.\LectureDub-ZH-0.15.0-win-x64-Setup.exe'
 $expected = ((Get-Content -Raw "$exe.sha256") -split '\s+')[0]
 if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $expected) { throw '文件校验失败' }
 
 gh attestation verify $exe --repo Violet2726/lecturedub-zh --source-ref refs/heads/main --signer-workflow Violet2726/lecturedub-zh/.github/workflows/release.yml
 ```
 
-**批量部署**　[GitHub Packages](https://github.com/users/Violet2726/packages?repo_name=lecturedub-zh) 的 `LectureDub.ZH.Windows` 将同一安装程序及两个校验文件放在 `tools` 目录。还原包不会运行安装程序。已配置 [GitHub NuGet 凭据](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) 的部署机可运行下列命令。离线环境也可从发布页下载 `.nupkg`，将 `-Source` 改为本地包目录。
+**批量部署**　[GitHub Packages](https://github.com/users/Violet2726/packages?repo_name=lecturedub-zh) 的 `LectureDub.ZH.Windows` 将同一安装程序及两个校验文件放在 `tools` 目录。还原包不会运行安装程序。待目标版本在包页面可用后，已配置 [GitHub NuGet 凭据](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) 的部署机可运行下列命令。离线环境也可从发布页下载 `.nupkg`，将 `-Source` 改为本地包目录。
 
 ```powershell
-nuget install LectureDub.ZH.Windows -Version 0.13.0 -Source https://nuget.pkg.github.com/Violet2726/index.json -OutputDirectory .\packages -NonInteractive
+nuget install LectureDub.ZH.Windows -Version 0.15.0 -Source https://nuget.pkg.github.com/Violet2726/index.json -OutputDirectory .\packages -NonInteractive
 ```
 
 ## 安装和升级
@@ -39,7 +39,7 @@ nuget install LectureDub.ZH.Windows -Version 0.13.0 -Source https://nuget.pkg.gi
 - 左栏连续阅读中文译文与对应英文。右栏从上到下是监视器、局部波形和当前句修订。拖动分隔条调整两栏比例和修订区高度，双击还原。矮窗口将波形移至稿件下方，高度不足时收起。Ctrl+T 可在有足够空间时展开时间轴。正常退出时保存分栏和时间轴偏好。
 - 按 **F8** 收起修订区，看更多上下文。听原声、听配音、连听与核对仍然可用。稿件标题旁的编号标明正在校对哪一句。按 **F2** 回到该句并选中译文，或按 F8 还原。阅读状态只对当前任务生效。
 - 点左上角 **任务库** 或按 Ctrl+B 查看其他任务。多个任务时可按文件名或路径查找，Enter 打开第一项，Esc 清空搜索。窄窗口或大字号下，任务库临时占用左侧稿件位置，画面保持原位。再次按 Esc 或点关闭返回。点击顶部的任务名称可查看详情、重新载入工作稿或定位原片。
-- 右下角的太阳或月亮切换深浅外观。播放控制区保持深色。双语稿右上角的 **Aa** 可切换 **工作站排版** 和 **Windows 排版**。前者按字形平滑笔画并使用灰阶边缘，后者沿用系统字体与文字平滑设置。中文校对字号可选 14、16、18 或 20，英文和行距随之调整。外观、字体与字号在正常关闭后保存。导出字幕的样式、文字和时码保持不变。
+- 右下角的太阳或月亮切换深浅外观。播放控制区保持深色。双语稿右上角的 **Aa** 可切换 **工作站排版** 和 **Windows 排版**。前者按字形平滑笔画并使用灰阶边缘，后者沿用系统字体与文字平滑设置。中文校对字号可选 14、16、18 或 20，英文和行距随之调整。列表会尽量避免把一两个字留在末行，输入框按实际宽度折行。外观、字体与字号在正常关闭后保存。导出字幕的样式、文字和时码保持不变。
 - 窄栏将序号与时间排在文字上方。高度不足时从 **复核 · 读稿** 查看复核依据。鼠标停在省略的英文上可以阅读完整内容。
 - 播放中滚离当前句可以独立阅读，点筛选栏里的 **回到播放位置** 重新跟随，不打断播放。点击播放器的时码或预览句子编号，或按 Ctrl+G，输入如 `01:23.450` 或 `01:02:03` 的时间。Enter 定位，Esc 取消。
 - 播放器时间旁的序号表示画面对应的句子，**译文** 旁的序号表示校对对象。连听、输入或独立阅读时两者可能不同。单句试听结束后显示 **句尾**，停在该句内的画面，时码保留实际停止点。继续播放从停止点开始。
@@ -50,7 +50,7 @@ nuget install LectureDub.ZH.Windows -Version 0.13.0 -Source https://nuget.pkg.gi
 
 1. **选择视频** 或拖入一个或多个本地文件。单片会显示缩略图、时长、画幅、编码和语言标记。多音轨素材可点选 **讲解音轨**。推荐项优先选择普通讲解中的英语轨，再按默认、原始标记及文件顺序选择。批量导入逐个自动选择。若语言标记不可靠或同时有多条英语轨，请先选 **仅导入**，播放时直接点击播放器左侧的音轨对比试听，切换后自动保存选择。暂停时选轨不会自动播放。也可以在 **生成设置** 改选。一旦开始生成，音源与工作稿绑定，换轨请另建任务。可指定 UTF-8 英文 SRT/VTT 和中文定稿。将单个文件拖入相应输入框，或粘贴资源管理器复制的路径。未编辑时文件名显示在前，悬停查看完整路径。使用中文定稿时跳过翻译。已有画面字幕可选择保留原画面。参考音、术语表、人声分离和背景音量在 **更多设置** 中。
 2. **选择处理目标**。要自动完成处理可点 **生成成片**。专业内容建议点 **先校对译稿**。预听模式把原画面和未混音的普通话人声封装到同一 MKV，约需一份原视频加每分钟 5.8 MB 的额外空间。仅导入会先建立任务记录，稍后再生成。
-3. **校对关键句**。在待复核列表或按 F4 查看提示。机器提示是抽查线索，请结合上下文判断语义、术语与真实听感。在译文区修改字幕和时间。点英文旁的铅笔，修订与本句时间相交的原文。点 **读稿与回听** 对照配音读稿和机器回听转写。回听用于检查读法，语义仍须对照英文原稿。按 Ctrl+R 只改读法。勾选 **连听上下句** 比较原声与配音。
+3. **校对关键句**。在待复核列表或按 F4 查看提示。机器提示是抽查线索，请结合上下文判断语义、术语与真实听感。在译文区修改字幕和时间。点英文旁的铅笔，修订与本句时间相交的原文。点 **读稿与回听** 对照配音读稿和机器回听转写。回听用于检查读法，语义仍须对照英文原稿。涉及比较、分数、数量级和同音字时，建议同时对照原声与上下句。按 Ctrl+R 只改读法。勾选 **连听上下句** 比较原声与配音。
 4. **保存并更新**。Ctrl+S 写入工作稿。修改前的字幕留在任务目录 `edits`。指定读稿保存在 `spoken.json`，与字幕内容和时段绑定。修改文字或时间后要重新确认读法。原读稿保留，可选 **恢复自动读稿**。改动使旧版预听和交付失效。更新时复用可验证的录音，字幕画面改变时仍需重新编码视频。
 5. **导出交付**。**成片就绪** 表示已有可导出的成片，人工核对单独计数。人工进度可在双语稿上方和导出窗口查看，点 **已核对** 筛选已确认的句子。剩余复核提示供判断，可以先返回试听或直接导出。按 Ctrl+E，在当前任务目录外新建交付文件夹。导出物包括配音 MP4、中英 SRT、可选的 48 kHz 普通话干声 WAV 和 `delivery.json` 校验清单。可以取消导出。校验通过后才发布新文件夹，不会覆盖已有交付。清单列出生成版本、稿件修订和各文件摘要。可在任务菜单内再次打开上次的交付目录。
 

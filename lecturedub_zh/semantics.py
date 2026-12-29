@@ -15,6 +15,7 @@ from .notation import (
     number,
     technical_spans,
     verbal_math,
+    ungroup,
     without_code,
 )
 
@@ -252,8 +253,8 @@ def audit(source, target):
             continue
         found = "、".join(s.text for s in dst if s.kind == span.kind)
         add(span.kind, _KEYS[span.kind] + "需核对", span.text, found, bool(found))
-    en = _without_literals(source, src)
-    zh = _without_literals(target, dst)
+    en = ungroup(_without_literals(source, src))
+    zh = ungroup(_without_literals(target, dst))
     compact = _tight(zh)
     shares = HALF.findall(en)
     if shares and half_count(zh) < len(shares):
@@ -387,7 +388,9 @@ def audit(source, target):
                 add("subscript", "下标需核对", span.text, zh[:80])
         elif re.search(r"\bO\(", value):
             add("complexity", "复杂度记号需核对", span.text, zh[:80])
-        elif re.search(r"[+\-×÷*/]", value) and not re.fullmatch(r"[-+]?\d+(?:[./]\d+)?", value):
+        elif re.search(r"[+\-×÷*/]", value) and not re.fullmatch(
+            r"[-+]?\d+(?:[./]\d+)?", value.strip("()")
+        ):
             add("expression", "运算顺序需核对", span.text, zh[:80])
     if re.search(
         r"\b(?:not required to|need not|do not have to|don['’]t have to)\b", en, re.I

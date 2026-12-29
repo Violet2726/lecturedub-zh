@@ -43,6 +43,9 @@ class Science(unittest.TestCase):
         self.assertIn("二的四百次方", spoken("2^400"))
         self.assertIn("负百分之零点二五", spoken("-0.25%"))
         self.assertEqual(spoken("1/2 + 1/3 = 5/6"), "二分之一加三分之一等于六分之五。")
+        self.assertEqual(spoken("(1/2)^k"), "二分之一的 k 次方。")
+        self.assertEqual(spoken("(2/3)^2"), "三分之二的平方。")
+        self.assertEqual(spoken("2/3^2"), "二除以三的平方。")
         self.assertIn("二乘以派乘以 i 除以五", spoken("e^(2πi/5)"))
         self.assertTrue(reading_notes("∑_{i=1}^n", spoken("∑_{i=1}^n")))
 
@@ -143,6 +146,34 @@ class Science(unittest.TestCase):
         self.assertIn("U T F 八", spoken("UTF-8编码"))
         self.assertIn("C plus plus 十七", spoken("C++17"))
         self.assertNotIn("阶乘", spoken("今天是星期 5!"))
+
+    def test_numeric_conditions_do_not_sound_like_multiples_of_ten(self):
+        for text, reading in (
+            ("当 x = 3 时，结果为 −9。", "当 x 等于三的时候，结果为负九。"),
+            ("当 y < 2 时，停止。", "当 y 小于二的时候，停止。"),
+            ("当阈值为四时，继续。", "当阈值为四的时候，继续。"),
+            ("当你从二变到三时，继续。", "当你从二变到三的时候，继续。"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(spoken(text), reading)
+        for unchanged in (
+            "下午三时，会议开始。",
+            "当时钟指向三时，开始。",
+            "当上限为30时，返回。",
+            "当量为三时间单位。",
+            "当 x = 0.3 时，停止。",
+            "当 x = 3 时刻。",
+            "`当上限为3时，`",
+        ):
+            self.assertNotIn("的时候", spoken(unchanged))
+
+        custom = {"当上限为四时": "上限取四"}
+        self.assertEqual(spoken("当上限为四时，继续。", custom), "上限取四，继续。")
+        original = "当 x 等于三时，继续。"
+        heard = "当x等于3时，继续。"
+        self.assertEqual(compare(original, heard)["edits"], 0)
+        self.assertGreater(compare(spoken(original), heard)["edits"], 0)
+        self.assertIn("回听数字有差异", compare(spoken(original), "当x等于30，继续。")["critical"])
 
     def test_critical_math_word_changes_overrule_a_low_edit_rate(self):
         for expected, heard in (

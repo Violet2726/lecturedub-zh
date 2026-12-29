@@ -87,6 +87,11 @@ def numeral(n, *, leading=True):
         )
 
 
+def ungroup(text):
+    """Remove thousands separators, retaining the commas of a list."""
+    return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text) if "," in text else text
+
+
 def number(token):
     """Read a signed decimal string. Keep long identifiers and leading zeros digit by digit."""
     sign = "负" if token.startswith(("-", "−")) else ""
@@ -318,7 +323,8 @@ class _Expression:
             return "signed", {"+": "正", "±": "正负"}.get(value, "负") + body
         if value == "(":
             child, body = self.bracket(depth)
-            if child == "signed":
+            # A numeric fraction is already a single spoken operand.
+            if child in ("signed", "fraction"):
                 return "group", body
             return "group", "左括号，" + body + "，右括号"
         if kind == "num":
@@ -662,6 +668,8 @@ def verbal_spans(text):
                 return "", end
             end = parser.pos
             base = text[tokens[i].start() : tokens[end - 1].end()]
+        if not base and re.fullmatch(r"\d+\.\d+", words[i]):
+            return words[i], end
         return base or integer(i), end
 
     def group(operand):
@@ -793,12 +801,22 @@ def verbal_spans(text):
                 ):
                     return uncertain(i, end + 1)
                 return "√" + arg, end
-        if low[i : i + 2] == ["log", "base"] and (base := integer(i + 2)) and low[i + 3] == "of":
-            arg, end = atom(i + 4)
-            if arg:
-                if compound(end) or low[end] == "times":
-                    return uncertain(i, end + 1)
-                return "log_" + base + group(arg), end
+        if low[i : i + 2] == ["log", "base"]:
+            # "of" closes the base, even when that base is a fraction.
+            base, pos = atom(i + 2)
+            if base and words[pos] == "/" and (den := integer(pos + 1)):
+                base += "/" + den
+                pos += 2
+            if base and low[pos] == "of":
+                arg, end = atom(pos + 1)
+                if arg:
+                    if compound(end) or low[end] == "times":
+                        return uncertain(i, end + 1)
+                    if not re.fullmatch(r"[0-9]+|[A-Za-z]", base):
+                        if base.startswith("(") and base.endswith(")"):
+                            base = base[1:-1]
+                        base = "{" + base + "}"
+                    return "log_" + base + group(arg), end
         order = i + 1 if low[i : i + 2] == ["big", "o"] else i
         if (words[order] == "O" or order > i) and low[order + 1] == "of":
             arg, end = atom(order + 2, powered=True)
