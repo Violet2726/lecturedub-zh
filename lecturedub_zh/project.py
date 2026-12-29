@@ -339,7 +339,7 @@ def begin(config):
             )
         if previous.get("media", {}).get("audio") != config["media"].get("audio"):
             raise DubError(
-                "自动选择的音轨与原任务不同。请另建任务，保留原稿和成片。", kind="conflict"
+                "所选讲解音轨与原任务不同。请另建任务，保留原稿和成片。", kind="conflict"
             )
         current = previous["current"] if "current" in previous else _history(folder)[0]
         if current:

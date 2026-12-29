@@ -190,6 +190,22 @@ static partial class Program
         Require(alternate.Valid && alternate.AudioSummary == "音轨 2/2 · 英语" &&
             !(alternate with { AudioOrdinal = 2 }).Valid && !(alternate with { AudioOrdinal = -1 }).Valid &&
             !(alternate with { AudioLanguage = "EN" }).Valid, "selected audio is in range and labeled");
+        var channel = new EngineReply<MediaInfo>();
+        const string tracks = """
+            {"protocol":1,"event":"result","data":{"duration":6000,"width":640,"height":360,"codec":"av1",
+             "source_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+             "audio_streams":2,"audio_ordinal":0,"audio_language":"eng",
+             "audio_tracks":[{"language":"eng","title":"A","default":true,"recommended":true},
+                             {"language":"und","title":"B","default":false,"recommended":false}]}}
+            """;
+        channel.Accept(tracks);
+        var specified = channel.Finish(0, "", default).SelectAudio(2);
+        Require(specified.AudioOrdinal == 1 && specified.AudioSummary.Contains("语言未标注") &&
+            specified.AudioTracks![0].Recommended && specified.AudioTracks[1].Title == "B" &&
+            !(specified with { AudioStreams = 3 }).Valid && !(specified with { AudioLanguage = "eng" }).Valid,
+            "manual track is 1-based, preserves recommendation and cannot borrow language metadata");
+        try { specified.SelectAudio(0); throw new InvalidOperationException("invalid audio choice"); }
+        catch (EngineException ex) { Require(ex.Kind == "media", "manual audio must exist"); }
         workspace.Save(p);
         workspace.ClearDraft(p);
         Require(!p.HasDraft && workspace.GetDraft(p) == null, "fresh workspace can close without a draft folder");

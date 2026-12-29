@@ -36,7 +36,7 @@ internal sealed class Measure : IProgress<EngineEvent>
         if (!Workspace.IsLocal(request.Input) || !Workspace.IsLocal(request.Output)) throw new InvalidDataException("Local paths required");
         var metadata = await engine.Request<MediaInfo>(new { op = "probe",request.Input });
         Console.WriteLine($"Input {metadata.Duration} ms   {metadata.Width}×{metadata.Height} {metadata.Codec}");
-        var project = new Project { Input=request.Input, Output=request.Output, Media=metadata,
+        var project = new Project { Input=request.Input, Output=request.Output, Media=metadata.SelectAudio(request.Options.AudioTrack),
             Options=request.Options, Stop=request.Stop };
         if (request.EditLine is int index)
         {

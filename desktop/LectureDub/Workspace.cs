@@ -136,6 +136,8 @@ internal sealed class Project : Observable
             throw new EngineException("source", "任务库和工作稿指向不同的原片。");
         if (Media.Duration != doc.Media.Duration || Media.Width != doc.Media.Width || Media.Height != doc.Media.Height)
             throw new EngineException("cache", "任务库和工作稿的时长或画幅不一致，请检查任务目录。");
+        if (Options.AudioTrack is int chosen && chosen != doc.Media.AudioOrdinal + 1)
+            throw new EngineException("conflict", "任务库和工作稿的讲解音轨不同。请核对原任务，切换音轨需另建任务。");
         Media = doc.Media with { Poster = Media.Poster };
         return doc;
     }
@@ -306,6 +308,7 @@ internal sealed class Workspace(string directory)
                     !StringComparer.OrdinalIgnoreCase.Equals(ProjectPath(project), file) ||
                     project.Media is not { Valid: true } ||
                     project.Options == null || project.Checked == null ||
+                    project.Options.AudioTrack is int number && number != project.Media.AudioOrdinal + 1 ||
                     !IsLocal(project.Input) || !IsLocal(project.Output))
                     throw new InvalidDataException("任务记录无效");
                 project.CatalogVersion = version;

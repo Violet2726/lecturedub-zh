@@ -814,6 +814,58 @@ class MediaIntegrity(unittest.TestCase):
                 with self.assertRaises(DubError):
                     render.validate_tracks(dict(streams=tracks), job)
 
+    def test_operator_can_override_tied_and_mislabelled_originals(self):
+        from lecturedub_zh import cli, studio
+
+        for tags, ext, codec in ((("eng", "eng"), "mp4", "aac"), (("eng", "und"), "mkv", "flac")):
+            with self.subTest(tags=tags):
+                job = self.two_tones(*tags, 0, ext=ext, codec=codec)
+                summary = studio.dispatch(dict(op="probe", input=str(job.source)))
+                self.assertEqual(summary["audio_ordinal"], 0)
+                self.assertEqual([s["language"] for s in summary["audio_tracks"]], list(tags))
+                self.assertTrue(summary["audio_tracks"][0]["default"])
+                self.assertFalse(summary["audio_tracks"][1]["default"])
+                cfg = cli.finalize_config(
+                    cli.parser().parse_args(
+                        [
+                            str(job.source),
+                            "--audio-track",
+                            "2",
+                            "--keep-original",
+                            "--no-separate",
+                            "-o",
+                            str(job.path / "override"),
+                        ]
+                    )
+                )
+                selected = Job(cfg)
+                self.assertEqual(selected.info["audio_ordinal"], 1)
+                self.assertEqual(selected.info["audio_language"], tags[1])
+                self.assertEqual(selected.info["audio"], 2)
+                extract(selected)
+                self.assertEqual(self.frequency(selected.cache / "source.flac"), 790)
+                sf.write(selected.cache / "mandarin.wav", np.zeros(2 * SR), SR)
+                render._encode(selected, selected.mp4, "copy", selected.path, False)
+                self.assertEqual(self.frequency(selected.mp4, "0:a:1"), 790)
+                render._validate(selected.mp4, selected)
+
+    def test_explicit_audio_must_exist_and_recompute_selected_stream_clock(self):
+        from lecturedub_zh.common import _source_info
+
+        job = self.two_tones("eng", "eng", 0)
+        meta = probe(job.source)
+        second = meta["streams"][2]
+        second.update(index=4, start_time="0.175")
+        second["tags"]["title"] = "   Lecturer\n(backup)  "
+        chosen = _source_info(job.source, meta, 2)
+        self.assertEqual((chosen["audio"], chosen["audio_ordinal"], chosen["offset"]), (4, 1, 175))
+        self.assertEqual(chosen["audio_tracks"][1]["title"], "Lecturer (backup)")
+        self.assertFalse(chosen["copy_audio"])
+        for which in (0, -1, 3, True, 2.0, "2"):
+            with self.subTest(which=which), self.assertRaises(DubError) as caught:
+                _source_info(job.source, meta, which)
+            self.assertEqual(caught.exception.kind, "media")
+
     def test_identical_clocks_do_not_reuse_another_source_track(self):
         job = self.two_tones("eng", "eng", 0)
         self.assertFalse(extract(job)["cached"])

@@ -19,7 +19,31 @@ internal sealed class ProjectDialog : Dialogs
     {
         var initial = previous ?? new Options();
         bool many = files.Length > 1;
-        MediaSummary(files, media);
+        bool choose = !fixedSource && media?.AudioTracks is { Length: > 1 };
+        MediaSummary(files, media, choosingAudio: choose);
+        ListBox? tracks = null;
+        if (choose)
+        {
+            Section("讲解音轨");
+            tracks = new ListBox
+            {
+                MaxHeight = 128,
+                ItemsSource = media!.AudioTracks!.Select((t, i) => t.Description(i + 1)).ToArray(),
+                ItemTemplate = (DataTemplate)FindResource("AudioItem")
+            };
+            AutomationProperties.SetName(tracks, "讲解音轨");
+            tracks.SelectedIndex = media.AudioOrdinal;
+            tracks.Loaded += (_, _) => tracks.ScrollIntoView(tracks.SelectedItem);
+            Body.Children.Add(new Border
+            {
+                Background = (Brush)FindResource("Field"), CornerRadius = (CornerRadius)FindResource("PanelCorner"),
+                Padding = new Thickness(4), Child = tracks
+            });
+            Add(previous == null ? "不确定哪条是讲解？选“仅导入”试听原片。首次生成前可在生成设置中改选。" :
+                "保存设置后可试听原片。开始生成后，切换音轨需另建任务。", "Muted", 12);
+        }
+        else if (media is { AudioStreams: > 1 })
+            Add("讲解音轨与当前任务绑定。更换音轨请重新导入视频。", "Muted", 12);
 
         if (previous == null)
         {
@@ -90,7 +114,7 @@ internal sealed class ProjectDialog : Dialogs
         Section("字幕");
         const string subtitles = "UTF-8 字幕|*.srt;*.vtt";
         Func<string?> english = () => initial.English, chinese = () => initial.Chinese;
-        if (many) Add("每个视频自动匹配同名 .en.srt、.en.vtt 或单条内嵌英文轨，缺少时自动识别。", "Muted", 13);
+        if (many) Add("逐个自动选择音轨。需手动选轨时，单独导入或选“仅导入”后逐个设置。自动匹配同名 .en.srt、.en.vtt 或单条内嵌英文字幕，缺少时识别语音。", "Muted", 13);
         else
         {
             string? sidecar = new[] { ".en.srt", ".en.vtt" }.Select(ext => Path.ChangeExtension(files[0], ext)).FirstOrDefault(File.Exists);
@@ -158,9 +182,15 @@ internal sealed class ProjectDialog : Dialogs
         {
             try
             {
+                if (tracks is { SelectedIndex: < 0 })
+                {
+                    tracks.Focus();
+                    ShowError("请选择一条讲解音轨。");
+                    return;
+                }
                 Options = new Options(english(), chinese(), voice(), terms(),
                     dry.IsChecked == true, keep.IsChecked == true, existing.IsChecked == true ? "existing" : "bilingual",
-                    slider.Value);
+                    slider.Value, tracks == null ? initial.AudioTrack : tracks.SelectedIndex + 1);
                 DialogResult = true;
             }
             catch (Exception ex) { ShowError(ex.Message); }

@@ -81,6 +81,9 @@ def parser():
     p.add_argument("--glossary", type=Path, help="频道术语 JSON 文件，指定保留、译法和读法")
     p.add_argument("--no-check", action="store_true", help="跳过中文回听和重读")
     p.add_argument("--no-retry", action="store_true", help="回听但不重读")
+    p.add_argument(
+        "--audio-track", type=int, help="指定讲解音轨，从 1 开始，只计音频流。省略时自动选择"
+    )
     p.add_argument("--keep-original", action="store_true", help="附加所选的原声音轨")
     p.add_argument(
         "--subtitles",
@@ -124,7 +127,7 @@ def finalize_config(args):
     from .subtitles import supplied_tracks
 
     source_stat = file_identity(src)
-    media = source_info(src)
+    media = source_info(src, args.audio_track)
     # The fitted timeline is mono PCM16. RIFF's 32-bit chunk length also
     # includes the 36 bytes after its size field and before the first sample.
     if args.stop_after in (None, "align") and media["duration"] * (SR // 1000) * 2 + 36 >= 2**32:
@@ -136,7 +139,10 @@ def finalize_config(args):
         raise DubError("文件内容和导入时不同，请定位原片或另建任务。", kind="source")
     if source_stat != file_identity(src):
         raise DubError("读取时片源已变化，请待写入完成后再处理。", kind="conflict")
-    out = destination(args.output or ROOT / "jobs" / (original.stem[:50] + "-" + fingerprint[:8]))
+    suffix = f"-a{args.audio_track}" if args.audio_track is not None else ""
+    out = destination(
+        args.output or ROOT / "jobs" / (original.stem[:50] + "-" + fingerprint[:8] + suffix)
+    )
     if out.exists() and not out.is_dir():
         raise DubError("输出路径必须是目录。")
     out.mkdir(parents=True, exist_ok=True)

@@ -329,6 +329,19 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <DataTemplate x:Key="AudioItem">
+        <DockPanel Margin="10,7" ToolTip="{Binding}">
+            <ContentControl x:Name="Selected" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Check}"
+                FontSize="16" Margin="0,0,9,0" Foreground="{DynamicResource Accent}" Visibility="Hidden"/>
+            <TextBlock x:Name="TrackTitle" Text="{Binding}" TextTrimming="CharacterEllipsis" FontSize="13"/>
+        </DockPanel>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter TargetName="Selected" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="TrackTitle" Property="Foreground" Value="{DynamicResource Accent}"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
     <Style TargetType="ScrollBar">
         <Setter Property="Width" Value="11"/>
         <Setter Property="Template">

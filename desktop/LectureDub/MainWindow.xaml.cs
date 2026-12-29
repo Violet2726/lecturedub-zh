@@ -331,6 +331,7 @@ public partial class MainWindow : Window
             "保存校订并更新成片后即可导出" : "生成成片后即可导出";
         ProjectStatus.Foreground = BrushAt(active.NeedsRecovery ? "Coral" : pending || active.State is "edited" or "interrupted" ? "Amber" :
             active.IsBusy ? "Info" : active.State == "failed" ? "Coral" : active.State == "ready" ? "Muted" : "Success");
+        Original.ToolTip = active.Media.AudioStreams > 1 ? active.Media.AudioSummary : "切换至原片，保留播放位置";
         MediaDetails.Text = $"{Format.Clock(active.Media.Duration)}    ·    " +
             $"{active.Media.Width} × {active.Media.Height}    ·    {active.Media.Codec.ToUpperInvariant()}";
         DetailsButton.ToolTip = document?.RunSummary ?? "查看任务详情和各阶段用时";
@@ -531,7 +532,8 @@ public partial class MainWindow : Window
                 Status.Text = $"读取素材 {added.Count + errors.Count + 1} / {files.Length}    {Path.GetFileName(source)}";
                 var media = preview ?? await engine.Request<MediaInfo>(new { op = "probe", input = source });
                 string output = Path.Combine(Storage, Guid.NewGuid().ToString("N")[..16]);
-                var project = new Project { Input = source, Output = output, Media = media, Options = dialog.Options };
+                var project = new Project { Input = source, Output = output,
+                    Media = media.SelectAudio(dialog.Options.AudioTrack), Options = dialog.Options };
                 workspace.Save(project);
                 projects.Insert(0, project);
                 added.Add(project);
@@ -583,14 +585,21 @@ public partial class MainWindow : Window
         if (active is not { IsBusy: false } p) return;
         var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output, "job.json"))) { Owner = this };
         if (edit.Present() != true || edit.Options == p.Options) return;
-        var original = (p.Options, p.State);
+        var original = (p.Options, p.State, p.Media);
+        p.Media = p.Media.SelectAudio(edit.Options.AudioTrack);
         p.Options = edit.Options;
         if (document != null) p.State = p.Edition(document);
         try { workspace.Save(p); }
         catch
         {
-            (p.Options, p.State) = original;
+            (p.Options, p.State, p.Media) = original;
             throw;
+        }
+        if (p.Media.AudioOrdinal != original.Media.AudioOrdinal)
+        {
+            ShowPreview(false, playback?.Position ?? 0);
+            Status.Text = $"已切换到{p.Media.AudioSummary}。播放原片确认讲解声音。";
+            return;
         }
         if (!CanHear && Dubbed.IsChecked == true) ShowPreview(false, playback?.Position ?? 0);
         Status.Text = CanHear ? "已恢复当前版本的生成设置" : "已保存生成设置，下次生成时生效";

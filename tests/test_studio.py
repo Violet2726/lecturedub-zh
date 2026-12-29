@@ -490,6 +490,9 @@ class Protocol(unittest.TestCase):
             dict(op="run", input="a", output="b", options=dict(keep_original="false")),
             dict(op="run", input="a", output="b", options=dict(bg_db=float("inf"))),
             dict(op="run", input="a", output="b", options=dict(unknown=True)),
+            dict(op="run", input="a", output="b", options=dict(audio_track=False)),
+            dict(op="run", input="a", output="b", options=dict(audio_track=0)),
+            dict(op="run", input="a", output="b", options=dict(audio_track=1.0)),
             dict(op="save", input="a", output="b", revision="v", track="other", cues=[]),
             dict(
                 op="save",
@@ -513,6 +516,15 @@ class Protocol(unittest.TestCase):
         self.assertEqual(studio.decode_request(raw), dict(op="health", verify=False))
         with patch.object(studio, "REQUEST_LIMIT", len(raw) - 1), self.assertRaises(DubError):
             studio.decode_request(raw)
+
+    def test_explicit_audio_selection_reaches_the_controller(self):
+        request = dict(op="run", input="lecture.mp4", output="job", options=dict(audio_track=2))
+        raw = json.dumps(dict(protocol=1, request=request)).encode() + b"\n"
+        with patch.object(studio.cli, "execute", return_value="run") as execute, patch.object(
+            studio, "dispatch", return_value={"edition": "run", "stage": "mux"}
+        ):
+            studio.run(studio.decode_request(raw))
+        self.assertEqual(execute.call_args.args[0].audio_track, 2)
 
     def test_a_pipe_error_is_one_versioned_terminal_message(self):
         import subprocess

@@ -184,7 +184,7 @@ internal class Dialogs : Window
         Padding = new Thickness(14, 10, 14, 10)
     });
 
-    protected void MediaSummary(string[] files, MediaInfo? media, string? status = null)
+    protected void MediaSummary(string[] files, MediaInfo? media, string? status = null, bool choosingAudio = false)
     {
         bool many = files.Length > 1;
         var source = new DockPanel();
@@ -206,7 +206,8 @@ internal class Dialogs : Window
         name.ToolTip = many ? string.Join("\n", files.Take(8)) : files[0];
         summary.Children.Add(name);
         summary.Children.Add(Text(media == null ? "每个视频独立建任务，按选择顺序处理" :
-            $"{Format.Clock(media.Duration)}   ·   {media.Width} × {media.Height}   ·   {media.Codec.ToUpperInvariant()}   ·   {media.AudioSummary}", "Muted", 12));
+            $"{Format.Clock(media.Duration)}   ·   {media.Width} × {media.Height}   ·   {media.Codec.ToUpperInvariant()}   ·   " +
+            (choosingAudio ? $"{media.AudioStreams} 条音轨" : media.AudioSummary), "Muted", 12));
         if (status != null)
         {
             var state = Text(status, status == "成片就绪" ? "Success" : "Sub", 13);

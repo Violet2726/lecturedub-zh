@@ -242,7 +242,14 @@ def snapshot(job, *, include_waveform=True):
         options=job.cfg.get("studio_options")
         or {
             key: job.cfg.get(key)
-            for key in ("no_separate", "keep_original", "subtitles", "bg_db", "reference")
+            for key in (
+                "no_separate",
+                "keep_original",
+                "subtitles",
+                "bg_db",
+                "reference",
+                "audio_track",
+            )
             if key in job.cfg
         },
         english=[cue.json() for cue in en],
@@ -349,7 +356,7 @@ def deliver(job, request):
 def run(request):
     options = request.get("options") or {}
     args = [request["input"], "--output", request["output"]]
-    for key in ("english", "chinese", "glossary", "reference", "subtitles", "bg_db"):
+    for key in ("english", "chinese", "glossary", "reference", "subtitles", "bg_db", "audio_track"):
         if options.get(key) is not None:
             args.extend(["--" + key.replace("_", "-"), str(options[key])])
     for flag in ("no_separate", "keep_original"):
@@ -573,6 +580,8 @@ def decode_request(raw):
                 require(isinstance(v, str) and v.strip() and "\0" not in v)
             elif k in ("no_separate", "keep_original"):
                 require(type(v) is bool)
+            elif k == "audio_track":
+                require(type(v) is int and 1 <= v <= 2**31 - 1)
             elif k == "bg_db":
                 require(type(v) in (float, int) and -90 <= v <= 6)
             else:

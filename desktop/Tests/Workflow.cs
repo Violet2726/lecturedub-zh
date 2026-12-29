@@ -107,6 +107,22 @@ static partial class Program
         await Wait(() => CurrentPlayer(win)?.State == LibVLCSharp.Shared.VLCState.Playing, "library playback");
         await Capture(win, output, "library-tasks", win);
         Click(win.LibraryButton);
+        // Identical language labels do not identify a lecturer. Test both the
+        // interactive choice and the read-only state after a job has started.
+        var multi = media with { AudioStreams = 2, AudioOrdinal = 0, AudioLanguage = "eng",
+            AudioTracks = [new("eng", "Room", true, false, true), new("eng", "Lecturer", false, false, false)] };
+        var sourceOptions = new ProjectDialog([path], multi) { Owner = win };
+        _ = win.Dispatcher.InvokeAsync(() => sourceOptions.Present());
+        await Panel("导入视频");
+        var audio = Controls<ListBox>(sourceOptions).Single();
+        Require(audio.SelectedIndex == 0 && audio.Items.Count == 2, "multi-track recommendation");
+        audio.SelectedIndex = 1;
+        Accept(sourceOptions);
+        await Wait(() => !sourceOptions.IsVisible, "accepted source audio");
+        var chosen = sourceOptions.Options.AudioTrack;
+        var settings = new ProjectDialog([path], multi.SelectAudio(chosen), sourceOptions.Options, true) { Owner = win };
+        Require(chosen == 2 && !Controls<ListBox>(settings).Any(), "chosen source is fixed for an existing project");
+        settings.Close();
         Task import = win.AddFiles([path]);
         var dialog = (ProjectDialog)await Panel("导入视频");
         var modes = Controls<RadioButton>(dialog).Where(r => r.GroupName == "mode").ToArray();

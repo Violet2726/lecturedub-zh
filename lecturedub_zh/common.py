@@ -670,9 +670,9 @@ def video_input(source, media):
     ]
 
 
-def source_info(path: Path) -> dict:
+def source_info(path: Path, audio_track: int | None = None) -> dict:
     try:
-        return _source_info(path, probe(path))
+        return _source_info(path, probe(path), audio_track)
     except (AttributeError, KeyError, ValueError, TypeError, ArithmeticError) as exc:
         raise DubError("媒体轨道、时钟或画幅参数无效，请检查片源。", kind="media") from exc
 
@@ -704,7 +704,23 @@ def _audio_priority(track):
     return not auxiliary, _language(track) == "eng", flag("default"), flag("original")
 
 
-def _source_info(path, meta):
+def _audio_description(track, priority, recommended):
+    # Stream titles are display hints, never the key used to address a stream.
+    tags = track.get("tags", {})
+    title = tags.get("title") or tags.get("handler_name")
+    if not isinstance(title, str) or title == "SoundHandler":
+        title = ""
+    title = " ".join(title.split())[:80]
+    return dict(
+        language=_language(track),
+        title=title if title.isprintable() else "",
+        default=bool(priority[2]),
+        auxiliary=not priority[0],
+        recommended=recommended,
+    )
+
+
+def _source_info(path, meta, audio_track=None):
     tracks = meta["streams"]
     container = meta.get("format", {})
     vid = next(
@@ -720,8 +736,16 @@ def _source_info(path, meta):
         raise DubError("输入必须有视频和音频流。", kind="media")
     if len({media_count(track, "index") for track in tracks}) != len(tracks):
         raise DubError("片源的轨道编号重复，无法可靠选轨。", kind="media")
-    # LibVLC takes the ordinal among audio tracks. FFmpeg uses the global index.
-    ordinal, aud = max(enumerate(audio_tracks), key=lambda pair: _audio_priority(pair[1]))
+    # Operators count from 1, LibVLC from 0. FFmpeg uses the global stream index.
+    # Resolve once, before deriving timestamps, language and copy eligibility.
+    priorities = [_audio_priority(t) for t in audio_tracks]
+    automatic = max(range(len(priorities)), key=priorities.__getitem__)
+    if audio_track is not None and (
+        type(audio_track) is not int or not 1 <= audio_track <= len(audio_tracks)
+    ):
+        raise DubError(f"请选择第 1 至 {len(audio_tracks)} 条音轨。", kind="media")
+    ordinal = automatic if audio_track is None else audio_track - 1
+    aud = audio_tracks[ordinal]
     video = media_count(vid, "index")
     audio = media_count(aud, "index")
     if not isinstance(vid.get("codec_name"), str) or not vid["codec_name"].strip():
@@ -771,6 +795,11 @@ def _source_info(path, meta):
         audio_streams=len(audio_tracks),
         audio_ordinal=ordinal,
         audio_language=_language(aud),
+        audio_tracks=[
+            _audio_description(t, priorities[i], i == automatic) for i, t in enumerate(audio_tracks)
+        ]
+        if len(audio_tracks) > 1
+        else None,
         copyright=str(tags.get("copyright") or tags.get("COPYRIGHT") or "")[:1400],
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),

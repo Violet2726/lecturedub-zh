@@ -373,7 +373,9 @@ public partial class MainWindow
             };
             EmptyInfo.Text = active?.IsBusy == true ? "可预览原片，或切换任务继续校对。" :
                 resume ? $"继续生成{goal}时，将复用已校验的片段。" :
-                busy ? "正在读取本地工作稿…" : active?.Options.Chinese != null ?
+                busy ? "正在读取本地工作稿…" :
+                active?.Media.AudioStreams > 1 ? $"{active.Media.AudioSummary}。播放原片确认声音，首次生成前可在生成设置中改选。" :
+                active?.Options.Chinese != null ?
                 "载入已有字幕校对，或从右上角直接生成成片。" : "可以先校对译稿，或从右上角直接生成成片。";
             EmptyAction.Visibility = ShowIf(!busy && active?.IsBusy != true);
             EmptyAction.Content = checkingEngine ? "正在检查引擎" : !Ready ? "准备引擎" : resume ? "继续生成" :

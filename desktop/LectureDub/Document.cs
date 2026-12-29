@@ -45,26 +45,42 @@ internal static class Format
     }
 }
 
+internal sealed record AudioTrack(string Language, string Title, bool Default, bool Auxiliary, bool Recommended)
+{
+    public static string Label(string? code) => code switch
+    {
+        "eng" => "英语", "zho" or "chi" => "中文", null or "und" => "语言未标注",
+        _ => code.ToUpperInvariant()
+    };
+
+    public string Description(int number) => $"{number}   {Label(Language)}" +
+        (Recommended ? "   ·   推荐" : "") + (Default ? "   ·   文件默认" : "") +
+        (Auxiliary ? "   ·   辅助轨" : "") + (Title.Length == 0 ? "" : "   ·   " + Title);
+}
+
 internal sealed record MediaInfo(int Duration, int Width, int Height, string Codec,
     int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1, string? SourceSha256 = null,
-    int AudioOrdinal = 0, string? AudioLanguage = null)
+    int AudioOrdinal = 0, string? AudioLanguage = null, AudioTrack[]? AudioTracks = null)
 {
-    [JsonIgnore] public string AudioSummary
+    [JsonIgnore] public string AudioSummary => (AudioStreams > 1 ? $"音轨 {AudioOrdinal + 1}/{AudioStreams} · " : "") +
+        AudioTrack.Label(AudioLanguage);
+
+    public MediaInfo SelectAudio(int? track)
     {
-        get
-        {
-            string language = AudioLanguage switch
-            {
-                "eng" => "英语", "zho" or "chi" => "中文", null or "und" => "语言未标注",
-                _ => AudioLanguage.ToUpperInvariant()
-            };
-            return AudioStreams > 1 ? $"音轨 {AudioOrdinal + 1}/{AudioStreams} · {language}" : language;
-        }
+        if (track == null || track == AudioOrdinal + 1) return this;
+        if (AudioTracks == null || track < 1 || track > AudioTracks.Length)
+            throw new EngineException("media", "所选音轨不存在，请重新导入素材。");
+        int ordinal = track.Value - 1;
+        return this with { AudioOrdinal = ordinal, AudioLanguage = AudioTracks[ordinal].Language };
     }
 
+    private static bool LanguageCode(string? code) => code is { Length: 3 } && code.All(char.IsAsciiLetterLower);
+
     [JsonIgnore] public bool Valid => Duration > 0 && Width > 0 && Height > 0 &&
-        AudioOrdinal >= 0 && AudioOrdinal < AudioStreams &&
-        (AudioLanguage == null || AudioLanguage.Length == 3 && AudioLanguage.All(char.IsAsciiLetterLower)) &&
+        AudioOrdinal >= 0 && AudioOrdinal < AudioStreams && (AudioLanguage == null || LanguageCode(AudioLanguage)) &&
+        (AudioTracks == null || AudioTracks.Length == AudioStreams && AudioTracks.All(t =>
+            t != null && LanguageCode(t.Language) && t.Title != null) && AudioTracks.Count(t => t.Recommended) == 1 &&
+            AudioTracks[AudioOrdinal].Language == AudioLanguage) &&
         !string.IsNullOrWhiteSpace(Codec) && (SourceSha256 == null || Format.IsDigest(SourceSha256));
 }
 
@@ -86,6 +102,7 @@ internal sealed record Document(string Revision, string Stage, MediaInfo Media, 
     internal bool IsValid()
     {
         if (Media is not { Valid: true, SourceSha256: not null } || !Format.IsDigest(Revision) || string.IsNullOrEmpty(Edition) ||
+            Options?.AudioTrack is int choice && choice != Media.AudioOrdinal + 1 ||
             Stage is not ("source" or "edited" or "translate" or "align" or "mux") || Options == null ||
             Lines == null || English == null || Stages == null ||
             Stages.Any(s => s == null || string.IsNullOrEmpty(s.Stage) || s.Seconds < 0) ||
@@ -120,7 +137,8 @@ internal sealed record Document(string Revision, string Stage, MediaInfo Media, 
 
 internal sealed record Options(
     string? English = null, string? Chinese = null, string? Reference = null, string? Glossary = null,
-    bool NoSeparate = false, bool KeepOriginal = false, string Subtitles = "bilingual", double BgDb = -4);
+    bool NoSeparate = false, bool KeepOriginal = false, string Subtitles = "bilingual", double BgDb = -4,
+    int? AudioTrack = null);
 
 internal sealed record Delivery(string Version, string Edition, string Revision, bool AiDub,
     Dictionary<string, string> Sha256)
