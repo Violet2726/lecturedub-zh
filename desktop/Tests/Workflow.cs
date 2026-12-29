@@ -60,7 +60,12 @@ static partial class Program
         await Wait(() => win.ExportButton.IsEnabled && win.ImportButton.IsEnabled, "open before import");
         await Wait(() => !win.PreviewLoading.IsVisible && !win.Video.IsVisible &&
             win.PreviewPoster.Source != null && win.PreviewPoster.Source != completed.Poster, "paused opening frame from media");
+        var priorFrame = win.PreviewPoster.Source;
         win.SeekBar.Value = original.Lines[1].Start + 1;
+        Require(win.PreviewInfo.Text == "定位 #002" && win.PreviewPoster.Source == priorFrame,
+            "pending target is not advertised as a decoded second cue");
+        await Wait(() => win.PreviewInfo.Text == "成片 #002" && win.PreviewPoster.Source != null &&
+            win.PreviewPoster.Source != priorFrame && !win.PreviewLoading.IsVisible, "label and new still agree");
         win.DoneTab.IsChecked = true;
         Require(win.EmptyList.IsVisible, "empty approval filter");
         win.AllTab.IsChecked = true;

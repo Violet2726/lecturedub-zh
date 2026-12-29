@@ -57,12 +57,18 @@ public partial class MainWindow
     {
         bool show = expanded && rows.Count > 0 && !Burned;
         int index = ReviewRow.At(rows, ms);
-        var kind = playback?.HoldingEnd == true ? "句尾" : Dubbed.IsChecked == true ?
-            document?.Stage == "mux" ? "成片" : "人声" : "原片";
-        PreviewInfo.Text = rows.Count == 0 ? "" : index < 0 ? "句间" : $"{kind} #{rows[index].Number}";
+        // A requested time can precede the decoded picture by several frames.
+        // Don't describe the previous still as the newly selected sentence.
+        bool pending = frameRequest != null;
+        var kind = pending ? "定位" : playback?.HoldingEnd == true ? "句尾" :
+            Dubbed.IsChecked != true ? "原片" : document?.Stage == "mux" ? "成片" : "人声";
+        PreviewInfo.Text = rows.Count == 0 ? "" : index >= 0 ? $"{kind} #{rows[index].Number}" :
+            pending ? "定位中" : "句间";
         LiveCaptions.Visibility = ShowIf(show);
         if (show)
         {
+            // This separate lane is the requested manuscript position, not a
+            // claim about subtitles burnt into the picture.
             LiveChinese.Text = index >= 0 ? rows[index].Chinese : "";
             LiveEnglish.Text = index >= 0 ? rows[index].English : "";
         }
@@ -95,6 +101,7 @@ public partial class MainWindow
         PreviewPoster.Source = null;
         PreviewLoading.Visibility = Visibility.Collapsed;
         Video.Visibility = Visibility.Visible;
+        ShowCaption(playback?.FramePosition ?? 0);
     }
 
     private async void PresentStill(string file, int ms)
@@ -124,6 +131,7 @@ public partial class MainWindow
                 StartPreview.Visibility = ShowIf(rows.Count == 0 && playback?.Position == 0);
                 PreviewLoading.Visibility = Visibility.Collapsed;
                 frameRequest = null;
+                ShowCaption(playback?.FramePosition ?? 0);
                 return;
             }
         }
