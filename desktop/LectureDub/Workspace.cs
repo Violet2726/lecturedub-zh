@@ -135,7 +135,10 @@ internal sealed class Project : Observable
         if (doc.Media.SourceSha256 == null || Media.SourceSha256 is string id && id != doc.Media.SourceSha256)
             throw new EngineException("source", "任务库和工作稿指向不同的原片。");
         if (Media.Duration != doc.Media.Duration || Media.Width != doc.Media.Width || Media.Height != doc.Media.Height)
-            throw new EngineException("cache", "任务库和工作稿的时长或画幅不一致，请检查任务目录。");
+            throw new EngineException("cache",
+                $"任务库记录为 {Media.Width}×{Media.Height}，{Format.Clock(Media.Duration, true)}。" +
+                $"工作稿记录为 {doc.Media.Width}×{doc.Media.Height}，{Format.Clock(doc.Media.Duration, true)}。" +
+                "时长或画幅不一致，请核对任务目录后重新载入。");
         if (Options.AudioTrack is int chosen && chosen != doc.Media.AudioOrdinal + 1)
             throw new EngineException("conflict", "任务库和工作稿的讲解音轨不同。请核对原任务，切换音轨需另建任务。");
         Media = doc.Media with { Poster = Media.Poster };
@@ -277,20 +280,25 @@ internal sealed class Workspace(string directory)
 
     private static string Write<T>(string file, T data, string? expected)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var bytes = JsonSerializer.SerializeToUtf8Bytes(data, Format.Json);
         string version = Version(bytes)!;
+        CommitFile(file, expected, stream => stream.Write(bytes));
+        return version;
+    }
+
+    private static void CommitFile(string file, string? expected, Action<FileStream> write)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                stream.Write(bytes);
+                write(stream);
                 stream.Flush(true);
             }
             CheckCurrent(file, expected);
             File.Move(temp, file, overwrite: expected != null);
-            return version;
         }
         finally { File.Delete(temp); }
     }
@@ -416,20 +424,17 @@ internal sealed class Workspace(string directory)
 
     public string CopyDraft(Project project, Draft draft)
     {
-        Directory.CreateDirectory(Drafts);
         var path = Path.Combine(Drafts, $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.srt");
-        using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
-        using (var text = new StreamWriter(file))
+        CommitFile(path, null, file =>
         {
+            using var text = new StreamWriter(file, leaveOpen: true);
             for (int i = 0; i < draft.Cues.Length; i++)
             {
                 var cue = draft.Cues[i];
                 static string Stamp(int ms) => FormattableString.Invariant($"{ms / 3600000:00}:{ms / 60000 % 60:00}:{ms / 1000 % 60:00},{ms % 1000:000}");
                 text.WriteLine($"{i + 1}\n{Stamp(cue.Start)} --> {Stamp(cue.End)}\n{cue.Text}\n");
             }
-            text.Flush();
-            file.Flush(true);
-        }
+        });
         return path;
     }
 

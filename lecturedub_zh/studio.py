@@ -40,6 +40,7 @@ from .common import (
     source_info,
     valid,
     write,
+    write_backup,
 )
 from .language import read_overrides, spoken
 from .offline import deny_ip, local_environment
@@ -121,15 +122,14 @@ def commit_edit(job, path, data, before):
         tmp.write_bytes(payload)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = job.path / "edits" / f"{stamp}-{path.name}"
-        backup.parent.mkdir(exist_ok=True)
-        if path.exists():
-            with backup.open("xb") as f:
-                f.write(path.read_bytes())
-                flush_file(f)
-            sync_directory(backup.parent)
+        previous = path.read_bytes() if path.exists() else None
+        if previous is not None:
+            write_backup(backup, previous)
         # Both flushes can block. Check the staged bytes and the live revision
         # after them, just before the atomic replacement.
         sync_file(tmp)
+        if previous is not None and (backup.is_symlink() or backup.read_bytes() != previous):
+            raise DubError("备份已改变，工作稿未替换。", kind="conflict")
         if tmp.read_bytes() != payload:
             raise DubError("暂存稿与提交内容不符，工作稿未替换。", kind="conflict")
         require_revision(job, before)

@@ -206,12 +206,20 @@ def _resolve(folder, work, identity):
         staged, target = work / name, folder / name
         backup = work / ("old-" + target.name)
         if committed:
+            old = _fingerprint(backup)
             if (
                 _fingerprint(target) != expected
                 or _fingerprint(staged) is not None
-                or _fingerprint(backup) not in (None, originals.get(name))
+                or old not in (None, originals.get(name))
             ):
                 raise DubError(f"已提交的文件或备份已改变，保留现场。{target}", kind="conflict")
+            if name in TRACKS[:2] and name in originals:
+                previous = work.parent / ("previous-" + name)
+                saved = _fingerprint(previous)
+                if saved is None and old is not None:
+                    moves.append((backup, previous))
+                elif saved != originals[name]:
+                    raise DubError(f"无法核对原稿备份，保留现场。{previous}", kind="conflict")
         else:
             moves.extend(
                 rollback_moves(target, staged, backup, expected, originals.get(name), _fingerprint)
@@ -227,11 +235,17 @@ def _resolve(folder, work, identity):
             move_new(source, target)
     _sync_switch(folder, work)
     # A writer outside the project lock can also change a restored file.
-    if moves and any(_fingerprint(folder / name) != originals.get(name) for name in files):
+    if (
+        not committed
+        and moves
+        and any(_fingerprint(folder / name) != originals.get(name) for name in files)
+    ):
         raise DubError("回滚期间文件已变化，保留候选与恢复记录。", kind="conflict")
-    # A committed switch keeps its journal until *all* backups are removed.
-    # An interrupted rollback can discard staging only once all originals are back.
+    # A committed switch can retire a working script only after its archival
+    # copy is durable. The journal still governs any interruption here.
     if committed:
+        if moves:
+            sync_directory(work.parent)
         for name in originals:
             (work / ("old-" + Path(name).name)).unlink(missing_ok=True)
         sync_directory(work)
@@ -409,9 +423,11 @@ def begin(config):
     sync_directory(job.run)
     _save_identity(identity, dict(previous, attempt=job.run.name, current=current))
     origins = previous.get("origins", {})
+    copied = {}
     for name in TRACKS:
         source = folder / name
-        if name in origins and _value(source) != origins[name]:
+        expected = config["working_files"][name] if name in TRACKS[:2] else _value(source)
+        if name in origins and expected != origins[name]:
             # Losing a cache entry cannot silently convert an automatic track to
             # a human import. Only an explicit resubmission may replace its origin.
             option = "english" if name == ".cache/asr.json" else "chinese"
@@ -423,10 +439,15 @@ def begin(config):
             continue
         if config["stop_after"] == "asr" and name in ("zh.srt", ".cache/translation.json"):
             continue
-        if source.is_file():
+        copied[source.name] = expected
+        if expected is not None:
             shutil.copyfile(source, job.work / name)
     job.ensure_current()
-    job.handoff = digest(control_files(job))
+    controls = control_files(job)
+    for name, expected in copied.items():
+        if controls[name] != expected:
+            raise DubError(f"暂存副本与输入不符，未交给生成进程。{name}", kind="conflict")
+    job.handoff = digest(controls)
     return job
 
 
@@ -622,6 +643,10 @@ def _switch(job, staged, retained, stamp):
     # media pass. POSIX also detects same-size rewrites through st_ctime_ns.
     checks = {folder / name: value for name, value in (files | retained).items()}
     checks.update({work / ("old-" + Path(n).name): h for n, h in originals.items()})
+    for name in TRACKS[:2]:
+        previous = job.run / ("previous-" + name)
+        if name in originals and _ordinary(previous).exists():
+            checks[previous] = originals[name]
     with ExitStack() as locks:
         stamps = {}
         for path, expected in checks.items():

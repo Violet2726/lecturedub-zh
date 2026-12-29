@@ -402,6 +402,36 @@ class Studio(unittest.TestCase):
                         self.do("deliver", destination=str(target), revision=doc["revision"])
                     self.assertFalse(target.exists())
 
+    def test_failed_backup_creation_never_exposes_a_partial_manuscript(self):
+        import os
+
+        live = self.job.zh
+        old = live.read_bytes()
+
+        def short_write(fd):
+            os.ftruncate(fd, 4)
+            raise OSError("write interrupted")
+
+        with patch("os.fsync", short_write), self.assertRaises(OSError):
+            self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
+        self.assertEqual(live.read_bytes(), old)
+        self.assertEqual(list((self.job.path / "edits").iterdir()), [])
+
+    def test_corruption_during_the_last_flush_does_not_retire_the_original(self):
+        from lecturedub_zh import common
+
+        old, flush = self.job.zh.read_bytes(), common.flush_file
+
+        def change_backup(stream):
+            flush(stream)
+            if Path(stream.name).parent == self.job.path:
+                backup = next((self.job.path / "edits").glob("*-zh.srt"))
+                backup.write_bytes(b"!" * len(old))
+
+        with patch.object(common, "flush_file", change_backup), self.assertRaises(DubError):
+            self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
+        self.assertEqual(self.job.zh.read_bytes(), old)
+
     def test_edit_backup_flush_failure_leaves_the_original(self):
         import os
         import stat

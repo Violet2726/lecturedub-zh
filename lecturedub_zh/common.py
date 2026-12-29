@@ -189,6 +189,22 @@ def move_new(source, target):
         raise DubError(f"目标已被占用，未覆盖。{target}", kind="conflict") from exc
 
 
+def write_backup(path: Path, data: bytes):
+    """Publish a complete, non-replacing manuscript copy before retiring its source."""
+    path.parent.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=".copy-", suffix=".tmp", delete_on_close=False
+    ) as stream:
+        stream.write(data)
+        flush_file(stream)
+        stream.close()
+        pending = Path(stream.name)
+        if pending.read_bytes() != data:
+            raise DubError("备份写入不完整，未替换原稿。", kind="conflict")
+        move_new(pending, path)
+    sync_directory(path.parent)
+
+
 def rollback_moves(target, staged, backup, expected, original, fingerprint):
     """Plan a two-rename switch or its inverse, without changing any file.
 
@@ -882,6 +898,7 @@ class Job:
     def __init__(self, config: dict, *, staging=False):
         self.cfg = config
         self.model_checks = {}
+        self._originals = dict(config.get("working_files", {}))
         self.handoff = None
         self.source = Path(config["input"])
         self.path = Path(config["output"])
@@ -961,14 +978,20 @@ class Job:
 
     def save_user_file(self, path: Path, data: str):
         if path.exists():
-            if path.read_bytes() == data.encode("utf-8"):
+            previous = path.read_bytes()
+            if previous == data.encode("utf-8"):
                 return
             backup = self.run / ("previous-" + path.name)
-            if not backup.exists():
-                with backup.open("xb") as stream:
-                    stream.write(path.read_bytes())
-                    flush_file(stream)
-                sync_directory(self.run)
+            # Regrouping can rewrite the same track several times. Only the
+            # first input is the original, not each intermediate rendition.
+            current = hashlib.sha256(previous).hexdigest()
+            if self._originals.get(path.name) is None:
+                self._originals[path.name] = current
+            original = self._originals[path.name]
+            if not backup.exists() and current == original:
+                write_backup(backup, previous)
+            elif backup.is_symlink() or not backup.is_file() or sha(backup) != original:
+                raise DubError(f"原稿备份已改变，未替换 {path.name}。", kind="conflict")
         write_text(path, data)
 
 

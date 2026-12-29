@@ -107,6 +107,58 @@ class Publication(unittest.TestCase):
         with project.locked(folder):
             return edition(folder, 2, reuse=reuse, stop=stop)
 
+    def test_staging_copy_must_match_its_input_before_handoff(self):
+        copy = project.shutil.copyfile
+        for name in project.TRACKS:
+            with self.subTest(name=name):
+                old = self.project()
+                project.recover(old.path)
+                original = (old.path / name).read_bytes()
+
+                def corrupt(source, dest):
+                    copy(source, dest)
+                    if source == old.path / name:
+                        dest.write_bytes(b"!" * len(original))
+
+                with patch.object(project.shutil, "copyfile", corrupt), self.assertRaises(DubError):
+                    project.begin({**old.cfg, "run": str(old.path / "runs/3")})
+                project.recover(old.path)
+                self.assertEqual((old.path / name).read_bytes(), original)
+                self.assertEqual(project.latest(old.path).run.name, "1")
+
+    def test_worker_reopens_a_verified_backup_after_interruption(self):
+        old = self.project()
+        project.recover(old.path)
+        job = project.begin({**old.cfg, "run": str(old.path / "runs/3")})
+        previous = job.run / "previous-zh.srt"
+        original = job.zh.read_bytes()
+        with (
+            patch("lecturedub_zh.common.write_text", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            job.save_user_file(job.zh, "new")
+        self.assertEqual(previous.read_bytes(), original)
+        self.assertEqual(job.zh.read_bytes(), original)
+        reopened = type(job)(job.cfg, staging=True)
+        reopened.save_user_file(reopened.zh, "new")
+        self.assertEqual(reopened.zh.read_text(), "new")
+        self.assertEqual(previous.read_bytes(), original)
+        previous.write_bytes(b"external")
+        with self.assertRaises(DubError):
+            reopened.save_user_file(reopened.zh, "changed")
+        self.assertEqual(reopened.zh.read_text(), "new")
+
+    def test_worker_refuses_an_unrelated_previous_script(self):
+        old = self.project()
+        project.recover(old.path)
+        job = project.begin({**old.cfg, "run": str(old.path / "runs/3")})
+        previous = job.run / "previous-zh.srt"
+        previous.write_bytes(b"external")
+        with self.assertRaises(DubError):
+            job.save_user_file(job.zh, "new")
+        self.assertEqual(previous.read_bytes(), b"external")
+        self.assertEqual(job.zh.read_bytes(), (job.path / "zh.srt").read_bytes())
+
     def test_failed_attempt_keeps_a_displaced_working_copy_outside_cleanup(self):
         # A human changed a line after the last complete edition. An external
         # file move during generation leaves the worker's copy as the only one.
@@ -399,6 +451,39 @@ class Publication(unittest.TestCase):
                 with self.assertRaises(DubError):
                     project.recover(job.path)
                 self.assertEqual(snapshot(job.path), before)
+
+    def test_displaced_backup_blocks_publication_before_the_pointer_can_move(self):
+        job = self.project()
+        backup = job.run / "previous-zh.srt"
+        live = job.path / "zh.srt"
+        original = live.read_bytes()
+        backup.write_bytes(b"!" * len(original))
+        with self.assertRaises(DubError):
+            project.commit(job, job.controller_metrics)
+        self.assertEqual(read(job.path / "job.json")["current"], "1")
+        project.recover(job.path)
+        self.assertEqual(live.read_bytes(), original)
+        self.assertEqual(backup.read_bytes(), b"!" * len(original))
+
+    def test_cleanup_protects_the_only_previous_script(self):
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced):
+                job = self.project()
+                old = {name: (job.path / name).read_bytes() for name in project.TRACKS[:2]}
+                project.commit(job, job.controller_metrics)
+                occupied = job.run / "previous-zh.srt"
+                if replaced:
+                    occupied.write_bytes(b"x" * len(old["zh.srt"]))
+                    held = snapshot(job.path)
+                    with self.assertRaises(DubError):
+                        project.recover(job.path)
+                    self.assertEqual(held, snapshot(job.path))
+                    occupied.unlink()
+                for _ in range(2):
+                    project.recover(job.path)
+                    for name, data in old.items():
+                        self.assertEqual((job.run / ("previous-" + name)).read_bytes(), data)
+                    self.assertEqual(project.latest(job.path).run.name, "2")
 
     def test_late_commit_crash_cannot_clean_evidence_without_verified_targets(self):
         for name in (

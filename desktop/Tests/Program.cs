@@ -171,6 +171,14 @@ static partial class Program
             }, "external draft survives " + action);
             if (Workspace.Read<Draft>(file)?.Cues[0].Text != "other") failures.Add("external bytes lost " + action);
         }
+        var incomplete = new Draft("rev", [new Cue(0, 200, new string('A', 2048)), new Cue(200, 300, "\ud800")]);
+        try { store.CopyDraft(p, incomplete); failures.Add("incomplete UTF-16 exported"); }
+        catch (System.Text.EncoderFallbackException)
+        {
+            Require(!Directory.EnumerateFiles(store.Drafts, "*.srt").Any() &&
+                !Directory.EnumerateFiles(store.Drafts, "*.tmp").Any() && Workspace.Read<Draft>(file)?.Cues[0].Text == "other",
+                "an aborted archive leaves the real draft and no partial SRT");
+        }
         var concurrent = new Workspace(store.Root);
         var current = concurrent.Load([]).Single();
         current.Position = 730;
@@ -344,6 +352,18 @@ static partial class Program
             throw new InvalidOperationException("cross-source reply accepted");
         }
         catch (EngineException ex) { Require(ex.Kind == "source", "cross-source document rejected"); }
+        try
+        {
+            project.Confirm(doc with { Media = doc.Media with { Duration = 6001, Width = 1278 } });
+            throw new InvalidOperationException("different media clocks accepted");
+        }
+        catch (EngineException ex)
+        {
+            Require(ex.Kind == "cache" && project.Media == doc.Media &&
+                ex.Message.Contains("00:06.000") && ex.Message.Contains("00:06.001") &&
+                ex.Message.Contains("1280") && ex.Message.Contains("1278"),
+                "a media conflict identifies both measured clocks and frame sizes");
+        }
 
         var files = new Dictionary<string, string> { ["dubbed.mp4"] = fingerprint,
             ["en.srt"] = fingerprint, ["zh.srt"] = fingerprint };
