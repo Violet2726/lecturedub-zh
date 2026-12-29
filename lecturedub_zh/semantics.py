@@ -181,7 +181,12 @@ def _without_literals(text, spans, *, quantities=False):
     pieces = []
     start = 0
     for span in spans:
-        if span.kind in _KEYS or quantities and span.kind in ("quantity", "ambiguous"):
+        if (
+            span.kind in _KEYS
+            or span.kind == "decade"
+            or quantities
+            and span.kind in ("quantity", "ambiguous")
+        ):
             pieces.extend((text[start : span.start], " "))
             start = span.end
     return "".join(pieces) + text[start:]
@@ -290,6 +295,18 @@ def audit(source, target):
                     zh_modal[0] + predicate,
                 )
     for span in src:
+        if span.kind == "decade":
+            year = span.text[:4]
+            century, decade = divmod(int(year), 100)
+            forms = [year + "年代", span.reading]
+            if decade:
+                forms.extend(
+                    c + "世纪" + d + "年代"
+                    for c in (str(century + 1), number(str(century + 1)))
+                    for d in (str(decade), number(str(decade)))
+                )
+            if not any(form in compact for form in forms):
+                add("decade", "年代需核对", span.text, zh[:80])
         if (
             re.fullmatch(r"[-−]\d+(?:\.\d+)?", span.text)
             and _tight(span.text) not in compact
@@ -313,7 +330,7 @@ def audit(source, target):
             add("range", "数值方向需核对", m[0], actual[0], True)
     for m in _UNIT_RE.finditer(en):
         unit = _UNIT_NAMES.get(m[2], m[2])
-        if m[2] == "s" and re.fullmatch(r"(?:(?:18|19|20)\d0|\d)s", m[0]):
+        if m[2] == "s" and re.fullmatch(r"\ds", m[0]):
             continue
         amounts = [_tight(m[1]), number(m[1])]
         if unit in ("%", "％"):

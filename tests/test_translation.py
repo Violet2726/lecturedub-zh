@@ -435,6 +435,47 @@ class SourceScoring(unittest.TestCase):
         self.assertIn(previous[0].text, second)
         self.assertIn("1/2 of the interval", second)
 
+    def test_lost_translation_tags_do_not_break_the_spoken_sentence(self):
+        from lecturedub_zh.translate import _translate_group
+
+        rows = [
+            Cue(0, 3200, "The model increases the distance between"),
+            Cue(3200, 7000, "unrelated images, while keeping matching images close together."),
+        ]
+        fluent = "模型增大无关图像间的距离，同时让相互匹配的图像保持接近。"
+        parts = ["模型会增大两者之间的距离，", "无关的图像，同时让匹配的图像保持接近。"]
+        for whole, expected in (
+            (fluent, ("模型增大无关图像间的距离，", "同时让相互匹配的图像保持接近。")),
+            ("只是一段无关的话。", tuple(parts)),
+        ):
+            with self.subTest(whole=whole):
+                model = MagicMock()
+                model.generate.side_effect = ["<s1>错误片段</s1><s2>", *parts, whole]
+                result = _translate_group(model, rows, [{}, {}], [], 5.7)
+                self.assertEqual(result, expected)
+                self.assertEqual(model.generate.call_count, 4)
+                request = model.generate.call_args.args[0]
+                self.assertIn("between unrelated images", request)
+                self.assertNotIn("错误片段", request)
+
+    def test_matched_clause_breaks_do_not_request_an_extra_translation_after_bad_markup(self):
+        from lecturedub_zh.translate import _translate_group
+
+        model = MagicMock()
+        model.generate.side_effect = [
+            "<s1>不完整</s1>",
+            "尽管列出了所有可能的答案，",
+            "但几乎所有样本看起来都合理。",
+            "虽然列出了所有可能的答案，但大多数样本看起来都合理。",
+        ]
+        cues = [
+            Cue(0, 2550, "Although every possible answer is listed,"),
+            Cue(2550, 5550, "almost all of the samples look plausible."),
+        ]
+        result = _translate_group(model, cues, [{}, {}], [], 5.7)
+        self.assertEqual(model.generate.call_count, 3)
+        self.assertEqual(result, ("尽管列出了所有可能的答案，", "但几乎所有样本看起来都合理。"))
+
     def test_repair_compares_complete_hypotheses_after_word_reordering(self):
         from unittest.mock import patch
         from lecturedub_zh.translate import _translate_group

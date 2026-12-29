@@ -27,7 +27,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v15"
+VERSION = "hy-mt3-03e24699-q8-utterance-v16"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -223,7 +223,7 @@ def terms_for(source, glossary):
     }
     return (
         {
-            span.text: span.text
+            span.text: span.text[:4] + "年代" if span.kind == "decade" else span.text
             for span in technical_spans(source)
             if span.kind
             in {
@@ -236,6 +236,7 @@ def terms_for(source, glossary):
                 "formula",
                 "scientific",
                 "quantity",
+                "decade",
             }
         }
         | _powers(source)
@@ -333,6 +334,7 @@ def warnings(en, zh, *, evidence=None):
     # Compare exact values even when a different numeral is present elsewhere.
     number_token = r"\d+(?:\.\d+)?"
     digits = set(re.findall(number_token, en.replace(",", "")))
+    digits.difference_update(s.text[:4] for s in technical_spans(normalized) if s.kind == "decade")
     found = set(re.findall(number_token, zh.replace(",", "")))
     for value in digits - found:
         expected = number(value).replace("两", "二")
@@ -787,8 +789,6 @@ def _reflow(cues, anchors, paragraph, pace=5.7):
 
 
 def _fluent_group(model, cues, terms, anchors, pace):
-    if not anchors:
-        return None
     source = " ".join(_source_text(c.text) for c in cues)
     source = re.sub(
         r"(?<!\b[A-Z])\.\s+(?=(?:and|but|or|is|are|were|was|which|that|to|of)\b)", " ", source
@@ -816,34 +816,42 @@ def _translate_group(model, cues, terms, context, pace):
     the object entirely, despite each clause passing local structural checks.
     """
     slots = [max(0.5, c.length / 1000) for c in cues]
-    plans = []
-    suggestion = None
-    if len(cues) > 1 and not any(_literal(c.text, t) for c, t in zip(cues, terms, strict=True)):
-        hints = {k: v for t in terms for k, v in t.items()}
-        anchors = _group_candidate(model, cues, hints)
-        natural = _fluent_group(model, cues, hints, anchors, pace)
-        for parts in (natural, anchors):
-            if not parts:
-                continue
-            plan = tuple(
-                _grade(c.text, v, s, pace) for c, v, s in zip(cues, parts, slots, strict=True)
-            )
-            if None in plan or plan in plans:
-                continue
-            if all(line.fits for line in plan):
-                return tuple(line.text for line in plan)
-            plans.append(plan)
-    elif len(cues) == 1 and context and model:
-        result = _group_candidate(model, cues, terms[0], context=context)
-        suggestion = result[0] if result else None
 
-    # Translate fragments separately only when no intact alternative is
-    # structurally sound. A sparse or fast slot alone is not a reason.
-    if all(any(line.needs_repair for line in plan) for plan in plans):
-        fallback = tuple(
+    def separate(suggestion=None):
+        return tuple(
             _infer(model, cue.text, hints, suggestion, budget, pace=pace, context=context)
             for cue, hints, budget in zip(cues, terms, slots, strict=True)
         )
+
+    if len(cues) == 1 or any(_literal(c.text, t) for c, t in zip(cues, terms, strict=True)):
+        hint = (
+            _group_candidate(model, cues, terms[0], context=context) if context and model else None
+        )
+        return tuple(line.text for line in separate(hint[0] if hint else None))
+
+    hints = {k: v for t in terms for k, v in t.items()}
+    anchors = _group_candidate(model, cues, hints)
+    # Broken tags invalidate the whole answer. Independent translations
+    # can still anchor one coherent sentence without using any broken text.
+    fallback = None if anchors else separate()
+    if fallback and all(
+        cue.text.endswith((",", ";", ":")) and line.text.endswith(("，", "；", "：", ",", ";", ":"))
+        for cue, line in zip(cues[:-1], fallback[:-1], strict=True)
+    ):
+        return tuple(line.text for line in fallback)
+    natural = _fluent_group(model, cues, hints, anchors or [line.text for line in fallback], pace)
+    plans = []
+    for parts in (natural, anchors):
+        if not parts:
+            continue
+        plan = tuple(_grade(c.text, v, s, pace) for c, v, s in zip(cues, parts, slots, strict=True))
+        if None in plan or plan in plans:
+            continue
+        if all(line.fits for line in plan):
+            return tuple(line.text for line in plan)
+        plans.append(plan)
+    if fallback or all(any(line.needs_repair for line in plan) for plan in plans):
+        fallback = fallback or separate()
         if fallback not in plans:
             plans.append(fallback)
     best = _choose(model, " ".join(c.text for c in cues), plans)

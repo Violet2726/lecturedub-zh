@@ -40,6 +40,33 @@ class SemanticChecks(unittest.TestCase):
             result, _ = _load(cues, {}, Path(tmp))
         self.assertEqual(result[0].text, "P(A|B) = P(A∩B)/P(B)。")
 
+    def test_temporal_notation_is_distinct_from_seconds_variables_and_code(self):
+        from lecturedub_zh.translate import terms_for
+        from lecturedub_zh.language import spoken
+
+        en = "This work dates back to the 1940s."
+        self.assertEqual(terms_for(en, {})["1940s"], "1940年代")
+        for good in (
+            "追溯到 1940 年代。",
+            "追溯到一九四零年代。",
+            "在 20 世纪 40 年代。",
+            "在二十世纪四十年代。",
+        ):
+            with self.subTest(target=good):
+                self.assertEqual(warnings(en, good), [])
+                self.assertNotIn("秒", spoken(good))
+        for bad in ("在 1940s。", "1940 秒之前。", "在1940年。", "在21世纪40年代。"):
+            with self.subTest(target=bad):
+                self.assertIn("年代需核对", warnings(en, bad))
+        for years in ("From the 1980s to the 1990s.", "From 20s to the 30s."):
+            self.assertEqual(_source_text(years), years)
+        self.assertEqual(terms_for("Wait for 1940s.", {})["1940s"], "1940s")
+        self.assertIn("秒", spoken("等 1940s。"))
+        self.assertNotIn("数值与单位需核对", warnings("Delay 1940 s.", "延迟 1940 秒。"))
+        self.assertIn("数值与单位需核对", warnings("Delay 1940s.", "延迟 1940 年代。"))
+        self.assertEqual(warnings("Copy `the 1940s`.", "复制 `the 1940s`。"), [])
+        self.assertEqual(_source_text("s to the third power."), "s^3.")
+
     def test_unit_checks_require_matching_quantities_not_partial_strings(self):
         for en, good, bad in (
             ("Allow 3 ms and 13 ms.", "允许三毫秒和十三毫秒。", "允许三秒和十三毫秒。"),

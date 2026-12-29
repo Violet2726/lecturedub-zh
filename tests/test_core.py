@@ -215,7 +215,8 @@ class Reuse(unittest.TestCase):
 
         with (
             mock.patch(
-                "lecturedub_zh.translate.Translator", return_value=mock.Mock(calls=0, scored=0)
+                "lecturedub_zh.translate.Translator",
+                return_value=mock.Mock(calls=0, scored=0, generate=mock.Mock(return_value="")),
             ),
             mock.patch("lecturedub_zh.translate._infer", side_effect=fake),
             mock.patch("lecturedub_zh.translate._group_candidate", return_value=None) as group,

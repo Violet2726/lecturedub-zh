@@ -170,6 +170,7 @@ _LEX = re.compile(
     r"|(?P<option>(?<![A-Za-z0-9_-])--[A-Za-z][A-Za-z0-9_-]*(?:=[A-Za-z0-9_.-]*[A-Za-z0-9_])?)"
     r"|(?P<identifier>(?!log_)(?:[A-Za-z]{2}[A-Za-z0-9]*|[A-Za-z]_[A-Za-z0-9]+)_[a-zA-Z0-9_]+|[A-Za-z]{2,}-[0-9]+(?:\.[0-9]+)*[a-zA-Z]*|[0-9]+[A-Za-z]{2,}[0-9][A-Za-z0-9]*)"
     r"|(?P<version>v?[0-9]+(?:\.[0-9]+){2,}|v[0-9]+\.[0-9]+)"
+    r"|(?P<decade>(?i:(?<=\bthe )|(?<=\bearly )|(?<=\blate )|(?<=\bmid ))(?:18|19|20)[0-9]0['’]?s\b)"
     r"|(?P<dimension>[0-9]+D(?![a-zA-Z0-9]))"
     r"|(?P<indexed>[A-Za-zα-ω][0-9]+(?![a-zA-Z0-9_]))"
     r"|(?P<num>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+\-−]?[0-9]{1,4}(?![0-9]))?)"
@@ -500,9 +501,11 @@ def technical_spans(text):
             spans.append(Span(start, end, "option", value, _literal(value)))
             i += 2
             continue
-        if k in {"code", "file", "path", "option", "identifier", "version", "dimension"}:
+        if k in {"code", "file", "path", "option", "identifier", "version", "dimension", "decade"}:
             value = token[0]
-            if k == "dimension":
+            if k == "decade":
+                reading = "".join(_DIGITS[int(d)] for d in value[:4]) + "年代"
+            elif k == "dimension":
                 reading = number(value[:-1]) + " D"
             elif k == "version":
                 reading = "点".join(number(part) for part in value.removeprefix("v").split("."))
@@ -608,6 +611,14 @@ def verbal_spans(text):
 
     def symbol(i):
         w = words[i]
+        # Do not start a power at the unit suffix in “20s to the 30s”.
+        if (
+            w in UNITS
+            and i
+            and tokens[i - 1].lastgroup == "num"
+            and tokens[i - 1].end() == tokens[i].start()
+        ):
+            return ""
         if i < len(tokens) and tokens[i].lastgroup == "indexed":
             return w
         if len(w) == 1 and (w in _GREEK or w.isascii() and w.isalpha() and w != "a"):
