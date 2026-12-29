@@ -48,9 +48,15 @@ internal sealed class GenerationQueue(Workspace store)
     public Project Take()
     {
         var project = pending[0].Project;
-        pending.RemoveAt(0);
-        project.State = "running";
+        var error = (project.Error, project.ErrorKind);
         project.Error = project.ErrorKind = null;
+        try { Transition(project, "running", project.Stop); }
+        catch
+        {
+            (project.Error, project.ErrorKind) = error;
+            throw;
+        }
+        pending.RemoveAt(0);
         return project;
     }
 }
@@ -78,6 +84,7 @@ public partial class MainWindow
             if (document == null && File.Exists(Path.Combine(p.Output, "job.json"))) await SelectProject(p);
             UpdateElapsed();
             Status.Text = "已取消排队，原任务状态已恢复";
+            if (running == null && queue.Count > 0) _ = ProcessQueue();
             return;
         }
         if (!await SaveChanges()) return;
@@ -126,7 +133,15 @@ public partial class MainWindow
     {
         while (queue.Count > 0 && !closing)
         {
-            var project = running = queue.Take();
+            Project project;
+            try { project = running = queue.Take(); }
+            catch (Exception ex)
+            {
+                Report(ex);
+                Status.Text = "未能保存开始状态，队列已暂停。解除占用后可取消排队再启动。";
+                UpdateControls();
+                return;
+            }
             RunName.Text = project.Name;
             RunName.ToolTip = project.Input;
             RunCard.Visibility = Visibility.Visible;
@@ -147,7 +162,6 @@ public partial class MainWindow
                     project.Position = ReviewPosition;
                     Status.Text = "正在本地生成。可以切换到其他任务继续校对。";
                 }
-                workspace.Save(project);
                 UpdateControls();
                 var progress = new Progress<EngineEvent>(ev => ShowProgress(project, ev));
                 var result = await engine.Run(project, progress, stopSource.Token);
@@ -290,8 +304,9 @@ public partial class MainWindow
         panel.Present();
         if (panel.Storage != Storage)
         {
-            preferences = preferences with { Storage = panel.Storage };
-            if (!unreadableSettings) workspace.Settings = preferences;
+            var changed = preferences with { Storage = panel.Storage };
+            if (!unreadableSettings) workspace.Settings = changed;
+            preferences = changed;
         }
         if (panel.CheckedResources || health == null) await RefreshHealth(panel.Verified);
         if (Ready && active == null && projects.Count > 0) await SelectProject(projects[0]);

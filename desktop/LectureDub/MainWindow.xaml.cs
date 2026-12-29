@@ -143,7 +143,7 @@ public partial class MainWindow : Window
             // playback need the document, while generation also needs the probe.
             check = RefreshHealth();
             if (first != null) await SelectProject(first);
-            if (errors.Count > 0) Inform("部分记录未能打开", string.Join("\n", errors));
+            if (errors.Count > 0) Inform("部分本地记录需要检查", string.Join("\n", errors));
         });
         try { await check; }
         catch (Exception ex) { if (!closing) Report(ex); }
@@ -390,7 +390,7 @@ public partial class MainWindow : Window
         TaskFind.Clear();
         if (active != null)
         {
-            if (TimePending && !ReadTime() || !SaveDraft()) { Projects.SelectedItem = active; return; }
+            if (TimePending && !ReadTime() || !SaveDraft(leaving: true)) { Projects.SelectedItem = active; return; }
             active.Position = ReviewPosition;
             try { workspace.Save(active); }
             catch { Projects.SelectedItem = active; throw; }
@@ -896,14 +896,14 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             if (exitPending || !Confirm("停止并退出", "当前生成会停止，已完成的音频会保留。下次打开可继续本次任务。")) return;
-            if (!SaveDraft()) return;
+            if (!SaveDraft(leaving: true)) return;
             if (running == null) { Dispatcher.InvokeAsync(Close); return; }
             exitPending = true;
             StopTask(this, new RoutedEventArgs());
             Status.Text = "正在保留已完成的片段，随后退出…";
             return;
         }
-        if (!SaveDraft()) { e.Cancel = true; return; }
+        if (!SaveDraft(leaving: true)) { e.Cancel = true; return; }
         try
         {
             if (active != null)
@@ -912,6 +912,14 @@ public partial class MainWindow : Window
                 workspace.Save(active);
             }
             if (!unreadableSettings) workspace.Settings = preferences with { Last = active?.Id, Volume = (int)Sound.Value };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!Confirm("未能保存任务状态或偏好", ex.Message + "\n工作稿和草稿单独保存。保留磁盘上的记录并退出？"))
+            {
+                e.Cancel = true;
+                return;
+            }
         }
         catch (Exception ex) { Report(ex); e.Cancel = true; return; }
         closing = true;

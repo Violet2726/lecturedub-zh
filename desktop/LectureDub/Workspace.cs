@@ -38,6 +38,10 @@ internal sealed class Project : Observable
     public string? Revision { get; set; }
     public string? LastExport { get; set; }
 
+    // These belong to this reader, never to the persisted document.
+    internal string? CatalogVersion;
+    internal string? DraftVersion;
+
     private string state = "ready";
     public string State
     {
@@ -171,6 +175,9 @@ internal sealed class Project : Observable
     public void RefreshName() => Raise(nameof(Name));
 }
 
+internal sealed class RecordChanged(string file)
+    : IOException($"文件已在外部更改，已保留磁盘内容。请重新打开后核对。{file}");
+
 /// <summary>Project files are independent. An interrupted write cannot discard the other projects.</summary>
 internal sealed class Workspace(string directory)
 {
@@ -227,34 +234,61 @@ internal sealed class Workspace(string directory)
     private string ProjectPath(Project project) => Path.Combine(Catalog, project.Id + ".json");
     private string DraftPath(Project project) => Path.Combine(Drafts, project.Id + ".json");
 
+    private string? settingsVersion;
+
     public Preferences Settings
     {
         get
         {
-            var settings = Read<Preferences>(Path.Combine(Root, "preferences.json")) ?? new();
+            var settings = Read<Preferences>(Path.Combine(Root, "preferences.json"), out settingsVersion) ?? new();
             if (settings.Storage != null && !CanStoreJobs(settings.Storage))
                 throw new InvalidDataException("新任务目录不可用");
             return settings;
         }
-        set => Write(Path.Combine(Root, "preferences.json"), value);
+        set => settingsVersion = Write(Path.Combine(Root, "preferences.json"), value, settingsVersion);
     }
 
-    internal static T? Read<T>(string file) where T : class =>
-        File.Exists(file) ? JsonSerializer.Deserialize<T>(File.ReadAllBytes(file), Format.Json)
-            ?? throw new InvalidDataException($"文件为空，已保留原件。{file}") : null;
+    private static byte[]? Contents(string file)
+    {
+        try { return File.ReadAllBytes(file); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
 
-    internal static void Write<T>(string file, T data)
+    private static string? Version(byte[]? bytes) =>
+        bytes == null ? null : Convert.ToHexString(SHA256.HashData(bytes));
+
+    internal static T? Read<T>(string file) where T : class => Read<T>(file, out _);
+
+    private static T? Read<T>(string file, out string? version) where T : class
+    {
+        var bytes = Contents(file);
+        version = Version(bytes);
+        return bytes == null ? null : JsonSerializer.Deserialize<T>(bytes, Format.Json)
+            ?? throw new InvalidDataException($"文件为空，已保留原件。{file}");
+    }
+
+    private static void CheckCurrent(string file, string? expected)
+    {
+        if (Version(Contents(file)) != expected) throw new RecordChanged(file);
+    }
+
+    private static string Write<T>(string file, T data, string? expected)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(data, Format.Json);
+        string version = Version(bytes)!;
         try
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, data, Format.Json);
+                stream.Write(bytes);
                 stream.Flush(true);
             }
-            File.Move(temp, file, true);
+            CheckCurrent(file, expected);
+            File.Move(temp, file, overwrite: expected != null);
+            return version;
         }
         finally { File.Delete(temp); }
     }
@@ -267,19 +301,24 @@ internal sealed class Workspace(string directory)
         {
             try
             {
-                var project = Read<Project>(file);
+                var project = Read<Project>(file, out string? version);
                 if (project == null || !Guid.TryParseExact(project.Id, "N", out _) ||
                     !StringComparer.OrdinalIgnoreCase.Equals(ProjectPath(project), file) ||
                     project.Media is not { Valid: true } ||
                     project.Options == null || project.Checked == null ||
                     !IsLocal(project.Input) || !IsLocal(project.Output))
                     throw new InvalidDataException("任务记录无效");
+                project.CatalogVersion = version;
                 if (project.IsBusy)
                 {
                     project.State = "interrupted";
                     project.ErrorKind = null;
                     project.Error = "上次退出时任务尚未完成。继续后将复用已验证的片段。";
-                    Save(project);
+                    try { Save(project); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        errors.Add($"已载入 {project.Name}，中断状态暂未写入。{ex.Message}");
+                    }
                 }
                 project.HasDraft = File.Exists(DraftPath(project));
                 projects.Add(project);
@@ -293,14 +332,23 @@ internal sealed class Workspace(string directory)
         return projects.OrderByDescending(p => p.LastOpened).ToList();
     }
 
-    public void Save(Project project) => Write(ProjectPath(project), project);
-    public void Forget(Project project) => File.Delete(ProjectPath(project));
+    public void Save(Project project) =>
+        project.CatalogVersion = Write(ProjectPath(project), project, project.CatalogVersion);
+
+    public void Forget(Project project)
+    {
+        string file = ProjectPath(project);
+        CheckCurrent(file, project.CatalogVersion);
+        File.Delete(file);
+        project.CatalogVersion = null;
+    }
+
     public Draft? GetDraft(Project project)
     {
         string file = DraftPath(project);
         try
         {
-            var draft = Read<Draft>(file);
+            var draft = Read<Draft>(file, out project.DraftVersion);
             if (draft == null) return null;
             if (string.IsNullOrEmpty(draft.Revision) || draft.Cues == null || draft.Cues.Length == 0)
                 throw new InvalidDataException();
@@ -325,11 +373,14 @@ internal sealed class Workspace(string directory)
     public string PreserveInvalidDraft(Project project)
     {
         // The file could have been repaired while the confirmation was open.
+        CheckCurrent(DraftPath(project), project.DraftVersion);
         try { GetDraft(project); }
         catch (InvalidDataException)
         {
             string path = Path.Combine(Drafts, $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.invalid.json");
+            CheckCurrent(DraftPath(project), project.DraftVersion);
             File.Move(DraftPath(project), path);
+            project.DraftVersion = null;
             project.HasDraft = false;
             return path;
         }
@@ -338,20 +389,31 @@ internal sealed class Workspace(string directory)
 
     public void StoreDraft(Project project, Draft draft)
     {
-        Write(DraftPath(project), draft);
+        project.DraftVersion = Write(DraftPath(project), draft, project.DraftVersion);
         project.HasDraft = true;
     }
 
     public void ClearDraft(Project project)
     {
+        CheckCurrent(DraftPath(project), project.DraftVersion);
         // File.Delete ignores a missing file but throws if the parent has never existed.
         try { File.Delete(DraftPath(project)); }
         catch (DirectoryNotFoundException) { }
+        project.DraftVersion = null;
         project.HasDraft = false;
     }
 
     public string ArchiveDraft(Project project, Draft draft)
     {
+        CheckCurrent(DraftPath(project), project.DraftVersion);
+        var path = CopyDraft(project, draft);
+        ClearDraft(project);
+        return path;
+    }
+
+    public string CopyDraft(Project project, Draft draft)
+    {
+        Directory.CreateDirectory(Drafts);
         var path = Path.Combine(Drafts, $"{project.Id}-{DateTime.Now:yyyyMMdd-HHmmss-ffff}.srt");
         using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
         using (var text = new StreamWriter(file))
@@ -365,7 +427,6 @@ internal sealed class Workspace(string directory)
             text.Flush();
             file.Flush(true);
         }
-        ClearDraft(project);
         return path;
     }
 

@@ -119,7 +119,7 @@ static partial class Program
     private static async Task Workbench(Workspace store, string install, string job, string output)
     {
         Directory.CreateDirectory(output);
-        var engine = new Engine(new Workspace(Workspace.Home), Path.GetFullPath(install));
+        var engine = InstalledEngine(install);
         var session = Stopwatch.StartNew();
         var stats = new Dictionary<string, object>();
         void Record(string key, object value)

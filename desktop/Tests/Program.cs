@@ -25,6 +25,7 @@ static partial class Program
             if (args is ["--test-pipe", var mode, var marker]) return PipeFixture(mode, marker);
             using var temp = new TestFolder();
             TestData(new Workspace(temp.Root));
+            TestWriteConflicts(new Workspace(Path.Combine(temp.Root, "changes")));
             TestProtocol().GetAwaiter().GetResult();
             TestSource(temp.Root).GetAwaiter().GetResult();
             if (args is ["--check-player", var playerRoot])
@@ -76,6 +77,75 @@ static partial class Program
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("lecturedub-tests-").FullName;
         public void Dispose() => Directory.Delete(Root, true);
+    }
+
+    private static void TestWriteConflicts(Workspace store)
+    {
+        var failures = new List<string>();
+        void Blocked(Action write, string message)
+        {
+            try { write(); failures.Add(message); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { Console.WriteLine("OK   " + message); }
+        }
+        var p = new Project
+        {
+            Input = Path.Combine(store.Root, "video.mp4"), Output = Path.Combine(store.Root, "job"),
+            Media = new(6000, 1280, 720, "h264", null, 0), State = "mux", Error = "prior"
+        };
+        store.Save(p);
+        var queue = new GenerationQueue(store);
+        queue.Enqueue(p, "align");
+        string catalog = Path.Combine(store.Root, "Library", p.Id + ".json");
+        using (File.Open(catalog, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Blocked(() => queue.Take(), "failed dequeue does not consume a job");
+        if (p.State != "queued" || p.Error != "prior" || queue.Count != 1)
+            failures.Add("failed start restored memory");
+        else
+        {
+            queue.Take();
+            Require(Workspace.Read<Project>(catalog) is { State: "running", Stop: "align", Error: null },
+                "dequeue durable before engine start");
+        }
+        var issues = new List<string>();
+        using (File.Open(catalog, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var reopened = new Workspace(store.Root).Load(issues);
+            Require(reopened.SingleOrDefault()?.State == "interrupted" && issues.Count == 1,
+                "locked interrupted catalog stays visible without claiming a durable repair");
+        }
+        p.State = "mux";
+        store.Save(p);
+        var draft = new Draft("rev", [new Cue(0, 300, "draft")]);
+        var other = new Draft("rev", [new Cue(0, 300, "other")]);
+        string file = Path.Combine(store.Drafts, p.Id + ".json");
+        foreach (string action in new[] { "write", "clear", "archive" })
+        {
+            store.GetDraft(p);
+            store.StoreDraft(p, draft);
+            var date = File.GetLastWriteTimeUtc(file);
+            File.WriteAllBytes(file, JsonSerializer.SerializeToUtf8Bytes(other, Format.Json));
+            File.SetLastWriteTimeUtc(file, date);
+            Blocked(() =>
+            {
+                if (action == "write") store.StoreDraft(p, draft);
+                else if (action == "clear") store.ClearDraft(p);
+                else store.ArchiveDraft(p, draft);
+            }, "external draft survives " + action);
+            if (Workspace.Read<Draft>(file)?.Cues[0].Text != "other") failures.Add("external bytes lost " + action);
+        }
+        var concurrent = new Workspace(store.Root);
+        var current = concurrent.Load([]).Single();
+        current.Position = 730;
+        concurrent.Save(current);
+        Blocked(() => store.Save(p), "catalog content checked on write");
+        Blocked(() => store.Forget(p), "catalog content checked on removal");
+        if (Workspace.Read<Project>(catalog)?.Position != 730) failures.Add("newer catalog lost");
+        store.Settings = new Preferences(Volume: 12);
+        concurrent.Settings = concurrent.Settings with { Volume = 55 };
+        Blocked(() => store.Settings = new Preferences(Volume: 19), "external preferences preserved");
+        if (concurrent.Settings.Volume != 55) failures.Add("external settings lost");
+        Require(failures.Count == 0, "external changes and queue transitions: " + string.Join(", ", failures));
     }
 
     private static void TestData(Workspace workspace)
@@ -435,11 +505,15 @@ static partial class Program
         Require(growth < switches, "repeated playback switches release outputs and file handles");
     }
 
+    private static Engine InstalledEngine(string install) =>
+        new(new Workspace(Environment.GetEnvironmentVariable("LECTUREDUB_TEST_HOME") ?? Workspace.Home),
+            Path.GetFullPath(install));
+
     private static async Task TestReview(Workspace store, string install, string job, string output)
     {
         using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job, "job.json")));
         var source = header.RootElement.GetProperty("input").GetString()!;
-        var engine = new Engine(new Workspace(Workspace.Home), Path.GetFullPath(install));
+        var engine = InstalledEngine(install);
         var media = await engine.Request<MediaInfo>(new { op = "probe", input = source });
         store.Settings = new Preferences(Volume: 0);
         var project = new Project { Input = source, Output = Path.GetFullPath(job), Media = media, State = "mux" };

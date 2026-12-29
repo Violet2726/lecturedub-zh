@@ -39,7 +39,7 @@ static partial class Program
     {
         using var header = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(job, "job.json")));
         var path = header.RootElement.GetProperty("input").GetString()!;
-        var engine = new Engine(new Workspace(Workspace.Home), Path.GetFullPath(install));
+        var engine = InstalledEngine(install);
         var media = await engine.Request<MediaInfo>(new { op = "probe", input = path });
         var completed = new Project { Input = path, Output = Path.GetFullPath(job), Media = media, State = "mux" };
         var original = await engine.Open(completed);

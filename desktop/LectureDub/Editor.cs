@@ -76,7 +76,6 @@ public partial class MainWindow
                     }
                 }
                 if (!string.IsNullOrEmpty(doc.Warning)) Warn(doc.Warning);
-                workspace.Save(active);
             }
             int position = active?.Position ?? 0;
             int i = ReviewRow.At(rows, position);
@@ -104,6 +103,14 @@ public partial class MainWindow
         }
         finally { binding = false; }
         UpdateControls();
+        if (active != null && doc != null)
+        {
+            try { workspace.Save(active); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Warn("已载入工作稿，任务库状态尚未写入。" + ex.Message);
+            }
+        }
     }
 
     private void SetEditor(ReviewRow? row)
@@ -768,7 +775,7 @@ public partial class MainWindow
         SaveDraft();
     }
 
-    private bool SaveDraft()
+    private bool SaveDraft(bool leaving = false)
     {
         draftTimer.Stop();
         if (active == null || document == null || !draftPending) return true;
@@ -788,6 +795,25 @@ public partial class MainWindow
             draftPending = false;
             return true;
         }
+        catch (RecordChanged ex)
+        {
+            if (leaving)
+            {
+                if (!Dirty) return true;
+                if (!Confirm("草稿在其他位置被修改", "保留磁盘上的草稿，将本窗口的修改另存为独立 SRT 后继续？"))
+                    return false;
+                try
+                {
+                    string copy = workspace.CopyDraft(active, new Draft(document.Revision, DraftCues));
+                    Inform("本窗口的修改已另存", copy);
+                    draftPending = false;
+                    return true;
+                }
+                catch (Exception save) { Warn("另存失败，请保持窗口打开。" + save.Message); return false; }
+            }
+            Warn("未覆盖外部草稿。切换任务或退出时可以另存本窗口的修改。" + ex.Message, "draft");
+            return false;
+        }
         catch (Exception ex) { Warn("暂时无法保存草稿。请保持窗口打开。" + ex.Message); return false; }
     }
 
@@ -795,8 +821,8 @@ public partial class MainWindow
     {
         if (active == null || document == null) return true;
         if (TimePending && !ReadTime()) return false;
-        if (!Dirty) return true;
         if (!SaveDraft()) return false;
+        if (!Dirty) return true;
         if (ReviewRow.Invalid(rows, active.Media.Duration) is int i)
         {
             AllTab.IsChecked = true;
@@ -808,7 +834,14 @@ public partial class MainWindow
         var project = active;
         project.Position = ReviewPosition;
         var doc = await engine.Save(project, document.Revision, "zh", DraftCues);
-        workspace.ClearDraft(project);
+        try { workspace.ClearDraft(project); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            project.OpenError = "工作稿已写入，未能清理本地草稿。重新载入后核对两份内容。" + ex.Message;
+            Bind(null);
+            Warn(project.OpenError, "conflict");
+            return false;
+        }
         project.State = project.Edition(doc);
         project.Error = project.ErrorKind = null;
         Warn(null);
