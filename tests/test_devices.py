@@ -85,6 +85,40 @@ class ResourcePolicy(unittest.TestCase):
         lib.audiocpp_request_free.assert_called_once()
         lib.audiocpp_session_free.assert_called_once()
 
+    def test_failed_nvml_probe_balances_every_successful_initialization(self):
+        from lecturedub_zh.gpu import Gpu
+
+        for handle_failure in (0, 1):
+            lib = Mock()
+            lib.nvmlInit_v2.return_value = 0
+            lib.nvmlDeviceGetHandleByIndex_v2.return_value = handle_failure
+            lib.nvmlDeviceGetName.side_effect = AttributeError("missing optional symbol")
+            with patch("lecturedub_zh.gpu.ct.CDLL", return_value=lib):
+                gpu = Gpu()
+                self.assertIsNone(gpu.used())
+                gpu.close()
+                gpu.close()
+            lib.nvmlShutdown.assert_called_once_with()
+
+    def test_incomplete_cuda_load_releases_the_private_search_directory(self):
+        from lecturedub_zh import gpu, mt_backend
+        from lecturedub_zh.common import DubError
+
+        for module, call, failure in (
+            (gpu, gpu.load_cuda, DubError),
+            (mt_backend, mt_backend.load_windows_backends, OSError),
+        ):
+            directory = Mock()
+            with (
+                self.subTest(module=module.__name__),
+                patch.object(module.os, "name", "nt"),
+                patch.object(module.os, "add_dll_directory", return_value=directory, create=True),
+                patch.object(module.ct, "CDLL", side_effect=OSError("not loaded")),
+                self.assertRaises(failure),
+            ):
+                call()
+            directory.close.assert_called_once_with()
+
     def test_library_isolation(self):
         env = {"LD_LIBRARY_PATH": "local-libs"}
         set_env(env, "cpu")

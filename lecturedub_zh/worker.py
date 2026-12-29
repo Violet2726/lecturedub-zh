@@ -9,6 +9,7 @@ import sys
 import traceback
 from pathlib import Path
 
+from . import common
 from .common import DubError, Job, digest, failure_kind, read, sha, write
 from .offline import deny_ip, model_checks, verify_offline
 
@@ -72,6 +73,7 @@ def main():
         print("工作进程配置已变化，拒绝使用。", file=sys.stderr)
         return 2
     job = Job(data, staging=True)
+    common.worker_run = job.run
     result = job.run / f"{stage}.json"
     try:
         # Close the worker even when the parent is killed without a chance

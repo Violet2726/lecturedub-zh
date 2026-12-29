@@ -22,6 +22,7 @@ static partial class Program
         Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         try
         {
+            if (args is ["--test-pipe", var mode, var marker]) return PipeFixture(mode, marker);
             using var temp = new TestFolder();
             TestData(new Workspace(temp.Root));
             TestProtocol().GetAwaiter().GetResult();
@@ -41,6 +42,7 @@ static partial class Program
             bool bench = args is ["--workbench", _, _, _];
             bool workflow = args is ["--workflow", _, _, _];
             if (bench || workflow) args = args[1..];
+            if (args.Length == 0) TestProcessTree(temp.Root).GetAwaiter().GetResult();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.Resources = new ResourceDictionary
             {
@@ -229,6 +231,69 @@ static partial class Program
         Require(!project.HasAudio(doc), "generation closes old audio before a switch");
     }
 
+    private static ProcessStartInfo PipeChild(string mode, string marker)
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+        foreach (string arg in new[] { "--test-pipe", mode, marker }) start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    private static int PipeFixture(string mode, string marker)
+    {
+        if (mode == "descendant") { Thread.Sleep(12000); return 0; }
+        if (Console.ReadLine() == null) return 1;
+        if (mode == "progress")
+        {
+            Console.Error.Write(new string('x', 512 * 1024));
+            for (int i = 0; i < 9; i++)
+            {
+                Console.WriteLine("""{"protocol":1,"event":"activity"}""");
+                Thread.Sleep(300);
+            }
+            Console.WriteLine("""{"protocol":1,"event":"result","data":{"ok":true}}""");
+            return 0;
+        }
+        using var child = Process.Start(PipeChild("descendant", marker))!;
+        File.WriteAllText(marker, child.Id.ToString());
+        Thread.Sleep(12000); // Deliberately ignore EOF and cancellation.
+        return 0;
+    }
+
+    private static async Task TestProcessTree(string root)
+    {
+        string marker = Path.Combine(root, "descendant.pid");
+        Task<JsonElement> Send(string mode, CancellationToken cancellation = default) =>
+            Engine.Exchange<JsonElement>(PipeChild(mode, marker), "request", null, cancellation,
+                TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(300));
+        Require((await Send("progress")).GetProperty("ok").GetBoolean(), "active long request and diagnostic backpressure");
+        foreach (bool cancel in new[] { false, true })
+        {
+            File.Delete(marker);
+            using var stop = new CancellationTokenSource();
+            var elapsed = Stopwatch.StartNew();
+            var request = Send("silent", stop.Token);
+            await Wait(() => File.Exists(marker), "child owns descendant", 4);
+            if (cancel) stop.Cancel();
+            try { await request; throw new InvalidOperationException("silent controller succeeded"); }
+            catch (OperationCanceledException) when (cancel) { }
+            catch (EngineException ex) when (!cancel && ex.Kind == "timeout") { }
+            Require(elapsed.Elapsed.TotalSeconds < (cancel ? 2 : 7), $"bounded termination cancel={cancel}");
+            int pid = int.Parse(File.ReadAllText(marker));
+            try
+            {
+                using var descendant = Process.GetProcessById(pid);
+                Require(descendant.WaitForExit(3000), "no surviving descendant");
+            }
+            catch (ArgumentException) { Require(true, "descendant already reaped"); }
+        }
+    }
+
     private static async Task TestProtocol()
     {
         const string result = """{"protocol":1,"event":"result","data":{"files":["dubbed.mp4"]}}""";
@@ -239,6 +304,7 @@ static partial class Program
             throw new InvalidOperationException("Accepted an inconsistent reply");
         }
         var reply = new EngineReply<JsonElement>();
+        reply.Accept("""{"protocol":1,"event":"activity"}""");
         reply.Accept(result);
         Require(reply.Finish(0, "", default).GetProperty("files")[0].GetString() == "dubbed.mp4",
             "typed versioned terminal response");

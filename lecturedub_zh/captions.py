@@ -4,13 +4,23 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess as sp
 from itertools import groupby
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
-from .common import ROOT, TOOLS, AUDIO_THREADS, DubError, sha, read, write, digest, video_input
+from .common import (
+    ROOT,
+    CommandError,
+    DubError,
+    failure_kind,
+    ff_stream,
+    sha,
+    read,
+    write,
+    digest,
+    video_input,
+)
 from .notation import technical_spans, verbal_spans
 from .subtitles import Cue, clean_english, overlaps, read_srt
 
@@ -384,13 +394,6 @@ def _scan(job, hardware):
     )
     vf = f"fps=1:start_time=0,{scale},crop=iw:ih/2:0:ih/2,format=gray"
     command = [
-        TOOLS / "ffmpeg",
-        "-nostdin",
-        "-v",
-        "error",
-        "-xerror",
-        "-threads",
-        str(AUDIO_THREADS),
         "-filter_threads",
         "2",
         *options,
@@ -407,18 +410,17 @@ def _scan(job, hardware):
     ]
     length = _W * _H // 2
     frames = []
-    with sp.Popen(command, stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
-        try:
-            while frame := proc.stdout.read(length):
+    try:
+        with ff_stream(*command) as output:
+            while frame := output.read(length):
                 if len(frame) != length:
                     return None
                 frames.append(_text_bands(np.frombuffer(frame, dtype=np.uint8).reshape(-1, _W)))
-            if proc.wait() == 0 and frames:
-                return frames
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-    return None
+    except CommandError as exc:
+        if failure_kind(exc) != "media":
+            raise
+        return None
+    return frames or None
 
 
 def _screen_text(job):

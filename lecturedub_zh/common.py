@@ -5,12 +5,15 @@ from __future__ import annotations
 from fractions import Fraction
 import errno
 import hashlib
+import io
 import json
 import math
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -208,21 +211,32 @@ def valid(path: Path, info, *, full=True) -> bool:
         return False
 
 
-def command(args, data=None, *, cwd=None) -> bytes:
-    argv = [str(arg) for arg in args]
-    proc = subprocess.run(
-        argv,
-        cwd=cwd,
-        input=data,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-        stdin=None if data is not None else subprocess.DEVNULL,
-    )
-    if proc.returncode:
-        msg = proc.stderr.decode("utf-8", errors="replace")[-2000:]
-        raise CommandError(f"{Path(argv[0]).name} 退出码 {proc.returncode}\n{msg}")
-    return proc.stdout
+# Capture is for metadata, one preview or one utterance. Longer media use ff_stream.
+CAPTURE_LIMIT = 32 << 20
+MEDIA_IDLE = 10 * 60
+
+# Only the dedicated worker sets this path. It already owns the private run
+# directory. Its timestamp is a liveness hint, never an artifact identity.
+worker_run: Path | None = None
+_last_activity = 0.0
+
+
+def activity():
+    global _last_activity
+    now = time.monotonic()
+    if worker_run is not None and now - _last_activity >= 10:
+        os.utime(worker_run)
+        _last_activity = now
+
+
+def command(args, data=None, *, cwd=None, timeout=MEDIA_IDLE) -> bytes:
+    output = io.BytesIO()
+    with _stream(args, data=data, cwd=cwd, timeout=timeout) as stream:
+        while block := stream.read(65536):
+            if output.tell() + len(block) > CAPTURE_LIMIT:
+                raise CommandError(f"{Path(args[0]).name} 输出超过 32 MiB。", kind="process")
+            output.write(block)
+    return output.getvalue()
 
 
 def _ffmpeg_args(args):
@@ -233,6 +247,11 @@ def _ffmpeg_args(args):
         "-loglevel",
         "error",
         "-xerror",
+        "-nostats",
+        "-stats_period",
+        "10",
+        "-progress",
+        "pipe:2",
         "-filter_threads",
         AUDIO_THREADS,
         "-filter_complex_threads",
@@ -249,34 +268,109 @@ def ff(*args, data=None, cwd=None) -> bytes:
 
 
 def ff_stream(*args, cwd=None):
-    """Stream a raw FFmpeg output without buffering the whole track or blocking on stderr."""
     return _stream(_ffmpeg_args(args), cwd=cwd)
 
 
+class _Output(io.RawIOBase):
+    """Observe pipe reads even when a buffered consumer still needs more bytes."""
+
+    def __init__(self, pipe):
+        self.pipe = pipe
+        self.active = time.monotonic()
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        n = self.pipe.readinto1(buffer)
+        if n:
+            self.active = time.monotonic()
+            activity()
+        return n
+
+
 @contextmanager
-def _stream(args, *, cwd=None):
-    with (
-        tempfile.TemporaryFile() as errors,
-        subprocess.Popen(
-            [str(arg) for arg in args],
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=errors,
-        ) as proc,
-    ):
+def _stream(args, *, data=None, cwd=None, timeout=MEDIA_IDLE):
+    """Own a media process, drain both pipes, and expire only an idle producer."""
+    name = Path(args[0]).name
+    with subprocess.Popen(
+        [str(arg) for arg in args],
+        cwd=cwd,
+        stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as proc:
+        output = _Output(proc.stdout)
+        errors = bytearray()
+        stop = threading.Event()
+        expired = False
+
+        def diagnostics():
+            last = -1
+            while line := proc.stderr.readline(8192):
+                if line.startswith(b"out_time_us="):
+                    try:
+                        position = int(line.partition(b"=")[2])
+                    except ValueError:
+                        continue
+                    if position > last:
+                        last = position
+                        output.active = time.monotonic()
+                        try:
+                            activity()
+                        except OSError:
+                            # Continue draining. The owner checks the run directory
+                            # independently and must see any process exit.
+                            pass
+                    continue
+                errors.extend(line)
+                del errors[:-8192]
+
+        def watch():
+            nonlocal expired
+            while not stop.is_set():
+                remaining = output.active + timeout - time.monotonic()
+                if remaining <= 0:
+                    if proc.poll() is None:
+                        expired = True
+                        proc.kill()
+                    return
+                stop.wait(remaining)
+
+        def send():
+            try:
+                with proc.stdin:
+                    proc.stdin.write(data)
+            except BrokenPipeError:
+                pass  # FFmpeg may finish early. Its exit status and stderr are authoritative.
+
+        tasks = [diagnostics, watch]
+        if data is not None:
+            tasks.append(send)
+        threads = []
         try:
-            yield proc.stdout
-            # Read through EOF so -xerror still checks data beyond the last requested cue.
-            while proc.stdout.read(1 << 20):
-                pass
-            if proc.wait():
-                errors.seek(max(0, errors.tell() - 2000))
-                detail = errors.read().decode("utf-8", "replace")
-                raise CommandError(f"{Path(args[0]).name} 退出码 {proc.returncode}\n{detail}")
+            for task in tasks:
+                thread = threading.Thread(target=task, daemon=True)
+                thread.start()
+                threads.append(thread)
+            with io.BufferedReader(output, 65536) as stream:
+                yield stream
+                # Force late decode errors to surface even after the final requested cue.
+                while stream.read(1 << 20):
+                    pass
+            proc.wait()
         finally:
+            stop.set()
             if proc.poll() is None:
                 proc.kill()
+            proc.wait()
+            for thread in threads:
+                thread.join()
+        if expired:
+            raise CommandError(f"{name} 连续 {timeout:g} 秒无有效进度，已停止。", kind="timeout")
+        if proc.returncode:
+            detail = errors.decode("utf-8", "replace")[-2000:]
+            raise CommandError(f"{name} 退出码 {proc.returncode}\n{detail}")
 
 
 # Keep the copy decision consistent with the final track check. A longer
@@ -366,7 +460,9 @@ def video_packets(path, stream="v:0", interval="%"):
     # program summaries and additional per-packet side data.
     total, expected = 0, None
     with _stream(args) as output:
-        for line in output:
+        while line := output.readline(1 << 20):
+            if len(line) == 1 << 20:
+                raise DubError("视频包记录超出单行上限。", kind="media")
             fields = line.rstrip(b"\r\n").split(b",", 5)
             if fields[0] == b"stream":
                 if expected is not None or len(fields) < 3:
@@ -593,6 +689,7 @@ def notify(event, **data):
 
 
 def progress(label, i, total, detail=""):
+    activity()
     if total < 26 or i <= 1 or i % 5 == 0 or i == total:
         notify("progress", label=label, current=i, total=total, detail=detail)
         print(f"  {label} {i}/{total} {detail}", flush=True)

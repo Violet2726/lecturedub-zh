@@ -586,6 +586,8 @@ def mux(job: Job):
                     "disk_full",
                     "permission",
                     "io",
+                    "timeout",
+                    "process",
                 ):
                     raise
                 fallbacks.append({"backend": backend, "error": str(exc)})

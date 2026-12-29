@@ -32,11 +32,15 @@ def load_windows_backends():
         return
     lib = ROOT / "packages/llama_cpp/lib"
     directory = os.add_dll_directory(str(lib))
-    ggml = ct.CDLL(str(lib / "ggml.dll"))
-    ggml.ggml_backend_load_all_from_path.argtypes = [ct.c_char_p]
-    ggml.ggml_backend_load_all_from_path.restype = None
-    ggml.ggml_backend_load_all_from_path(bytes(lib))
-    _handles = (ggml, directory)
+    try:
+        ggml = ct.CDLL(str(lib / "ggml.dll"))
+        ggml.ggml_backend_load_all_from_path.argtypes = [ct.c_char_p]
+        ggml.ggml_backend_load_all_from_path.restype = None
+        ggml.ggml_backend_load_all_from_path(bytes(lib))
+        _handles = (ggml, directory)
+    finally:
+        if _handles is None:
+            directory.close()
 
 
 def register_cuda():

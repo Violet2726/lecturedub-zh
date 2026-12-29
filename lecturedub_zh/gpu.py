@@ -14,15 +14,19 @@ def load_cuda():
     from .common import ROOT, DubError
 
     folder = ROOT / "packages/torch/lib"
+    directory = None
     try:
         directory = os.add_dll_directory(str(folder))
         libraries = [
             ct.CDLL(str(folder / name))
             for name in ("cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll")
         ]
+        _cuda.extend([directory, *libraries])
     except OSError as exc:
         raise DubError(f"无法加载本地 CUDA 库，请检查引擎资源。{exc}", kind="device") from exc
-    _cuda.extend([directory, *libraries])
+    finally:
+        if directory is not None and not _cuda:
+            directory.close()
 
 
 class Memory(ct.Structure):
@@ -36,14 +40,17 @@ class Gpu:
         self.handle = ct.c_void_p()
         try:
             lib = ct.CDLL("nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1")
-            if lib.nvmlInit_v2() or lib.nvmlDeviceGetHandleByIndex_v2(0, ct.byref(self.handle)):
+            if lib.nvmlInit_v2():
                 return
             self.lib = lib
+            if lib.nvmlDeviceGetHandleByIndex_v2(0, ct.byref(self.handle)):
+                self.close()
+                return
             name = ct.create_string_buffer(128)
             if not lib.nvmlDeviceGetName(self.handle, name, 128):
                 self.name = name.value.decode("utf-8", "replace")
         except (OSError, AttributeError):
-            self.lib = None
+            self.close()
 
     def free(self):
         if self.lib:

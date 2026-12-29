@@ -39,8 +39,10 @@ def main():
     if not torch.cuda.is_available():
         raise SystemExit("当前 PyTorch 无法使用 CUDA，请检查 WSL 中的 nvidia-smi。")
     gpu = Gpu()
-    print(gpu.name, " | 整卡占用 MiB", gpu.used())
-    gpu.close()
+    try:
+        print(gpu.name, " | 整卡占用 MiB", gpu.used())
+    finally:
+        gpu.close()
     print("PyTorch", torch.__version__, "CUDA", torch.version.cuda)
     print("安装检查通过。运行 ./dub 输入视频.mp4")
 

@@ -34,6 +34,9 @@ from .mt_backend import CUDA_LIBS, present
 from .paths import destination, explorer_path, local_path
 from .offline import OFFLINE, deny_ip, local_environment, exclusive, pin_models
 
+STAGE_IDLE = 30 * 60
+STOP_GRACE = 8
+
 LABELS = {
     "extract": "提取音频",
     "separate": "人声分离",
@@ -206,6 +209,8 @@ def child(stage, job, gpu, device=None):
     # A retry must not consume the error or success from the preceding process.
     receipt = job.run / (stage + ".json")
     receipt.unlink(missing_ok=True)
+    stamp = job.run.stat().st_mtime_ns
+    last_activity = next_check = time.monotonic()
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -229,6 +234,17 @@ def child(stage, job, gpu, device=None):
     )
     try:
         while proc.poll() is None:
+            now = time.monotonic()
+            if now >= next_check:
+                current = job.run.stat().st_mtime_ns
+                if stamp != current:
+                    stamp, last_activity = current, now
+                    notify("activity")
+                elif now - last_activity >= STAGE_IDLE:
+                    raise DubError(
+                        f"{LABELS[stage]}连续 {STAGE_IDLE:g} 秒无进度，已停止。", kind="timeout"
+                    )
+                next_check = now + min(5, STAGE_IDLE / 4)
             active = gpu.utilization()
             if active is not None:
                 utilization += active
@@ -250,11 +266,17 @@ def child(stage, job, gpu, device=None):
             proc.kill()
             proc.wait()
         elif proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGINT)
             try:
-                proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
+                os.killpg(proc.pid, signal.SIGINT)
+                proc.wait(timeout=STOP_GRACE)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                pass
+            finally:
+                # A native child can ignore SIGINT even if its worker already exited.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 proc.wait()
         raise
     cpu1 = os.times()

@@ -24,10 +24,11 @@ internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
     private T? result;
     private EngineException? failure;
     private bool received;
+    public bool Terminal => failure != null || received;
 
     public void Accept(string line)
     {
-        if (failure != null || received)
+        if (Terminal)
             throw new EngineException("protocol", "引擎在结束后仍有输出。");
         var ev = JsonSerializer.Deserialize<EngineEvent>(line, Format.Json);
         if (ev?.Protocol != Engine.Protocol)
@@ -45,6 +46,8 @@ internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
                 break;
             case "error" when !string.IsNullOrWhiteSpace(ev.Kind) && !string.IsNullOrWhiteSpace(ev.Message):
                 failure = new EngineException(ev.Kind, ev.Message);
+                break;
+            case "activity":
                 break;
             case "progress" when ev.Total > 0 && ev.Current >= 0 && ev.Current <= ev.Total:
             case "stage":
@@ -117,41 +120,54 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             var packet = JsonSerializer.Serialize(new { protocol = Protocol, request = body });
             if (Encoding.UTF8.GetByteCount(packet) + 2 > 16 * 1024 * 1024)
                 throw new EngineException("protocol", "本次工作稿请求超过 16 MiB，未发送。");
-            using var process = Process.Start(StartInfo("lecturedub_zh.studio"))!;
-            using var tree = ChildProcesses.Attach(process);
-            var diagnostics = Drain(process.StandardError);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            try
-            {
-                using (var sending = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellation))
-                    await process.StandardInput.WriteLineAsync(packet.AsMemory(), sending.Token);
-                // Long model jobs and deliveries are explicitly cancellable. Loading a
-                // project must not indefinitely trap the application in a busy state.
-                timeout.CancelAfter(body.GetProperty("op").GetString() is "run" or "deliver"
-                    ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(5));
-                using var cancel = cancellation.Register(() =>
-                {
-                    // Closing the pipe requests a checkpoint. The job object owns
-                    // the entire process tree if a native call fails to return.
-                    timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                    try { process.StandardInput.Close(); } catch (IOException) { }
-                });
-                var reply = new EngineReply<T>(progress);
-                await foreach (var line in Messages(process.StandardOutput, timeout.Token))
-                    reply.Accept(line);
-                await process.WaitForExitAsync(timeout.Token);
-                return reply.Finish(process.ExitCode, await diagnostics.WaitAsync(timeout.Token), cancellation);
-            }
-            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                throw new EngineException("timeout", "引擎未及时响应，已停止本次请求。请检查磁盘与运行库。");
-            }
-            catch (Exception ex) when (ex is JsonException or DecoderFallbackException)
-            {
-                throw new EngineException("protocol", "无法读取引擎的 UTF-8 JSON 消息，请核对安装版本。");
-            }
+            var idle = body.GetProperty("op").GetString() is "run" or "deliver"
+                ? TimeSpan.FromMinutes(35) : TimeSpan.FromMinutes(5);
+            return await Exchange<T>(StartInfo("lecturedub_zh.studio"), packet, progress, cancellation,
+                idle, TimeSpan.FromSeconds(15));
         }, cancellation);
+
+    internal static async Task<T> Exchange<T>(ProcessStartInfo info, string packet,
+        IProgress<EngineEvent>? progress, CancellationToken cancellation, TimeSpan idle, TimeSpan grace)
+    {
+        using var process = Process.Start(info)!;
+        using var tree = ChildProcesses.Attach(process);
+        var diagnostics = Drain(process.StandardError);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var expire = timeout.Token.Register(tree.Dispose);
+        // A last progress event must never extend the grace period for cancellation.
+        using var forced = new CancellationTokenSource();
+        using var kill = forced.Token.Register(tree.Dispose);
+        try
+        {
+            using (var sending = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellation))
+                await process.StandardInput.WriteLineAsync(packet.AsMemory(), sending.Token);
+            timeout.CancelAfter(idle);
+            using var cancel = cancellation.Register(() =>
+            {
+                forced.CancelAfter(grace);
+                try { process.StandardInput.Close(); } catch (IOException) { }
+            });
+            var reply = new EngineReply<T>(progress);
+            await foreach (var line in Messages(process.StandardOutput, timeout.Token))
+            {
+                reply.Accept(line);
+                timeout.CancelAfter(reply.Terminal ? TimeSpan.FromSeconds(30) : idle);
+            }
+            await process.WaitForExitAsync(timeout.Token);
+            string tail = await diagnostics.WaitAsync(timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            return reply.Finish(process.ExitCode, tail, cancellation);
+        }
+        catch (Exception) when (forced.IsCancellationRequested || timeout.IsCancellationRequested)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            throw new EngineException("timeout", "引擎长时间没有进度，已停止本次请求。请检查磁盘与运行库。");
+        }
+        catch (Exception ex) when (ex is JsonException or DecoderFallbackException)
+        {
+            throw new EngineException("protocol", "无法读取引擎的 UTF-8 JSON 消息，请核对安装版本。");
+        }
+    }
 
     internal static async IAsyncEnumerable<string> Messages(TextReader reader,
         [EnumeratorCancellation] CancellationToken token)
@@ -218,7 +234,15 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             using var cancel = token.Register(tree.Dispose);
             var errors = Drain(process.StandardError);
             using var data = new MemoryStream();
-            await process.StandardOutput.BaseStream.CopyToAsync(data, token);
+            // One 24-bit BMP with padded rows and its header.
+            long limit = ((width * 3L + 3) & ~3L) * height + 4096;
+            var chunk = new byte[65536];
+            int count;
+            while ((count = await process.StandardOutput.BaseStream.ReadAsync(chunk, token)) > 0)
+            {
+                if (data.Length + count > limit) throw new IOException("预览图片超过请求的大小。");
+                data.Write(chunk, 0, count);
+            }
             await process.WaitForExitAsync(token);
             await errors;
             if (process.ExitCode != 0 || data.Length == 0) return null;
