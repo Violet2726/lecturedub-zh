@@ -42,7 +42,6 @@ public partial class MainWindow
         Transcript.Visibility = ShowIf(!expanded);
         TranscriptHeader.Visibility = EmptyIcon.Visibility = AudioChoice.Visibility =
             LoopButton.Visibility = ShowIf(hasLines);
-        PendingArt.Visibility = ShowIf(!hasLines);
         TranscriptWidth.MaxWidth = hasLines ? double.PositiveInfinity : 376;
         TranscriptSplit.Visibility = EditorPanel.Visibility = ShowIf(hasLines && !expanded);
         History.Visibility = ShowIf(hasLines && !expanded);
@@ -434,12 +433,13 @@ public partial class MainWindow
         (FrameworkElement panel, FrameworkElement target)[] stops =
         [
             (RailPanel, Projects),
-            (Transcript, Lines.HasItems ? Lines : AllTab),
+            (Transcript, InputTracks.IsVisible ? InputTracks : Lines.HasItems ? Lines : AllTab.IsVisible ? AllTab : EmptyAction),
             (VideoPanel, PlayButton),
             (EditorPanel, reading ? PlaySource : TextTab.IsChecked == true ? Chinese : VoiceTab),
             (WavePanel, Track)
         ];
         int at = Array.FindIndex(stops, stop => stop.panel.IsKeyboardFocusWithin);
+        if (at < 0 && backwards) at = 0;
         for (int n = 0; n < stops.Length; n++)
         {
             at = (at + (backwards ? -1 : 1) + stops.Length) % stops.Length;

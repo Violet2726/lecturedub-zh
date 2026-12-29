@@ -340,6 +340,11 @@
                                 <ContentControl x:Name="EmptyIcon" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Captions}" FontSize="28" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
                                 <TextBlock x:Name="EmptyTitle" Text="尚未生成双语稿" FontSize="18" FontWeight="Medium" HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="EmptyInfo" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,9,0,18" LineHeight="21"/>
+                                <Border x:Name="TrackPicker" Visibility="Collapsed" Background="{DynamicResource Field}"
+                                    Padding="4" CornerRadius="{StaticResource PanelCorner}" Margin="0,0,0,18">
+                                    <ListBox x:Name="InputTracks" MaxHeight="122" ItemTemplate="{StaticResource AudioItem}"
+                                        AutomationProperties.Name="试听并选定讲解音轨" SelectionChanged="ChooseTrack"/>
+                                </Border>
                                 <Button x:Name="EmptyAction" HorizontalAlignment="Center" Click="EmptyClick" Content="先生成译稿"/>
                             </StackPanel>
                         </Grid>

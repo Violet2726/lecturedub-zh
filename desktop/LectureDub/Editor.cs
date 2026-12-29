@@ -168,10 +168,11 @@ public partial class MainWindow
         UndoLine.IsEnabled = row.Dirty;
         MarkText.Text = row.Reviewed ? "已核对" : "核对并继续";
         MarkButton.Style = (Style)FindResource(row.Reviewed ? "Reviewed" : "Primary");
-        MarkButton.ToolTip = row.Reviewed ? "撤销本句核对标记。Ctrl+Enter 继续到下一句" : "核对并跳到下一句   Ctrl+Enter";
+        MarkButton.ToolTip = row.Reviewed ? "点击撤销本句核对。Ctrl+Enter 继续，保留标记" :
+            "核对本句，跳到下一句未核对的字幕   Ctrl+Enter";
         EditSummary.Text = row.Dirty ? "等待保存" : line.Speed is double speed ?
             $"调速 {speed:0.00}×    ·    {(line.Take == 1 ? "重读" : "首读")}" : "校订译稿";
-        EditSummary.ToolTip = line.RawMs is int raw ?
+        EditSummary.ToolTip = !row.Dirty && line.RawMs is int raw ?
             $"原始录音 {raw / 1000d:0.00} 秒，实际发声 {line.FittedMs / 1000d:0.00} 秒" : null;
         var evidence = line.TranslationChecks.Select(e =>
             $"{(e.Level == "conflict" ? "存在差异" : "待确认")}  ·  {e.Message}" +
@@ -344,6 +345,16 @@ public partial class MainWindow
         UpdateCounts();
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
         Find.IsEnabled = rows.Count > 0;
+        bool choosing = rows.Count == 0 && active is { State: "ready", NeedsRecovery: false } &&
+            InputTracks.HasItems && !File.Exists(Path.Combine(active.Output, "job.json"));
+        TrackPicker.Visibility = ShowIf(choosing);
+        PendingArt.Visibility = ShowIf(rows.Count == 0 && !choosing);
+        if (choosing)
+        {
+            InputTracks.IsEnabled = !busy;
+            InputTracks.SelectedIndex = active!.Media.AudioOrdinal;
+            InputTracks.ScrollIntoView(InputTracks.SelectedItem);
+        }
         if (active?.NeedsRecovery == true)
         {
             PendingArt.Visibility = Visibility.Collapsed;
@@ -370,13 +381,14 @@ public partial class MainWindow
                 "failed" => "生成未完成",
                 "interrupted" => "生成已停止",
                 _ when busy => "正在打开任务",
+                _ when choosing => "选定讲解音轨",
                 _ when active?.Options.Chinese != null => "中文定稿已选好",
                 _ => "准备好翻译这段视频了"
             };
             EmptyInfo.Text = active?.IsBusy == true ? "可预览原片，或切换任务继续校对。" :
                 resume ? $"继续生成{goal}时，将复用已校验的片段。" :
                 busy ? "正在读取本地工作稿…" :
-                active?.Media.AudioStreams > 1 ? $"{active.Media.AudioSummary}。播放原片确认声音，首次生成前可在生成设置中改选。" :
+                choosing ? "播放时可切换，开始生成后锁定音轨。" :
                 active?.Options.Chinese != null ?
                 "载入已有字幕校对，或从右上角直接生成成片。" : "可以先校对译稿，或从右上角直接生成成片。";
             EmptyAction.Visibility = ShowIf(!busy && active?.IsBusy != true);

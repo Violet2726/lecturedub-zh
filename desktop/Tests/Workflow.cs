@@ -530,7 +530,51 @@ static partial class Program
         win.ReopenTask.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Wait(() => win.Projects.IsEnabled && win.ExportButton.IsEnabled && !catalogEntry.NeedsRecovery,
             "correct original restores verified edition");
+        await CheckInlineTracks(win, store, alternatePath);
         win.Close();
         Require((await engine.Open(completed)).Revision == original.Revision, "source job untouched");
+    }
+
+    private static async Task CheckInlineTracks(MainWindow win, Workspace store, string movie)
+    {
+        // A file with indistinguishable language tags. Check native stream IDs,
+        // the library and the failed-write path before doing any model work.
+        string file = Path.Combine(store.Root, "两条英文轨.mp4");
+        var home = Environment.GetEnvironmentVariable("LECTUREDUB_TEST_HOME") ?? Workspace.Home;
+        var info = new System.Diagnostics.ProcessStartInfo(Path.Combine(home, "Runtime", ".tools", "bin", "ffmpeg.exe"))
+            { UseShellExecute = false, CreateNoWindow = true };
+        foreach (string arg in new[] { "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", movie,
+            "-t", "12", "-map", "0:V:0", "-map", "0:a:0", "-map", "0:a:0", "-c", "copy",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=eng", file }) info.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(info)!;
+        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+        finally { if (!process.HasExited) process.Kill(true); }
+        Require(process.ExitCode == 0, "two-track fixture");
+        var import = win.AddFiles([file]);
+        var settings = await Panel("导入视频");
+        Controls<RadioButton>(settings).Single(b => AutomationProperties.GetName(b) == "仅导入").IsChecked = true;
+        Accept(settings);
+        await import;
+        var project = (Project)win.Projects.SelectedItem;
+        var list = Controls<ListBox>(win).SingleOrDefault(b => AutomationProperties.GetName(b) == "试听并选定讲解音轨");
+        Require(list is { IsVisible: true, SelectedIndex: 0 } && project.Input == file, "audition without reopening settings");
+        var player = CurrentPlayer(win)!;
+        Click(win.PlayButton);
+        await Wait(() => player.State == LibVLCSharp.Shared.VLCState.Playing && win.SeekBar.Value > 460, "first track plays");
+        var ids = player.AudioTrackDescription.Where(t => t.Id >= 0).Select(t => t.Id).ToArray();
+        string record = Path.Combine(store.Root, "Library", project.Id + ".json");
+        using (File.OpenRead(record))
+        {
+            list!.SelectedIndex = 1;
+            Require(list.SelectedIndex == 0 && project.Media.AudioOrdinal == 0 && project.Options.AudioTrack == 1 &&
+                player.AudioTrack == ids[0] && win.Banner.IsVisible, "track change rolls back when the library is locked");
+        }
+        var anchor = win.SeekBar.Value;
+        list.SelectedIndex = 1;
+        await Wait(() => player.State == LibVLCSharp.Shared.VLCState.Playing && player.AudioTrack == ids[1] &&
+            win.SeekBar.Value >= anchor + 360, "next track advances from the same clock");
+        var saved = Workspace.Read<Project>(record)!;
+        Require(saved.Options.AudioTrack == 2 && saved.Media.AudioOrdinal == 1 &&
+            !Directory.Exists(project.Output), "audition stores only the project choice, without generating");
     }
 }

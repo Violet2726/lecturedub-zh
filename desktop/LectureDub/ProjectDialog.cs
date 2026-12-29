@@ -28,7 +28,7 @@ internal sealed class ProjectDialog : Dialogs
             tracks = new ListBox
             {
                 MaxHeight = 128,
-                ItemsSource = media!.AudioTracks!.Select((t, i) => t.Description(i + 1)).ToArray(),
+                ItemsSource = media!.TrackLabels(),
                 ItemTemplate = (DataTemplate)FindResource("AudioItem")
             };
             AutomationProperties.SetName(tracks, "讲解音轨");
@@ -39,7 +39,7 @@ internal sealed class ProjectDialog : Dialogs
                 Background = (Brush)FindResource("Field"), CornerRadius = (CornerRadius)FindResource("PanelCorner"),
                 Padding = new Thickness(4), Child = tracks
             });
-            Add(previous == null ? "不确定哪条是讲解？选“仅导入”试听原片。首次生成前可在生成设置中改选。" :
+            Add(previous == null ? "不确定哪条是讲解？选“仅导入”，在播放器旁切换试听。" :
                 "保存设置后可试听原片。开始生成后，切换音轨需另建任务。", "Muted", 12);
         }
         else if (media is { AudioStreams: > 1 })

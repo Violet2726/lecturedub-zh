@@ -633,7 +633,17 @@ static partial class Program
         Require(widthSet > startWidth && heightSet > startHeight, "splitters accept keyboard adjustment");
         Require(Math.Abs(win.WavePanel.TranslatePoint(new Point(0, win.WavePanel.ActualHeight), win.EditorPanel).Y) <= 2,
             "wave and editor stay adjacent after a splitter adjustment");
+        win.TextTab.IsChecked = true;
+        win.Lines.Focus();
+        Press(win.Lines, Key.F6);
+        Require(win.PlayButton.IsKeyboardFocused, "F6 moves from transcript to player");
+        Press(win.PlayButton, Key.F6);
+        Require(win.Chinese.IsKeyboardFocusWithin, "F6 reaches the translation field");
+        Press(win.Chinese, Key.F6);
+        Require(win.Track.IsKeyboardFocused, "F6 reaches the waveform");
         Click(win.WaveToggle);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.WaveToggle.IsKeyboardFocused, "hiding the focused timeline keeps a visible keyboard target");
         win.Height = 520;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(!win.WavePanel.IsVisible && Fits(win.Chinese, win.Frame) && Fits(win.Screen, win.Frame),

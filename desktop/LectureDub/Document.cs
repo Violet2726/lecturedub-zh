@@ -65,6 +65,8 @@ internal sealed record MediaInfo(int Duration, int Width, int Height, string Cod
     [JsonIgnore] public string AudioSummary => (AudioStreams > 1 ? $"音轨 {AudioOrdinal + 1}/{AudioStreams} · " : "") +
         AudioTrack.Label(AudioLanguage);
 
+    public string[] TrackLabels() => AudioTracks?.Select((t, i) => t.Description(i + 1)).ToArray() ?? [];
+
     public MediaInfo SelectAudio(int? track)
     {
         if (track == null || track == AudioOrdinal + 1) return this;

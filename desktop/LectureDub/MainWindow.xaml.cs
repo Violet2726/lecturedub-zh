@@ -411,6 +411,7 @@ public partial class MainWindow : Window
         sourceLease = null;
         if (active != project) SetReading(false);
         active = project;
+        InputTracks.ItemsSource = project?.Media.AudioStreams > 1 ? project.Media.TrackLabels() : null;
         PreparePreview();
         Projects.SelectedItem = project;
         if (project != null) Projects.ScrollIntoView(project);
@@ -418,6 +419,8 @@ public partial class MainWindow : Window
         Bind(null);
         if (project == null)
         {
+            playback?.Dispose();
+            playback = null;
             Status.Text = "本地离线处理";
             return;
         }
@@ -593,9 +596,36 @@ public partial class MainWindow : Window
         if (active is not { IsBusy: false } p) return;
         var edit = new ProjectDialog([p.Input], p.Media, p.Options, File.Exists(Path.Combine(p.Output, "job.json"))) { Owner = this };
         if (edit.Present() != true || edit.Options == p.Options) return;
+        ApplyOptions(p, edit.Options);
+        await Task.CompletedTask;
+    });
+
+    private void ChooseTrack(object sender, SelectionChangedEventArgs e)
+    {
+        if (binding || busy || !InputTracks.IsVisible || active is not { State: "ready", NeedsRecovery: false } p ||
+            InputTracks.SelectedIndex < 0 || InputTracks.SelectedIndex == p.Media.AudioOrdinal) return;
+        try
+        {
+            if (File.Exists(Path.Combine(p.Output, "job.json")))
+                throw new EngineException("conflict", "任务已经开始，请重新载入后核对音轨。");
+            bool resume = playback?.Playing == true;
+            Warn(null);
+            ApplyOptions(p, p.Options with { AudioTrack = InputTracks.SelectedIndex + 1 });
+            if (resume) playback?.Play();
+            UpdateControls();
+        }
+        catch (Exception ex)
+        {
+            InputTracks.SelectedIndex = p.Media.AudioOrdinal;
+            Report(ex);
+        }
+    }
+
+    private void ApplyOptions(Project p, Options options)
+    {
         var original = (p.Options, p.State, p.Media);
-        p.Media = p.Media.SelectAudio(edit.Options.AudioTrack);
-        p.Options = edit.Options;
+        p.Media = p.Media.SelectAudio(options.AudioTrack);
+        p.Options = options;
         if (document != null) p.State = p.Edition(document);
         try { workspace.Save(p); }
         catch
@@ -606,13 +636,12 @@ public partial class MainWindow : Window
         if (p.Media.AudioOrdinal != original.Media.AudioOrdinal)
         {
             ShowPreview(false, playback?.Position ?? 0);
-            Status.Text = $"已切换到{p.Media.AudioSummary}。播放原片确认讲解声音。";
+            Status.Text = $"已选定讲解音轨    ·    {p.Media.AudioSummary}";
             return;
         }
         if (!CanHear && Dubbed.IsChecked == true) ShowPreview(false, playback?.Position ?? 0);
         Status.Text = CanHear ? "已恢复当前版本的生成设置" : "已保存生成设置，下次生成时生效";
-        await Task.CompletedTask;
-    });
+    }
 
     private void Reveal(object sender, RoutedEventArgs e)
     {
@@ -834,6 +863,8 @@ public partial class MainWindow : Window
         ViewingPane.Margin = new Thickness(0, 0, 0, folded && below == 0 ? strip : below);
         // Keep a single waveform and a single decoder. In a short window the
         // waveform uses the foot of the manuscript so the picture stays legible.
+        if (!visible && WavePanel.IsKeyboardFocusWithin)
+            (WaveToggle.IsVisible && fits ? WaveToggle : PlayButton).Focus();
         WavePanel.Visibility = ShowIf(visible);
         Grid.SetColumn(WavePanel, stacked ? 0 : 2);
         Grid.SetRowSpan(WavePanel, stacked || folded ? 3 : 1);
