@@ -128,6 +128,9 @@ def finalize_config(args):
 
     source_stat = file_identity(src)
     media = source_info(src, args.audio_track)
+    # Only the chosen stream, clocks and language affect processing. Display
+    # titles of other tracks must not invalidate a verified video.
+    media.pop("audio_tracks", None)
     # The fitted timeline is mono PCM16. RIFF's 32-bit chunk length also
     # includes the 36 bytes after its size field and before the first sample.
     if args.stop_after in (None, "align") and media["duration"] * (SR // 1000) * 2 + 36 >= 2**32:

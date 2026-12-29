@@ -839,6 +839,7 @@ class MediaIntegrity(unittest.TestCase):
                     )
                 )
                 selected = Job(cfg)
+                self.assertNotIn("audio_tracks", selected.info)
                 self.assertEqual(selected.info["audio_ordinal"], 1)
                 self.assertEqual(selected.info["audio_language"], tags[1])
                 self.assertEqual(selected.info["audio"], 2)
