@@ -159,7 +159,9 @@ def published_report(job: Job):
         raise DubError("当前版本未生成可交付成片。", kind="conflict")
     report = manifest(job)
     if job.cfg.get("keep_original") and not job.info.get("audio_language"):
-        raise DubError("当前版本未记录原声音轨的语言，原成片已保留。请重新生成后再导出。", kind="media")
+        raise DubError(
+            "当前版本未记录原声音轨的语言，原成片已保留。请重新生成后再导出。", kind="media"
+        )
     files = report["files"]
     if "layout_sha256" in report:
         rules = folder / "subtitle-layout.json"
