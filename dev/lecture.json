@@ -1,0 +1,99 @@
+[
+  {
+    "id": "order",
+    "source": "Subtract the smaller value from the larger one. Do not round either value before subtracting.",
+    "question": "相减前要先做什么舍入？谁是被减数？",
+    "answer": "相减前两数都不舍入。用大数减小数。"
+  },
+  {
+    "id": "modality",
+    "source": "A square matrix can be singular. Having as many rows as columns does not guarantee an inverse.",
+    "question": "矩阵的行数和列数相等，是否就有逆矩阵？",
+    "answer": "不一定。方阵也可能奇异，不能把可能性说成必然。"
+  },
+  {
+    "id": "boundary",
+    "source": "For x ≤ 2, return zero. Otherwise, return x minus two.",
+    "speech": "For x less than or equal to two, return zero. Otherwise, return x minus two.",
+    "question": "边界二属于哪个分支？另一分支返回什么？",
+    "answer": "二在第一个分支，返回零。大于二时返回 x 减二。"
+  },
+  {
+    "id": "units",
+    "source": "The sample rate goes from 8 kHz to 16 kHz. The recording is still ten seconds long.",
+    "speech": "The sample rate goes from eight kilohertz to sixteen kilohertz. The recording is still ten seconds long.",
+    "question": "什么量翻倍，什么量不变？",
+    "answer": "采样率从八千赫兹变为十六千赫兹，时长仍是十秒。"
+  },
+  {
+    "id": "conditioning",
+    "source": "P(A | B) and P(B | A) need not be equal.",
+    "speech": "The probability of A given B and the probability of B given A need not be equal.",
+    "question": "交换已知事件与待求事件，概率一定相等吗？",
+    "answer": "不一定相等。两个条件概率的方向相反，也可能取到相同的值。"
+  },
+  {
+    "id": "configuration",
+    "source": "Open settings.json, set the timeout to 250 ms, and leave the port number unchanged.",
+    "speech": "Open settings dot jay son, set the timeout to two hundred fifty milliseconds, and leave the port number unchanged.",
+    "question": "要改哪个文件的哪一项？哪一项不能改？",
+    "answer": "在 settings.json 里把超时设为二百五十毫秒，保留端口号。"
+  },
+  {
+    "id": "mutation",
+    "source": "This function returns a new list. It never sorts the input list in place.",
+    "question": "调用后得到什么？原列表会原地排序吗？",
+    "answer": "返回新列表，不会原地排序输入列表。"
+  },
+  {
+    "id": "uncertainty",
+    "source": "On average, the estimate improves. But adding one more observation can still make it worse.",
+    "question": "多观测一次，估计一定更准确吗？",
+    "answer": "平均而言有改善，个别情形可能变差。"
+  },
+  {
+    "id": "percentage",
+    "source": "A rate of 0.25% means one case in four hundred, not one in four.",
+    "speech": "A rate of zero point two five percent means one case in four hundred, not one in four.",
+    "question": "百分之零点二五是多少分之一？",
+    "answer": "四百分之一，明确排除四分之一。"
+  },
+  {
+    "id": "scope",
+    "source": "In −(x²), the negative sign applies to the entire square. At x = 3 the result is −9.",
+    "speech": "In negative x squared, the negative sign applies to the entire square. At x equals three the result is negative nine.",
+    "question": "先平方还是先取负？代入三是多少？",
+    "answer": "先平方后取负，结果是负九。"
+  },
+  {
+    "id": "physics",
+    "source": "The object is moving to the left. Zero acceleration means that its velocity stays the same.",
+    "question": "加速度为零时，物体会不会停下来？",
+    "answer": "它保持原速度向左运动，不能把加速度为零说成速度为零。"
+  },
+  {
+    "id": "flag",
+    "source": "Pass --seed 42 only for repeatable examples. Omit it when collecting new samples.",
+    "speech": "Pass dash dash seed forty two only for repeatable examples. Omit it when collecting new samples.",
+    "question": "怎样复现实例？采集新样本时要不要带同一选项？",
+    "answer": "可复现实例传入 --seed 42，收集新样本时省略它。"
+  },
+  {
+    "id": "chart",
+    "source": "The blue line represents the median. The shaded band covers the middle half of the observations.",
+    "question": "蓝线和阴影带分别表示什么？",
+    "answer": "蓝线是中位数，阴影带是居中的一半观测值。"
+  },
+  {
+    "id": "scaling",
+    "source": "Doubling the radius multiplies the area by four, while the circumference only doubles.",
+    "question": "半径翻倍后，面积和周长各变为多少倍？",
+    "answer": "面积四倍，周长两倍。"
+  },
+  {
+    "id": "missing",
+    "source": "A missing reading is not a measurement of zero. Leave that cell empty.",
+    "question": "尚无读数时，表格中该填什么？",
+    "answer": "留空，不能填零。"
+  }
+]
