@@ -621,6 +621,15 @@ def verbal_spans(text):
         return _NUMBER.get(w, "") if ordinal or w in CARDINAL else ""
 
     def atom(i, *, powered=False):
+        if words[i] == "(":
+            # A complete written group can be the operand of a verbal
+            # power. Do not give just the last term to the exponent.
+            parser = _Expression(tokens, i)
+            try:
+                parser.atom(0)
+            except ValueError:
+                return "", i + 1
+            return text[tokens[i].start() : tokens[parser.pos - 1].end()], parser.pos
         base = symbol(i)
         end = i + 1
         if base and low[end] == "sub" and (index := symbol(end + 1) or integer(end + 1)):
@@ -643,6 +652,9 @@ def verbal_spans(text):
             end = parser.pos
             base = text[tokens[i].start() : tokens[end - 1].end()]
         return base or integer(i), end
+
+    def group(operand):
+        return operand if operand.startswith("(") and operand.endswith(")") else f"({operand})"
 
     def power(pos, base, start):
         j = pos + (low[pos] == "raised")
@@ -711,7 +723,7 @@ def verbal_spans(text):
                 return uncertain(start, j + 1)
         if signed:
             exp = "-" + exp
-        return (base + "^" + (exp if exp.isdigit() else "(" + exp + ")"), j)
+        return (base + "^" + (exp if exp.isdigit() else group(exp)), j)
 
     def uncertain(start, end):
         end = min(end, len(tokens))
@@ -775,7 +787,7 @@ def verbal_spans(text):
             if arg:
                 if compound(end) or low[end] == "times":
                     return uncertain(i, end + 1)
-                return "log_" + base + "(" + arg + ")", end
+                return "log_" + base + group(arg), end
         order = i + 1 if low[i : i + 2] == ["big", "o"] else i
         if (words[order] == "O" or order > i) and low[order + 1] == "of":
             arg, end = atom(order + 2, powered=True)
@@ -785,7 +797,7 @@ def verbal_spans(text):
             if arg and (compound(end) or low[end] in ("log", "times")):
                 return uncertain(i, end + 1)
             if arg:
-                return "O(" + arg + ")", end
+                return "O" + group(arg), end
         if low[i + 1] == "of" and (
             low[i] in ("f", "g", "h", "p")
             or tokens[i].lastgroup == "indexed"
@@ -801,11 +813,17 @@ def verbal_spans(text):
                         return uncertain(i, end + 1)
                     return "P(" + arg + "|" + given + ")", end
             if arg and low[i] != "p":
-                return low[i] + "(" + arg + ")", end
+                return low[i] + group(arg), end
         negative = low[i] == "negative"
         base, j = atom(i + 1 if negative else i)
         if not base:
             return None
+        if (
+            i
+            and words[i - 1] == "/"
+            and (low[j] in _POWERS or low[j] == "raised" or low[j : j + 2] == ["to", "the"])
+        ):
+            return uncertain(max(0, i - 2), j + 1)
         if low[i + 1] == "sub" and (compound(j) or low[j] == "times"):
             return uncertain(i, j + 1)
         if low[j] in _POWERS:

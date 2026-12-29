@@ -24,10 +24,10 @@ from .notation import (
     verbal_math,
     arithmetic,
 )
-from .semantics import audit
+from .semantics import HALF, _CN, audit, half_count
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v14"
+VERSION = "hy-mt3-03e24699-q8-utterance-v15"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -44,7 +44,7 @@ _DENOMINATORS = {
     "halve": 2,
 }
 _FRACTION_WORDS = re.compile(
-    r"\b(a|\d{1,4}|" + "|".join(_CARDINAL[1:]) + r")[ -](" + "|".join(_DENOMINATORS) + r")(s?)\b",
+    r"\b(an?|\d{1,4}|" + "|".join(_CARDINAL[1:]) + r")[ -](" + "|".join(_DENOMINATORS) + r")(s?)\b",
     re.I,
 )
 _FRACTION = re.compile(r"(?<![A-Za-z0-9./])(\d{1,4})\s*/\s*(\d{1,4})(?![/\d]|\.\d)")
@@ -56,14 +56,18 @@ def _fraction_word(m):
         for s in technical_spans(m.string)
     ):
         return m[0]
-    top = (
-        1 if m[1].lower() == "a" else int(m[1]) if m[1].isdigit() else _CARDINAL.index(m[1].lower())
-    )
+    count = m[1].lower()
+    if count in ("a", "an"):
+        top = 1
+    else:
+        top = int(count) if count.isdigit() else _CARDINAL.index(count)
     # In "a fifth root", "third-party" and "a fourth example" the
     # ordinal modifies a noun. Converting these to fractions changes the math.
     tail = m.string[m.end() :]
+    powered = re.match(r"\s+(?:squared|cubed|(?:raised\s+)?to\s+the)\b", tail, re.I)
     if (
         top == 1
+        and not powered
         and re.match(r"[- ]+[a-z]", tail, re.I)
         and not re.match(
             r"\s+(?:of|is|are|equals?|plus|minus|times|divided|as|and|or|in|by|to|from|greater|less)\b",
@@ -74,7 +78,8 @@ def _fraction_word(m):
         return m[0]
     if bool(m[3]) != (top != 1):
         return m[0]
-    return f"{top}/{_DENOMINATORS[m[2].lower()]}"
+    fraction = f"{top}/{_DENOMINATORS[m[2].lower()]}"
+    return f"({fraction})" if powered else fraction
 
 
 def _fraction_hints(source):
@@ -84,17 +89,6 @@ def _fraction_hints(source):
         if span.kind == "formula"
         for m in _FRACTION.finditer(span.text)
     }
-
-
-def _science_notes(en, zh, evidence):
-    notes = []
-    tight = re.sub(r"\s+", "", zh)
-    for token, words in _fraction_hints(en).items():
-        if token not in tight and words not in tight and not (token == "1/2" and "一半" in tight):
-            notes.append("分子分母需核对")
-            break
-    notes.extend(item["message"] for item in evidence)
-    return notes
 
 
 def _powers(source):
@@ -113,7 +107,8 @@ def _render_math(source, text):
 
         def render_fractions(part):
             for token, words in hints.items():
-                part = part.replace(words, token)
+                # Do not turn the suffix of 十四分之三 into 3/4.
+                part = re.sub(rf"(?<![{_CN}点]){words}(?![{_CN}点])", token, part)
             return part
 
         text = prose(text, render_fractions)
@@ -281,8 +276,16 @@ def units(text):
 
 
 def warnings(en, zh, *, evidence=None):
-    issues = _science_notes(en, zh, audit(_source_text(en), zh) if evidence is None else evidence)
+    if evidence is None:
+        evidence = audit(_source_text(en), zh)
+    issues = [item["message"] for item in evidence]
     numeric_text = _render_math(en, zh)
+    quantities = {f"{m[1]}/{m[2]}" for m in _FRACTION.finditer(without_code(numeric_text))}
+    if any(
+        token not in quantities and not (token == "1/2" and half_count(zh))
+        for token in _fraction_hints(en)
+    ):
+        issues.append("分子分母需核对")
     for token, words in _powers(en).items():
         numeric_text = numeric_text.replace(token, words)
     canonical = re.sub(
@@ -600,7 +603,7 @@ def _choose(model, src, plans):
     return min(eligible, key=cost)
 
 
-def _infer(model, src, terms, grouped, target_time, *, pace=5.7):
+def _infer(model, src, terms, grouped, target_time, *, pace=5.7, context=()):
     seconds = max(0.5, target_time)
     if literal := _literal(src, terms):
         return _Line(
@@ -620,11 +623,16 @@ def _infer(model, src, terms, grouped, target_time, *, pace=5.7):
         elif last and last.gap > 1.25:
             style = 2
         body, saved = _masked(source) if last and last.faults[1] else (source, [])
+        if last and "分子分母需核对" in last.notes:
+            body = prose(body, lambda part: HALF.sub("1/2", part))
+            style = 2
         if saved:
             prompt = (
                 "把以下英文讲解译成自然的简体中文。原样保留所有 <x数字/> 标签及其顺序，不得增加或省略标签。"
                 "只输出译文。\n\n" + body
             )
+        elif context and body != source:
+            prompt = _conditioned(body, terms, context)
         else:
             prompt = _prompt(body, terms, style, max(7, round(seconds * pace)))
         text = compact(
@@ -689,16 +697,18 @@ def _parse_group(text, count):
     return [compact(prose(v, html.unescape)) for _, v in items]
 
 
+def _conditioned(source, terms, context):
+    history = " ".join(_source_text(c.text) for c in context)
+    return _prefix(terms) + CONTEXT_PROMPT.format(history=history, source=source)
+
+
 def _group_candidate(model, cues, terms=None, *, context=()):
     import html
 
     if context:
         # Previous clauses condition the current translation only. Generating
         # their translations again wastes decoding and can move content.
-        history = " ".join(_source_text(c.text) for c in context)
-        prompt = _prefix(terms) + CONTEXT_PROMPT.format(
-            history=history, source=_source_text(cues[0].text)
-        )
+        prompt = _conditioned(_source_text(cues[0].text), terms, context)
         output = compact(model.generate(prompt, 400))
         return [output] if output else None
     body = "\n".join(
@@ -831,7 +841,7 @@ def _translate_group(model, cues, terms, context, pace):
     # structurally sound. A sparse or fast slot alone is not a reason.
     if all(any(line.needs_repair for line in plan) for plan in plans):
         fallback = tuple(
-            _infer(model, cue.text, hints, suggestion, budget, pace=pace)
+            _infer(model, cue.text, hints, suggestion, budget, pace=pace, context=context)
             for cue, hints, budget in zip(cues, terms, slots, strict=True)
         )
         if fallback not in plans:

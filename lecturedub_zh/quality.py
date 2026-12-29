@@ -7,7 +7,8 @@ import math
 import time
 from .reference import median_pitch
 from .language import spoken
-from .notation import number
+from .notation import UNITS, _DIGITS, number
+from .semantics import math_key
 
 from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, read, write
 from . import speech_backend as speech
@@ -18,30 +19,54 @@ PROMPT = "以下是简体中文讲解。"
 PADDING = (2560, 3200)
 SHORT_FRAMES = 1600
 
+# The last 千 can belong to a number or to its unit (16 kHz / 16000 Hz).
+# Count it in the amount, then compare the ordered unit names independently.
+_MEASURES = sorted(
+    {u.removeprefix("千") for u in UNITS.values() if not u.isascii()}, key=len, reverse=True
+)
+_MEASURE = re.compile(rf"(?<=[{_DIGITS}十百千万亿])(?:{'|'.join(_MEASURES)})")
+
 
 def _normal(text):
     return (
-        re.sub(r"(?<![A-Za-z0-9.])\d+(?:\.\d+)?(?![A-Za-z0-9]|\.\d)", lambda m: number(m[0]), text)
+        re.sub(r"\d+(?:\.\d+)?", lambda m: number(m[0]), text)
         .replace("两", "二")
         .replace("〇", "零")
     )
 
 
 def _operators(value):
-    value = re.sub(r"\s+", "", value)
-    value = re.sub("([大小]于)或等于", r"\1等于", value)
+    value = re.sub("([大小]于)或等于", r"\1等于", math_key(value))
+    operand = r"[零一二三四五六七八九十百千万亿a-zA-Z]"
+    value = re.sub(rf"(?<={operand})乘(?={operand})", "乘以", value)
     value = value.replace("二次方", "平方").replace("三次方", "立方")
     return re.findall(
-        r"不等于|[大小]于等于|[大小]于|等于|乘以|除以|分之|平方|立方|"
-        r"负(?=[零一二三四五六七八九十百千万亿a-zA-Z])|"
-        r"(?<=[零一二三四五六七八九十a-zA-Z])[加减](?=[零一二三四五六七八九十a-zA-Z])",
+        r"不等于|[大小]于等于|[大小]于|等于|乘以|除以|分之|平方根|根号|平方|立方|"
+        rf"负(?={operand})|(?<={operand})[加减](?={operand})",
         value,
     )
 
 
-def _critical(text, transcript):
+def _quantities(s):
+    # Speech groups SI units by thousands, written Han numbers by ten
+    # thousands. Only expand a coefficient that round-trips exactly.
+    def metric(m):
+        value = digit = 0
+        for c in m[1]:
+            if c in "百十":
+                value += (digit or 1) * (100 if c == "百" else 10)
+                digit = 0
+            else:
+                digit = _DIGITS.index(c)
+        value += digit
+        return _normal(str(value * 1000)) if _normal(str(value)) == m[1] else m[0]
+
+    s = re.sub(rf"(?<![{_DIGITS}十百千万亿点])([{_DIGITS}十百]{{1,5}})千(?=赫兹|克|米)", metric, s)
+    return re.findall(rf"[{_DIGITS}十百千万亿]+(?:点[{_DIGITS}]+)?", s)
+
+
+def _critical(a, b, edits):
     """One short substitution can reverse a result even with a small edit rate."""
-    a, b = (_normal(s) for s in (text, transcript))
     flags = []
     negation = r"不|没|未|无需|并非|而非|禁止|不能|别把|勿"
     if len(re.findall(negation, a)) != len(re.findall(negation, b)):
@@ -53,15 +78,15 @@ def _critical(text, transcript):
     if identifiers(a) != identifiers(b) and re.search("[A-Za-z]", a):
         flags.append("回听英文或变量有差异")
 
-    def quantities(s):
-        return re.findall(r"[零一二三四五六七八九十百千万亿]+(?:点[零一二三四五六七八九]+)?", s)
-
-    left, right = quantities(a), quantities(b)
+    left, right = _quantities(a), _quantities(b)
     if left != right and (
         any(x != "一" for x in left + right) or re.search(r"(?:等于|大于|小于|分之|负)一", a + b)
     ):
         flags.append("回听数字有差异")
 
+    # A homophonic ASR spelling provides no evidence of a different unit.
+    if edits and _MEASURE.findall(a.replace(" ", "")) != _MEASURE.findall(b.replace(" ", "")):
+        flags.append("回听单位有差异")
     if _operators(a) != _operators(b):
         flags.append("回听数学运算有差异")
     return flags
@@ -72,15 +97,14 @@ def _tokens(text):
 
     # Compare Mandarin pronunciation, ignoring punctuation, tones, homophones
     # and spaces in English identifiers. The score is a diagnostic, not WER.
-    text = _normal(text).lower()
-    pieces = re.findall(r"[\u3400-\u9fff]+|[a-z]+|[0-9]+", text)
-    numbers = str.maketrans("0123456789", "零一二三四五六七八九")
+    text = text.lower()
+    pieces = re.findall(r"[\u3400-\u9fff]+|[a-z]+", text)
     seq = []
     for value in pieces:
-        if value.isascii() and value.isalpha():
+        if value.isascii():
             seq.extend("@" + c for c in value)
         else:
-            seq.extend(lazy_pinyin(value.translate(numbers)))
+            seq.extend(lazy_pinyin(value))
     return seq
 
 
@@ -89,13 +113,15 @@ def compare(text, transcript):
 
     # The recognizer may return the written form of a formula or a filename.
     # Keep the unmodified response for review and normalize only for scoring.
-    heard = re.sub(r"大\s*[欧噢哦]\s*(?=[A-Za-z])", "大 O ", transcript)
+    heard = re.sub(r"(?<=[a-zA-Z])(?=\d+\.\d)", " ", transcript)
+    heard = re.sub(r"大\s*[欧噢哦]\s*(?=[A-Za-z])", "大 O ", heard)
     heard = re.sub(r"(?i)python(?=[a-z]+\.py)", "python ", heard)
     heard = spoken(re.sub("(?i)pytorch", "PyTorch", heard))
-    ref, hyp = _tokens(text), _tokens(heard)
+    a, b = _normal(text), _normal(heard)
+    ref, hyp = _tokens(a), _tokens(b)
     edits = Levenshtein.distance(ref, hyp)
     error = edits / max(1, len(ref))
-    critical = _critical(text, heard)
+    critical = _critical(a, b, edits)
     if "的幂" in text and not re.search("幂|次方", transcript):
         critical.append("回听未确认幂运算的读音")
     if any(sign in transcript and sign not in text for sign in ("µ", "μ")):
@@ -217,6 +243,10 @@ def _short_transcripts(recognizer, waves):
     return texts
 
 
+def _symbolic(script):
+    return bool(_operators(_normal(script)) or re.search("的幂|次方|下标|为底", script))
+
+
 def _listen_batch(recognizer, batch, stats, *, allow_short=True):
     waves = [_wave(take) for take, _ in batch]
     candidates = [None] * len(batch)
@@ -227,8 +257,7 @@ def _listen_batch(recognizer, batch, stats, *, allow_short=True):
         for i, (audio, (_, script)) in enumerate(zip(waves, batch, strict=True))
         if allow_short
         and 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING)
-        and not _operators(_normal(script))
-        and not re.search("的幂|次方|下标|为底|根号", script)
+        and not _symbolic(script)
     ]
     # A lone miss (after an edit or interruption) follows the same route as
     # the identical recording in a full batch. Batch size is not a cache key.
@@ -250,7 +279,12 @@ def _listen_batch(recognizer, batch, stats, *, allow_short=True):
 def _saved(folder, key):
     entry = read(folder / (key + ".json"), {})
     data = entry.get("result")
-    if isinstance(data, dict) and entry.get("digest") == digest(key, data):
+    if (
+        isinstance(data, dict)
+        and isinstance(data.get("transcript"), str)
+        and "pitch_hz" in data
+        and entry.get("digest") == digest(key, data)
+    ):
         return data
     return None
 
@@ -266,20 +300,26 @@ def _assess(job, rows, stats=None):
         info = metadata(job, item)
         if not info:
             raise DubError(f"第 {item['index']} 句录音与朗读稿不符，请重新生成。", kind="cache")
-        key = digest(VERSION, info["audio"], item["spoken"], device)
+        # A stricter decoding route cannot consume a fast-window result.
+        cuda = "cuda-full" if _symbolic(item["spoken"]) else "cuda"
+        key = digest(VERSION, info["audio"], item["spoken"], cuda if device == "cuda" else device)
         links.append((key, info))
         if key in results or key in pending:
             continue
         result = _saved(folder, key)
         if result is None and job.cfg.get("speech_device") == "auto":
-            other = "cpu" if device == "cuda" else "cuda"
+            other = "cpu" if device == "cuda" else cuda
             result = _saved(folder, digest(VERSION, info["audio"], item["spoken"], other))
         if result is None:
             # Model loading or an earlier batch can leave minutes between
             # cache lookup and decoding. Carry the expected bytes to the reader.
             pending[key] = ((wav(job, item), info["audio"]), item["spoken"])
         else:
-            results[key] = result
+            # Cache the recognizer evidence, not the scoring policy. Rule
+            # changes must take effect without loading Whisper again.
+            results[key] = dict(
+                compare(item["spoken"], result["transcript"]), pitch_hz=result["pitch_hz"]
+            )
     if pending:
         width = min(len(pending), _batch_size())
         stats["batch_size"] = width
@@ -294,7 +334,8 @@ def _assess(job, rows, stats=None):
             heard = _listen_batch(recognizer, batch, stats, allow_short=device == "cuda")
             for j, (key, result) in enumerate(zip(ids, heard, strict=True), 1):
                 results[key] = result
-                write(folder / (key + ".json"), dict(result=result, digest=digest(key, result)))
+                evidence = {k: result[k] for k in ("transcript", "pitch_hz")}
+                write(folder / (key + ".json"), dict(result=evidence, digest=digest(key, evidence)))
                 progress("回听", i + j, len(keys))
         stats["listen_seconds"] = round(time.monotonic() - start, 3)
 

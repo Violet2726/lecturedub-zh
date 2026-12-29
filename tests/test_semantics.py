@@ -40,6 +40,81 @@ class SemanticChecks(unittest.TestCase):
             result, _ = _load(cues, {}, Path(tmp))
         self.assertEqual(result[0].text, "P(A|B) = P(A∩B)/P(B)。")
 
+    def test_unit_checks_require_matching_quantities_not_partial_strings(self):
+        for en, good, bad in (
+            ("Allow 3 ms and 13 ms.", "允许三毫秒和十三毫秒。", "允许三秒和十三毫秒。"),
+            ("Store 8 GB in 28 GB.", "在 28 GB 中存 8 GB。", "在 28 GB 中存 8 MB。"),
+            ("Keep 1% and 11%.", "保留 11% 和 1%。", "保留 11% 和 1。"),
+            ("Use 2%.", "用百分之二。", "用百分之二十。"),
+            ("Wait 5 seconds.", "等 5 秒。", "等 0.5 秒。"),
+            ("Every 5 seconds.", "每 5 秒一次。", "每 15 秒一次。"),
+            ("Set -0.25%.", "设为负百分之零点二五。", "设为百分之零点二五。"),
+            ("Keep it at 20°C.", "保持在二十摄氏度。", "保持在负二十摄氏度。"),
+            ("Record for 50 ms.", "记录 50 ms。", "记录 50 msecX。"),
+            ("Read -4.5 dB.", "读出负四点五分贝。", "读出四点五分贝。"),
+        ):
+            with self.subTest(source=en):
+                self.assertNotIn("unit", {r["code"] for r in audit(en, good)})
+                self.assertIn("unit", {r["code"] for r in audit(en, bad)})
+
+    def test_spoken_fraction_stays_one_operand_when_raised_to_a_power(self):
+        from lecturedub_zh.language import spoken
+
+        for spoken_source, notation in [
+            ("two thirds squared.", "(2/3)^2."),
+            ("Three-halves cubed.", "(3/2)^3."),
+            ("1 half raised to the power k.", "(1/2)^(k)."),
+            ("Two fifths to the power of four.", "(2/5)^4."),
+            ("(x + 1) squared.", "(x + 1)^2."),
+            ("f of (x+1).", "f(x+1)."),
+            ("O of (n+1).", "O(n+1)."),
+            ("x to the power (m + 1).", "x^(m + 1)."),
+            ("x to the power of two thirds.", "x^(2/3)."),
+            ("an eighth of the data.", "1/8 of the data."),
+        ]:
+            with self.subTest(source=spoken_source):
+                self.assertEqual(_source_text(spoken_source), notation)
+        self.assertNotEqual(spoken(_source_text("two thirds squared.")), spoken("2/3^2."))
+        self.assertIn("三分之二", spoken(_source_text("two thirds squared.")))
+        for literal in (
+            "a half-hour walk",
+            "an eighth layer",
+            "a third party",
+            "two-thirds.py",
+            "x/2 squared",
+            "three divided by two squared",
+            "2/3^2",
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(_source_text(literal), literal)
+
+    def test_quantitative_content_survives_prose_and_technical_boundaries(self):
+        for en, good, bad in (
+            (
+                "The band covers the middle half of the observations.",
+                "带内是中间一半的观测值。",
+                "带内是中间部分的观测值。",
+            ),
+            ("Keep half the radius.", "保留半径的 50%。", "保留半径。"),
+            ("Half of the samples.", "样本的二分之一。", "样本的三分之一。"),
+            (
+                "Half the signal is positive and half of it is zero.",
+                "信号一半为正，另一半为零。",
+                "信号一半为正，1.5 处为零。",
+            ),
+            ("We need 1/2.", "需要 1/2。", "需要 1/20。"),
+            ("Take 3/4.", "取四分之三。", "取十四分之三。"),
+            ("Take 3/4.", "取 3/4。", "取四分之三十。"),
+        ):
+            with self.subTest(source=en):
+                self.assertNotIn("分子分母需核对", warnings(en, good))
+                self.assertIn("分子分母需核对", warnings(en, bad))
+        for src, zh in (
+            ("The half-life.", "半衰期。"),
+            ("Set `half of 1/2`.", "设为 `half of 1/2`。"),
+        ):
+            self.assertNotIn("分子分母需核对", warnings(src, zh))
+
     def test_function_arguments_and_ambiguous_power_scope(self):
         source = _source_text("Consider f of x times g of y.")
         self.assertEqual(source, "Consider f(x) times g(y).")

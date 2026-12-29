@@ -150,14 +150,40 @@ class Science(unittest.TestCase):
             ("系数为负一", "系数为一"),
             ("x 加一", "x 减一"),
             ("y 的平方", "y 的立方"),
+            ("取根号二", "取二"),
+            ("取三的平方根", "取三的平方"),
         ):
             prefix = "完成这些计算以后我们就可以知道，在这个具体的例子里，"
             result = compare(prefix + expected, prefix + heard)
             self.assertLess(result["error"], 0.095)
             self.assertTrue(result["suspect"])
             self.assertIn("回听数学运算有差异", result["critical"])
+        self.assertIn("回听数学运算有差异", compare("取二的平方根", "取二")["critical"])
         self.assertFalse(compare("x 小于等于三", "x <= 3")["critical"])
         self.assertFalse(compare("复数域", "负数域")["critical"])
+
+    def test_transcribed_equivalents_retain_numeric_and_operator_contrasts(self):
+        prefix = "现在我们按照这个公式进行计算，并保留完整的结果，"
+        for left, same, changed in [
+            ("x 减去二。", "x-2。", "x+2。"),
+            ("五乘五。", "5×5。", "5÷5。"),
+            ("x 加上 y。", "x+y。", "x-y。"),
+            ("标识符 seed 四十二。", "标识符seed42。", "标识符seed24。"),
+            ("版本 WAN 二点一。", "版本WAN2.1。", "版本WAN2.3。"),
+            ("采样率为十六千赫兹。", "采样率为16000Hz。", "采样率为1600Hz。"),
+        ]:
+            with self.subTest(expected=left):
+                good = compare(prefix + left, prefix + same)
+                self.assertEqual(good["transcript"], prefix + same)
+                self.assertEqual(good["critical"], [])
+                self.assertTrue(compare(prefix + left, prefix + changed)["critical"])
+        self.assertIn("回听数字有差异", compare("当 x 等于三时", "当x等于30")["critical"])
+        self.assertIn("回听数字有差异", compare("版本 A 零四二", "版本A42")["critical"])
+        self.assertIn("回听数学运算有差异", compare("四除以二", "四除二")["critical"])
+        for changed in ("250秒", "250微秒", "250毫升"):
+            self.assertTrue(compare(prefix + "二百五十毫秒", prefix + changed)["suspect"])
+        self.assertFalse(compare(prefix + "二百五十毫秒", prefix + "250ms")["suspect"])
+        self.assertFalse(compare("一吉字节", "一级字节")["suspect"])
 
     def test_math_symbol_even_when_edit_rate_is_low(self):
         expected = "写成自然常数 e 的幂，指数是二乘以派乘以 i 除以五。"

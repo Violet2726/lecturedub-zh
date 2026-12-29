@@ -172,7 +172,7 @@ class SemanticReuse(unittest.TestCase):
             prompt = "|".join(x.text for x in [*context, *cues]) + "".join(terms.values())
             return [f"组合{prompt}第{i + 1}条" for i in range(len(cues))]
 
-        def single(model, text, terms, group, seconds, *, pace):
+        def single(model, text, terms, group, seconds, *, pace, context):
             result = (group or text + "译文") + f"时长{seconds}秒。"
             return _Line(result, [], (0, 0, 0), seconds, seconds)
 
@@ -412,6 +412,28 @@ class SourceScoring(unittest.TestCase):
         self.assertTrue(body.startswith("【背景信息】\nRun the algorithm."))
         self.assertIn("【待翻译文本】\nIt still works.", body)
         self.assertNotIn("<s1>", body)
+
+    def test_repair_never_rewrites_fraction_words_inside_code(self):
+        model = MagicMock()
+        src = "Print `half of x` next to 1/2."
+        model.generate.side_effect = ["打印 `half of x`。", "在 1/2 旁边打印 `half of x`。"]
+        _infer(model, src, {}, None, 3)
+        self.assertNotIn("`1/2 of x`", model.generate.call_args.args[0])
+
+    def test_quantity_repair_keeps_the_context_that_disambiguates_the_subject(self):
+        from lecturedub_zh.translate import _translate_group
+
+        model = MagicMock()
+        model.generate.side_effect = ["下一位指示选区。", "下一比特指示区间的左半部分。"]
+        previous = [Cue(0, 2100, "Each bit selects a smaller interval.")]
+        pending = [Cue(2200, 4800, "The next bit selects the left half of the interval.")]
+        result = _translate_group(model, pending, [{}], previous, 5.7)
+        self.assertEqual(result, ("下一比特指示区间的左半部分。",))
+        self.assertEqual(model.generate.call_count, 2)
+        first, second = (call.args[0] for call in model.generate.call_args_list)
+        self.assertIn("half of the interval", first)
+        self.assertIn(previous[0].text, second)
+        self.assertIn("1/2 of the interval", second)
 
     def test_repair_compares_complete_hypotheses_after_word_reordering(self):
         from unittest.mock import patch

@@ -327,6 +327,30 @@ class BatchAssessment(unittest.TestCase):
         self.assertEqual(full.call_count, len(rows))
         self.assertEqual(stats["full_window"], len(rows))
 
+    def test_full_window_requirement_cannot_reuse_a_short_pass(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="none", output=tmp, run=tmp, media=dict(duration=4000)))
+            row = dict(index=1, spoken="取二的平方根。", key="asset")
+            info = dict(audio={"sha256": "a", "bytes": 122}, limit=False, ms=3000)
+            with (
+                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality.speech, "device", return_value="cuda"),
+                patch.object(quality.speech, "model", return_value=object()),
+                patch.object(quality, "_batch_size", return_value=1),
+                patch.object(quality, "_wave", return_value=np.zeros(48000, dtype="float32")),
+                patch.object(quality, "_short_transcripts", return_value=["取二的平方根"]) as short,
+                patch.object(quality, "transcribe", return_value="取二") as full,
+            ):
+                with patch.object(quality, "_operators", return_value=[]):
+                    self.assertEqual(quality._assess(job, [row]), 1)
+                self.assertEqual(quality._assess(job, [row]), 1)
+                self.assertEqual(quality._assess(job, [row]), 0)
+                short.assert_called_once()
+                full.assert_called_once()
+                self.assertTrue(row["qc"]["suspect"])
+
     def test_one_asset_one_check_and_bad_json_repaired(self):
         from pathlib import Path
         from lecturedub_zh.common import read, write
@@ -348,6 +372,12 @@ class BatchAssessment(unittest.TestCase):
                 self.assertEqual(quality._assess(job, rows), 0)
                 listen.assert_called_once()
                 self.assertEqual(rows[0]["qc"], rows[1]["qc"])
+                # Stored transcriptions remain useful after a scoring change.
+                # The current rules must run on a hit, once per distinct audio.
+                with patch.object(quality, "compare", wraps=quality.compare) as score:
+                    self.assertEqual(quality._assess(job, rows), 0)
+                    score.assert_called_once_with("测试。", "测试")
+                    listen.assert_called_once()
                 path = next((Path(tmp) / ".cache/listen").glob("*.json"))
                 data = read(path)
                 data["result"]["edits"] = 19

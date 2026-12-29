@@ -15,6 +15,7 @@ from .notation import (
     number,
     technical_spans,
     verbal_math,
+    without_code,
 )
 
 
@@ -120,6 +121,18 @@ _ZH_FROM_TO = re.compile(
 )
 
 
+HALF = re.compile(r"(?<![-.\w])half(?=\s+(?:of|the)\b)", re.I)
+
+
+def half_count(text):
+    return len(
+        re.findall(
+            rf"半(?!径)|一分为二|五成|(?<![\d.])(?:50%|0\.5|1/2)(?!\d)|(?<![{_CN}])二分之一(?![{_CN}])",
+            _tight(without_code(text)),
+        )
+    )
+
+
 def _value(s):
     if not s:
         return ""
@@ -156,7 +169,7 @@ def _tight(text):
 _ROOT = re.compile(rf"([{_CN}]+|[a-zA-Z]|{'|'.join(_GREEK.values())})的平方根")
 
 
-def _math_key(text):
+def math_key(text):
     """Compare rendered operator/operand sequences rather than character prefixes."""
     text = _tight(text).replace("的二次方", "的平方").replace("的三次方", "的立方")
     text = text.replace("减去", "减").replace("加上", "加").replace("圆周率", "派")
@@ -237,8 +250,11 @@ def audit(source, target):
     en = _without_literals(source, src)
     zh = _without_literals(target, dst)
     compact = _tight(zh)
-    target_readings = {_math_key(span.reading) for span in dst}
-    target_math = _math_key(formulas(zh)) if any(s.kind == "formula" for s in src) else ""
+    shares = HALF.findall(en)
+    if shares and half_count(zh) < len(shares):
+        add("fraction", "分子分母需核对", "、".join(shares), zh[:80])
+    target_readings = {math_key(span.reading) for span in dst}
+    target_math = math_key(formulas(zh)) if any(s.kind == "formula" for s in src) else ""
     # Unit symbols, identifiers and command switches are not free variables.
     exposed = _without_literals(source, src, quantities=True)
     for var in dict.fromkeys(
@@ -299,9 +315,11 @@ def audit(source, target):
         unit = _UNIT_NAMES.get(m[2], m[2])
         if m[2] == "s" and re.fullmatch(r"(?:(?:18|19|20)\d0|\d)s", m[0]):
             continue
-        amounts = [m[1], number(m[1])]
+        amounts = [_tight(m[1]), number(m[1])]
         if unit in ("%", "％"):
             candidates = [s + "%" for s in amounts] + ["百分之" + s for s in amounts]
+            if amounts[1].startswith("负"):
+                candidates.append("负百分之" + amounts[1][1:])
         else:
             candidates = [
                 s + suffix for s in amounts for suffix in (unit, _tight(UNITS.get(unit, unit)))
@@ -310,7 +328,11 @@ def audit(source, target):
                 distance, time = UNITS[unit].split("每")
                 candidates.extend("每" + time + s + distance for s in amounts)
                 candidates.extend(s + distance + "/" + time for s in amounts)
-        if not any(s in compact for s in candidates):
+        # A second measurement can contain the first as a suffix. Match
+        # whole quantities, including the sign and the end of 百分之三.
+        options = "|".join(map(re.escape, candidates))
+        end = rf"(?![\d{_CN}]|[.点][\d{_CN}])" if unit in ("%", "％") else "(?![A-Za-z])"
+        if not re.search(rf"(?<![负\d{_CN}-])(?<![\d{_CN}][.点])(?:{options}){end}", compact):
             add("unit", "数值与单位需核对", m[0], zh[:80])
     _, ambiguous = verbal_math(en)
     if ambiguous:
@@ -319,13 +341,13 @@ def audit(source, target):
         value = _tight(span.text)
         if (
             span.kind == "scientific"
-            and _math_key(span.reading) not in target_readings
-            and _math_key(span.reading) not in _math_key(compact)
+            and math_key(span.reading) not in target_readings
+            and math_key(span.reading) not in math_key(compact)
         ):
             add("scientific", "科学计数法需核对", span.text, zh[:80])
         if span.kind != "formula":
             continue
-        reading = _math_key(span.reading)
+        reading = math_key(span.reading)
         if reading in target_readings or re.search(
             rf"(?<![{_CN}点\d])" + re.escape(reading) + rf"(?![{_CN}点\d])", target_math
         ):

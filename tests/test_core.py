@@ -206,7 +206,7 @@ class Reuse(unittest.TestCase):
         en = [Cue(0, 3000, "One."), Cue(3000, 6000, "Two."), Cue(6000, 9000, "Three.")]
         self.job.en.write_text(srt(en))
 
-        def fake(engine, text, terms, context, seconds, *, pace):
+        def fake(engine, text, terms, suggestion, seconds, *, pace, context):
             if text == "Two." and fail:
                 raise RuntimeError("deliberate interrupt")
             from lecturedub_zh.translate import _grade
