@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 
-from .common import Job, DubError, digest, progress, read, samples, write
+from .common import Job, DubError, checked_audio, digest, progress, read, samples, write
 from . import speech_backend as speech
 from .subtitles import Cue, accept_track, join_phrases, read_srt, sentences, srt
 
@@ -417,7 +417,11 @@ def _import(job, tag, old, supplied):
     baseline, evidence = old.get("imported"), old.get("timing")
     cached = baseline and old.get("clock") == digest(key, baseline, evidence)
     if not cached:
-        baseline, evidence = (supplied, []) if paired else _check_track(job, supplied)
+        if paired:
+            baseline, evidence = supplied, []
+        else:
+            checked_audio(job.asr_wav, speech_id)
+            baseline, evidence = _check_track(job, supplied)
     cues = accept_track(job, job.en, baseline, previous)
     write(
         tag,
@@ -450,7 +454,8 @@ def asr(job: Job):
     old = read(tag, {})
     if supplied := job.cfg.get("english") or old.get("submitted"):
         return _import(job, tag, old, supplied)
-    raw = digest(VERSION, read(job.cache / "separate.json")["speech16"])
+    speech_id = read(job.cache / "separate.json", {}).get("speech16")
+    raw = digest(VERSION, speech_id)
     key = digest(raw, "pause-aware-segmentation-v2")
     stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
@@ -459,6 +464,7 @@ def asr(job: Job):
     if old.get("key") == key and old.get("words"):
         words, count = old["words"], 0
     else:
+        checked_audio(job.asr_wav, speech_id)
         words, count = _recognize(job, raw, stats)
     cues = sentences(words, job.duration)
     data = srt(cues)

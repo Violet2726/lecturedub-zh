@@ -246,6 +246,13 @@ def valid(path: Path, info, *, full=True) -> bool:
         return False
 
 
+def checked_audio(path, expected):
+    """A cache producer's receipt must still describe the audio when it is consumed."""
+    if not valid(path, expected):
+        raise DubError(f"录音 {path.name} 缺失或与生成记录不符，请重新运行。", kind="cache")
+    return path
+
+
 # Capture is for metadata, one preview or one utterance. Longer media use ff_stream.
 CAPTURE_LIMIT = 32 << 20
 MEDIA_IDLE = 10 * 60

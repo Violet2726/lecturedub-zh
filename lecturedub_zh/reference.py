@@ -9,6 +9,7 @@ from .common import (
     Job,
     DubError,
     atomic,
+    checked_audio,
     digest,
     ff,
     file_identity,
@@ -152,11 +153,8 @@ def reference(job: Job):
         key = digest("external-16k-soxr", sha(src))
     else:
         src = job.voice
-        key = digest(
-            "select-vocal-16k-soxr-v2",
-            read(job.cache / "separate.json")["voice"],
-            read(job.asr)["original"],
-        )
+        voice = read(job.cache / "separate.json", {}).get("voice")
+        key = digest("select-vocal-16k-soxr-v2", voice, read(job.asr)["original"])
     if old.get("key") == key and valid(job.reference, old.get("file")):
         return dict(summary="已复用参考音频", cached=True, reference=old)
     import soundfile as sf
@@ -164,6 +162,7 @@ def reference(job: Job):
     if custom:
         start, end, text = 0, 9000, ""
     else:
+        checked_audio(src, voice)
         cues = [Cue(**x) for x in read(job.asr)["original"]]
         start, end, text = _pick(job, cues)
     if job.cfg.get("stop_after") == "translate":

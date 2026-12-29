@@ -6,7 +6,19 @@ import math
 import re
 import time
 
-from .common import SR, DubError, Job, atomic, digest, progress, read, record, valid, write
+from .common import (
+    SR,
+    DubError,
+    Job,
+    atomic,
+    checked_audio,
+    digest,
+    progress,
+    read,
+    record,
+    valid,
+    write,
+)
 from .language import read_overrides, spoken
 from .subtitles import read_srt
 from .translate import units
@@ -174,9 +186,7 @@ def _run(job: Job, rows):
     load_s = 0
     generate_s = 0
     if queue:
-        ref = read(job.cache / "reference.json")
-        if not valid(job.reference, ref["file"]):
-            raise DubError("参考录音已变化，请重新运行以恢复。")
+        checked_audio(job.reference, read(job.cache / "reference.json", {}).get("file"))
         started = time.monotonic()
         with VoxCPM(job.reference) as model:
             load_s = time.monotonic() - started

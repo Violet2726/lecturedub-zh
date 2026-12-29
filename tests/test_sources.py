@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from lecturedub_zh.common import DubError, Job, read
+from lecturedub_zh.common import DubError, Job, read, record, write
 from lecturedub_zh.recognize import asr
 from lecturedub_zh.subtitles import (
     Cue,
@@ -84,6 +84,7 @@ and y &gt; 0.
                 dict(input="example", run=tmp, output=tmp, media=dict(duration=3000), **tracks)
             )
             sf.write(job.asr_wav, np.full(48000, 0.15, dtype="float32"), 16000)
+            write(job.cache / "separate.json", {"speech16": record(job.asr_wav)})
             with patch("lecturedub_zh.recognize.speech.model", side_effect=AssertionError):
                 asr(job)
                 self.assertEqual(read_srt(job.en, 3000), grouped)
@@ -314,6 +315,7 @@ class SubtitleTiming(unittest.TestCase):
             x = np.zeros(9 * 16000, "float32")
             x[3200:31000] = 0.15
             sf.write(job.asr_wav, x, 16000)
+            write(job.cache / "separate.json", {"speech16": record(job.asr_wav)})
             words = [
                 dict(text=t, start=200 + i * 300, end=435 + i * 300)
                 for i, t in enumerate("Open the file now press Enter".split())
@@ -354,6 +356,7 @@ class SubtitleTiming(unittest.TestCase):
                     )
                 )
                 sf.write(job.asr_wav, np.full(48000, signal, dtype="float32"), 16000)
+                write(job.cache / "separate.json", {"speech16": record(job.asr_wav)})
                 with patch("lecturedub_zh.recognize.speech.model", side_effect=AssertionError):
                     result = asr(job)
                 self.assertEqual(read_srt(job.en, job.duration), supplied)

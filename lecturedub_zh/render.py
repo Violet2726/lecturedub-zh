@@ -16,6 +16,7 @@ from .common import (
     DubError,
     Job,
     atomic,
+    checked_audio,
     digest,
     ff,
     failure_kind,
@@ -259,9 +260,9 @@ def _timeline(job, lines):
     dest = job.work / ".cache/mandarin.wav"
     with atomic(dest) as tmp, wave.open(str(tmp), "wb") as writer:
         writer.setparams((1, 2, SR, total, "NONE", "not compressed"))
-        for start, path in lines:
+        for start, path, expected in lines:
             silence(writer, start * (SR // 1000) - writer.tell())
-            with wave.open(str(path), "rb") as clip:
+            with wave.open(str(checked_audio(path, expected)), "rb") as clip:
                 writer.writeframesraw(clip.readframes(clip.getnframes()))
         silence(writer, total - writer.tell())
     return record(dest)
@@ -304,7 +305,7 @@ def align(job: Job):
     from .captions import paired
 
     pairs = list(paired(zh, en))
-    aligned, keys, report, generated = [], [], [], []
+    aligned, report, generated = [], [], []
     for i, item in enumerate(items):
         next_start = items[i + 1]["start"] if i + 1 < len(items) else job.duration
         try:
@@ -313,13 +314,12 @@ def align(job: Job):
             raise DubError(f"字幕第 {i + 1} 条：{exc}", kind=exc.kind) from exc
         if fresh:
             generated.append(i + 1)
-        aligned.append((item["start"], path))
-        keys.append((item["start"], info["audio"]["sha256"]))
+        aligned.append((item["start"], path, info["audio"]))
         english = pairs[i].en
         row = annotate(item, english, job.cfg.get("glossary", {}), info)
         report.append(row)
         progress("对齐", i + 1, len(items))
-    mix_key = digest(keys, job.duration)
+    mix_key = digest([(t, a["sha256"]) for t, _, a in aligned], job.duration)
     tag = job.cache / "alignment.json"
     last = read(tag, {})
     reuse = last.get("key") == mix_key and valid(
@@ -535,10 +535,16 @@ def mux(job: Job):
             pages=len(pages), max_lines=lines, unpaired=sorted({p.index for p in pages if not p.en})
         )
     picture = digest(MUX, job.cfg["sha256"], job.info, caption_key)
+    # A separation recipe alone does not identify the samples in the mix.
+    audio = {}
+    if not job.cfg["no_separate"]:
+        audio[job.music] = read(job.cache / "separate.json", {}).get("background")
+    if job.cfg["keep_original"] and not job.info["copy_audio"]:
+        audio[job.cache / "source.flac"] = read(job.cache / "extract.json", {}).get("source")
     key = digest(
         picture,
         read(job.result(".cache/alignment.json")),
-        read(job.cache / "separate.json")["key"],
+        {path.name: info for path, info in audio.items()},
         None if job.cfg["no_separate"] else job.cfg["bg_db"],
         job.cfg["keep_original"],
     )
@@ -566,6 +572,8 @@ def mux(job: Job):
         else:
             check_inputs()
             return dict(summary="成片已是最新", cached=True, media=media, **detail)
+    for path, expected in audio.items():
+        checked_audio(path, expected)
     backends = ["nvdec+nvenc", "nvenc", "libx264"]
     if not burn and job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
         backends.insert(0, "copy")

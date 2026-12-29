@@ -9,7 +9,7 @@ from .reference import median_pitch
 from .language import spoken
 from .notation import number
 
-from .common import MIN_TEMPO, DubError, Job, digest, progress, read, write
+from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, read, write
 from . import speech_backend as speech
 from .synthesize import metadata, wav
 
@@ -300,7 +300,11 @@ def _assess(job, rows, stats=None):
     if job.reference.is_file():
         import soundfile as sf
 
+        checked_audio(job.reference, read(job.cache / "reference.json", {}).get("file"))
         ref_pitch = median_pitch(*sf.read(job.reference, dtype="float32"))
+    use_source = ref_pitch and not job.cfg.get("reference") and job.asr_wav.is_file()
+    if use_source:
+        checked_audio(job.asr_wav, read(job.cache / "separate.json", {}).get("speech16"))
     for item, (key, info) in zip(rows, links, strict=True):
         result = results[key]
         item["qc"] = {**result, "limit": info["limit"], "recording": info["audio"]["sha256"]}
@@ -309,7 +313,7 @@ def _assess(job, rows, stats=None):
         if pitch and ref_pitch and info["ms"] >= 1500:
             # Pitch depends on the edited timeline, transcription on the audio alone.
             expected = ref_pitch
-            if not job.cfg.get("reference") and job.asr_wav.is_file():
+            if use_source:
                 original, sr = sf.read(
                     job.asr_wav, start=item["start"] * 16, stop=item["end"] * 16, dtype="float32"
                 )

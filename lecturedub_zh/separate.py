@@ -9,6 +9,7 @@ from .common import (
     Job,
     DubError,
     atomic,
+    checked_audio,
     cuda_stats,
     digest,
     ff,
@@ -100,7 +101,7 @@ def _blocks(job, source, key):
     import soundfile as sf
 
     path = job.cache_dir("stems")
-    chunks, new = [], 0
+    chunks, new = {}, 0
     model = None
     with sf.SoundFile(source) as src:
         total = (len(src) + BLOCK - 1) // BLOCK
@@ -133,9 +134,10 @@ def _blocks(job, source, key):
                 # Independent channels: mono voice and stereo backing.
                 with atomic(stem) as tmp:
                     sf.write(tmp, data, RATE, subtype="PCM_16")
-                write(tag, {"key": block_key, "data": record(stem)})
+                old = {"key": block_key, "data": record(stem)}
+                write(tag, old)
                 new += 1
-            chunks.append(stem)
+            chunks[stem] = old["data"]
             progress("分离块", n + 1, total)
     return chunks, new, cuda_stats() if model is not None else {}
 
@@ -148,8 +150,8 @@ def _join(job, chunks):
         music_path = stack.enter_context(atomic(job.music))
         v = stack.enter_context(sf.SoundFile(vocal_path, "w", RATE, 1, subtype="PCM_16"))
         m = stack.enter_context(sf.SoundFile(music_path, "w", RATE, 2, subtype="PCM_16"))
-        for path in chunks:
-            with sf.SoundFile(path) as block:
+        for path, expected in chunks.items():
+            with sf.SoundFile(checked_audio(path, expected)) as block:
                 for audio in block.blocks(blocksize=RATE * 5, dtype="int16"):
                     v.write(audio[:, 0])
                     m.write(audio[:, 1:])
@@ -158,15 +160,15 @@ def _join(job, chunks):
 def separate(job: Job):
     src = job.cache / "source.flac"
     tag = job.cache / "separate.json"
-    key = digest(
-        "htdemucs-955717e8-v2", read(job.cache / "extract.json"), job.cfg["no_separate"], BLOCK, PAD
-    )
+    extraction = read(job.cache / "extract.json", {})
+    key = digest("htdemucs-955717e8-v2", extraction, job.cfg["no_separate"], BLOCK, PAD)
     files = {"voice": job.voice, "speech16": job.asr_wav}
     if not job.cfg["no_separate"]:
         files["background"] = job.music
     old = read(tag, {})
     if old.get("key") == key and all(valid(p, old.get(k)) for k, p in files.items()):
         return dict(summary="已复用分离结果", cached=True)
+    checked_audio(src, extraction.get("source"))
     stats = {}
     if job.cfg["no_separate"]:
         with atomic(job.voice) as tmp:

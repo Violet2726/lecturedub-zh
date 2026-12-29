@@ -54,6 +54,11 @@ class Media(unittest.TestCase):
             for ext in (".flac", ".json"):
                 first, second = (p.with_suffix(ext) for p in parts)
                 second.write_bytes(first.read_bytes())
+            with self.assertRaises(DubError) as rejected:
+                separation._join(job, parts)
+            self.assertEqual(rejected.exception.kind, "cache")
+            self.assertFalse(job.voice.exists())
+            self.assertFalse(job.music.exists())
             self.assertEqual(separation._blocks(job, audio, "source")[1], 1)
             self.assertEqual([record(p) for p in parts], original)
             self.assertEqual(separation._blocks(job, audio, "source")[1], 0)
@@ -470,6 +475,26 @@ class Media(unittest.TestCase):
         write(job.run / "selected.json", rows)
         self.assertEqual(align(job)["generated"], 2)
         self.assertTrue(align(job)["cached"])
+        timeline = job.cache / "mandarin.wav"
+        original_audio = record(timeline)
+        timeline.unlink()
+
+        def damage_after_alignment(label, n, total):
+            if n == total:
+                clip = next((job.cache / "aligned").glob("*.wav"))
+                with clip.open("r+b") as audio:
+                    audio.seek(1000)
+                    audio.write(b"changed audio")
+
+        with (
+            patch.object(render, "progress", damage_after_alignment),
+            self.assertRaises(DubError) as rejected,
+        ):
+            align(job)
+        self.assertEqual(rejected.exception.kind, "cache")
+        self.assertFalse(timeline.exists())
+        self.assertEqual(align(job)["generated"], 1)
+        self.assertEqual(record(timeline), original_audio)
         aligned = next((job.cache / "aligned").glob("*.wav"))
         details = aligned.with_suffix(".json")
         info = read(details)
@@ -529,9 +554,6 @@ class Media(unittest.TestCase):
         self.assertTrue(updated["original_audio_identical"])
         self.assertEqual(updated["decoded_mix_sync"]["abs_offset_ms"]["max"], 0)
 
-        from lecturedub_zh import render
-        from lecturedub_zh.common import DubError
-
         before = record(job.mp4)
         validate = render._validate
         layout_path = job.path / "subtitle-layout.json"
@@ -581,6 +603,9 @@ class Media(unittest.TestCase):
         job.cfg["no_separate"] = False
         job.cfg["keep_original"] = False
         sf.write(job.music, np.zeros((44100 * 5, 2)), 44100)
+        with self.assertRaisesRegex(DubError, "background.flac"):
+            mux(job)
+        write(job.cache / "separate.json", {"key": "synthetic", "background": record(job.music)})
         job.cfg["bg_db"] = -4
         self.assertFalse(mux(job)["cached"])
         ff("-i", job.mp4, "-map", "0:v", "-map", "0:a", "-f", "null", "-")
@@ -670,6 +695,90 @@ class MediaIntegrity(unittest.TestCase):
         )
         self.assertEqual(len(pcm), 8000)
         return int(np.abs(np.fft.rfft(pcm)).argmax())
+
+    def test_changed_audio_between_producer_and_consumer_does_not_poison_the_cache(self):
+        from lecturedub_zh.reference import reference
+        from lecturedub_zh.recognize import asr
+
+        def replace(track):
+            previous = track.stat()
+            if track.suffix == ".wav":
+                data = bytearray(track.read_bytes())
+                data[1024:3072] = bytes(b ^ 0x12 for b in data[1024:3072])
+                track.write_bytes(data)
+            else:
+                samples, rate = sf.read(track)
+                sf.write(track, samples * 0.6, rate, subtype="PCM_16")
+            os.utime(track, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+
+        for changed in ("source.flac", "voice.wav", "speech16.wav"):
+            with self.subTest(name=changed):
+                job = self.two_tones("fra", "eng", 1)
+                job.cfg.update(
+                    reference=None, english=[Cue(20, 1950, "Listen to the signal.").json()]
+                )
+                extract(job)
+                if changed != "source.flac":
+                    separate(job)
+                if changed == "voice.wav":
+                    asr(job)
+                path = job.cache / changed
+                size = path.stat().st_size
+                replace(path)
+                if path.suffix == ".wav":
+                    self.assertEqual(path.stat().st_size, size)
+                consumer = {"source.flac": separate, "voice.wav": reference, "speech16.wav": asr}
+                with self.assertRaises(DubError) as rejected:
+                    consumer[changed](job)
+                self.assertEqual(rejected.exception.kind, "cache")
+                self.assertIn(changed, str(rejected.exception))
+                self.assertFalse(job.reference.exists())
+
+    def test_mux_binds_the_actual_background_and_reencoded_source(self):
+        (ROOT / "work/tmp").mkdir(exist_ok=True, parents=True)
+        for backing in (True, False):
+            with self.subTest(background=backing):
+                job = self.two_tones("fra", "eng", 1, ext="mkv", codec="flac")
+                job.cfg.update(
+                    no_separate=not backing,
+                    keep_original=not backing,
+                    subtitles="existing",
+                    bg_db=0,
+                )
+                self.assertFalse(job.info["copy_audio"])
+                extract(job)
+                cue = Cue(100, 1750, "信号。")
+                job.zh.write_text(srt([cue]))
+                write(job.run / "selected.json", [cue.json()])
+                sf.write(job.cache / "mandarin.wav", np.zeros(2 * SR), SR)
+                source = job.cache / "source.flac"
+                job.music.write_bytes(source.read_bytes())
+                tag = job.cache / "separate.json"
+                write(tag, {"key": "same separation", "background": record(job.music)})
+                track = job.music if backing else source
+                original = track.read_bytes()
+                other = np.sin(2 * np.pi * 410 * np.arange(2 * 44100) / 44100) * 0.1
+                sf.write(track, other, 44100)
+                changed = track.read_bytes()
+                with self.assertRaises(DubError) as rejected:
+                    mux(job)
+                self.assertEqual(rejected.exception.kind, "cache")
+                self.assertFalse(job.mp4.exists())
+                track.write_bytes(original)
+                self.assertFalse(mux(job)["cached"])
+                self.assertTrue(mux(job)["cached"])
+                previous = record(job.mp4)
+                track.write_bytes(changed)
+                if backing:
+                    write(tag, {"key": "same separation", "background": record(track)})
+                else:
+                    write(
+                        job.cache / "extract.json",
+                        {"key": "new extraction", "source": record(track)},
+                    )
+                self.assertFalse(mux(job)["cached"])
+                self.assertNotEqual(record(job.mp4), previous)
+                self.assertEqual(self.frequency(job.mp4, "0:a:0" if backing else "0:a:1"), 410)
 
     def test_audio_choice_and_metadata_across_real_containers(self):
         for first, second, default, expected, ext, codec in (
