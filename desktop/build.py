@@ -213,7 +213,7 @@ def check_distribution(payload):
     # A portable PDB and the PE debug directory can both reveal the build account.
     if any(payload.rglob("*.pdb")):
         raise RuntimeError("Unexpected debug symbols in release payload.")
-    paths = {str(ROOT), str(Path.home()), str(payload)}
+    paths = {str(ROOT), str(Path.home()), str(payload.parent)}
     for name in ("LectureDub.dll", "LectureDub.exe"):
         data = (payload / name).read_bytes().lower()
         for path in paths:
@@ -233,6 +233,7 @@ def build(output, cache):
     assets = [a for a in ASSETS if a["group"] == "windows-build"]
     tools = [fetch(a, root=cache) for a in assets]
     run("dotnet", "restore", DESKTOP / "Tests", "--locked-mode")
+    run("dotnet", "build", DESKTOP / "Tests", "-c", "Release", "--no-restore")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as folder:
         stage = Path(folder)
@@ -244,6 +245,11 @@ def build(output, cache):
             "--no-restore",
             "-c",
             "Release",
+            # A normal Release build has a CodeView path. MSBuild can skip
+            # CoreCompile when only debug flags changed. Isolate compilation,
+            # reusing just the locked restore, not that DLL or its apphost.
+            f"-p:IntermediateOutputPath={stage / 'obj'}/",
+            f"-p:OutputPath={stage / 'bin'}/",
             "-p:DebugType=none",
             "-p:DebugSymbols=false",
             "-o",
@@ -268,7 +274,7 @@ def build(output, cache):
         run(
             "dotnet",
             "run",
-            "--no-restore",
+            "--no-build",
             "--project",
             DESKTOP / "Tests",
             "-c",

@@ -16,7 +16,8 @@ class Installer(unittest.TestCase):
         from desktop.build import check_distribution
 
         with tempfile.TemporaryDirectory() as folder:
-            payload = Path(folder).resolve()
+            payload = Path(folder).resolve() / "payload"
+            payload.mkdir()
             dll, pdb = payload / "LectureDub.dll", payload / "LectureDub.pdb"
             (payload / "LectureDub.exe").write_bytes(b"launcher")
             dll.write_bytes(b"application")
@@ -26,9 +27,11 @@ class Installer(unittest.TestCase):
                 check_distribution(payload)
             pdb.unlink()
             for codec in ("utf-8", "utf-16le"):
-                dll.write_bytes(str(pdb).upper().encode(codec))
-                with self.assertRaisesRegex(RuntimeError, "build path"):
-                    check_distribution(payload)
+                for path in (pdb, payload.parent / "obj" / "LectureDub.pdb"):
+                    with self.subTest(codec=codec, path=path):
+                        dll.write_bytes(str(path).upper().encode(codec))
+                        with self.assertRaisesRegex(RuntimeError, "build path"):
+                            check_distribution(payload)
 
     def test_lock_integrity(self):
         paths = set()
