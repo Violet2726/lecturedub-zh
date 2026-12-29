@@ -100,15 +100,54 @@ internal sealed class SentenceView : FrameworkElement
         var run = new Ink(App.Body, size, brush) { PixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip };
         var source = new Caption(text, run) { PixelsPerDip = run.PixelsPerDip };
         var paragraph = new Paragraph(run);
-        for (int start = 0; start < text.Length;)
+        var cache = new TextRunCache(); // Shared only within this immutable paragraph.
+        double measure = Math.Max(1, width - TextLeft - 18);
+        void Add(TextLine line, int start)
         {
-            using var previous = start == 0 ? null : lines[^1].Line.GetTextLineBreak();
-            var line = App.Formatter.FormatLine(source, start, Math.Max(1, width - TextLeft - 18), paragraph, previous);
-            // Layout rounding does not reach the coordinates supplied to TextLine.Draw.
-            // Align the run as a unit, keeping fractional glyph advances and hit boxes.
+            // Round the whole baseline. Keep the shaped advances and hit boxes.
             var origin = new Point(Pixel(TextLeft), Pixel(height + line.Baseline) - line.Baseline);
             lines.Add((line, origin, text, start));
             height += line.Height;
+        }
+
+        for (int start = 0; start < text.Length;)
+        {
+            using var previous = start == 0 ? null : lines[^1].Line.GetTextLineBreak();
+            var line = App.Formatter.FormatLine(source, start, measure, paragraph, previous, cache);
+            // For a few isolated characters or one short English word, try
+            // one earlier break. Prefer an existing clause boundary.
+            int tail = text.Length - start - line.Length;
+            if (tail is > 0 and <= 10 && line.Width >= 12 * size &&
+                (tail <= 3 || !text.AsSpan(^tail).ContainsAnyExceptInRange('!', '~')))
+            {
+                double target = line.Width - 4 * size;
+                int stop = text.AsSpan(start, line.Length - 1).LastIndexOfAny("，。；：！？");
+                if (stop >= 0)
+                {
+                    double clause = line.GetDistanceFromCharacterHit(new CharacterHit(start + stop, 1));
+                    if (clause > line.Width * .6 && clause < line.Width - 2 * size) target = clause;
+                }
+                // An unbroken identifier that fits the original line takes
+                // precedence over balance. Never force a new break inside it.
+                var first = App.Formatter.FormatLine(source, start, target,
+                    new Paragraph(run, TextWrapping.WrapWithOverflow), previous, cache);
+                if (first.Length < line.Length && !first.HasOverflowed)
+                {
+                    int next = start + first.Length;
+                    using var split = first.GetTextLineBreak();
+                    var last = App.Formatter.FormatLine(source, next, measure, paragraph, split, cache);
+                    if (next + last.Length >= text.Length && first.Width >= last.Width && !last.HasOverflowed)
+                    {
+                        line.Dispose();
+                        Add(first, start);
+                        Add(last, next);
+                        break;
+                    }
+                    last.Dispose();
+                }
+                first.Dispose();
+            }
+            Add(line, start);
             start += line.Length;
         }
     }
@@ -134,13 +173,13 @@ internal sealed class SentenceView : FrameworkElement
         public override TextEffectCollection? TextEffects => null;
     }
 
-    private sealed class Paragraph(Ink ink) : TextParagraphProperties
+    private sealed class Paragraph(Ink ink, TextWrapping wrapping = TextWrapping.Wrap) : TextParagraphProperties
     {
         public override TextRunProperties DefaultTextRunProperties => ink;
         public override double LineHeight => Leading(ink.FontRenderingEmSize);
         public override FlowDirection FlowDirection => FlowDirection.LeftToRight;
         public override TextAlignment TextAlignment => TextAlignment.Left;
-        public override TextWrapping TextWrapping => TextWrapping.Wrap;
+        public override TextWrapping TextWrapping => wrapping;
         public override TextMarkerProperties? TextMarkerProperties => null;
         public override bool FirstLineInParagraph => true;
         public override double Indent => 0;

@@ -61,6 +61,39 @@ static partial class Program
                 ink.All(rgb => (rgb & 255) * 0x010101 == rgb),
                 $"antialiased grayscale text at {scale * 100}% ({ink.Length} levels)");
         }
+        Palette.Apply(false);
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            int[] LinesOf(string text, double width)
+            {
+                var row = new ReviewRow(new Line(1, 0, 2200, "", text, text, [], [], [], new Listen(null, false, false),
+                    null, null, null, null, null, "sample", false), false);
+                var view = new SentenceView { DataContext = row };
+                System.Windows.Documents.TextElement.SetFontSize(view, 16);
+                VisualTreeHelper.SetRootDpi(view, new DpiScale(scale, scale));
+                view.Measure(new Size(width, 180));
+                view.Arrange(new Rect(0, 0, width, view.DesiredSize.Height));
+                static IEnumerable<GlyphRun> Runs(Drawing drawing)
+                {
+                    if (drawing is GlyphRunDrawing glyph) yield return glyph.GlyphRun;
+                    if (drawing is DrawingGroup group)
+                        foreach (var part in group.Children.SelectMany(Runs)) yield return part;
+                }
+                var glyphs = Runs(VisualTreeHelper.GetDrawing(view)).Where(g => g.FontRenderingEmSize == 16).ToArray();
+                view.DataContext = null;
+                Require(new string(glyphs.SelectMany(g => g.Characters).ToArray()) == text, "preserve wrapped text");
+                return glyphs.GroupBy(g => g.BaselineOrigin.Y).Select(g => g.Sum(x => x.Characters.Count)).ToArray();
+            }
+            int[] lengths = LinesOf("在这个窗口中同时校对两种语言的课程字幕。", 394);
+            Require(lengths.Length == 2 && lengths.Min() > 2, $"no orphan at {scale * 100}% ({string.Join(",", lengths)})");
+            Require(LinesOf("确认输入文件的内容之后，逐句核对中英文。", 394) is [12, 8],
+                $"prefer a clause boundary at {scale * 100}%");
+            string token = new('M', 22);
+            double width = 106 + new FormattedText(token, System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, App.Body, 16, Brushes.Black, scale).Width;
+            int[] pair = LinesOf(token + "值。", width);
+            Require(pair is [22, 2], $"whole identifier at {scale * 100}% ({string.Join(",", pair)})");
+        }
         var list = new ListBox { Style = (Style)app.FindResource(typeof(ListBox)), IsEnabled = false };
         list.ApplyTemplate();
         Require(VisualTreeHelper.GetChild(list, 0) is Border border && border.Background == list.Background &&
