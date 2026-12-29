@@ -372,7 +372,27 @@ def begin(config):
         if source.is_file():
             shutil.copyfile(source, job.work / name)
     job.ensure_current()
+    job.handoff = digest(control_files(job))
     return job
+
+
+def control_files(job):
+    """Small records consumed by later workers. Media have their own content checks."""
+    paths = (
+        job.en,
+        job.zh,
+        job.asr,
+        job.translation,
+        job.cache / "extract.json",
+        job.cache / "separate.json",
+        job.cache / "reference.json",
+        job.run / "plan.json",
+        job.run / "retry-lines.json",
+        job.run / "selected.json",
+        job.run / "review.json",
+        job.work / ".cache/alignment.json",
+    )
+    return {path.name: _fingerprint(path) for path in paths}
 
 
 def stage_files(job, stage, result):
@@ -479,7 +499,9 @@ def commit(job, metrics=None):
     """Only a verified controller result can authorize a switch."""
     stamp = proof(job.run)
     saved = read(job.run / "metrics.json", {})
-    if metrics is not None and digest(saved) != digest(metrics):
+    if metrics is not None and (
+        digest(saved) != digest(metrics) or digest(control_files(job)) != job.handoff
+    ):
         raise DubError("本轮运行记录已改变。", kind="conflict")
     staged, retained = _approved(job, saved)
     _switch(job, staged, retained, stamp)

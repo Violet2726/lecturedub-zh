@@ -143,6 +143,49 @@ class StableVoice(unittest.TestCase):
                         write(first, damaged)
                         self.assertEqual(_run(job, rows)["generated_lines"], [1])
 
+    def test_alignment_must_use_exactly_the_take_that_was_assessed(self):
+        import numpy as np
+        import soundfile as sf
+        from lecturedub_zh.common import DubError, SR, record, write
+        from lecturedub_zh.render import _line
+        from lecturedub_zh.synthesize import wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=2500)))
+            job.cache_dir("tts")
+            item = dict(key="voice", index=1, spoken="第一句", take=0, start=0, end=1200)
+            path = wav(job, item)
+
+            def record_tone(hz):
+                sf.write(path, 0.15 * np.sin(np.arange(SR) * 2 * np.pi * hz / SR), SR)
+                info = dict(
+                    key=item["key"],
+                    spoken=item["spoken"],
+                    take=0,
+                    ms=1000,
+                    limit=False,
+                    audio=record(path),
+                )
+                write(path.with_suffix(".json"), info)
+                return info
+
+            old = record_tone(210)
+            with (
+                patch.object(quality.speech, "model", return_value=object()),
+                patch.object(quality, "transcribe", return_value="第一句"),
+            ):
+                quality._assess(job, [item])
+            _line(job, item, 2500)
+            new = record_tone(370)
+            with self.assertRaises(DubError):
+                _line(job, item, 2500)
+            write(path.with_suffix(".json"), old)
+            with self.assertRaises(DubError):
+                quality._assess(job, [item])
+            write(path.with_suffix(".json"), dict(new, spoken="别的讲稿"))
+            with self.assertRaises(DubError):
+                _line(job, {k: v for k, v in item.items() if k != "qc"}, 2500)
+
     def test_safe_retry_and_finite_audio(self):
         import numpy as np
         from lecturedub_zh.synthesize import _speak, trim, SR

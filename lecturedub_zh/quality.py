@@ -264,6 +264,8 @@ def _assess(job, rows, stats=None):
     pending, results, links = {}, {}, []
     for item in rows:
         info = metadata(job, item)
+        if not info:
+            raise DubError(f"第 {item['index']} 句录音与朗读稿不符，请重新生成。", kind="cache")
         key = digest(VERSION, info["audio"], item["spoken"], device)
         links.append((key, info))
         if key in results or key in pending:
@@ -301,7 +303,7 @@ def _assess(job, rows, stats=None):
         ref_pitch = median_pitch(*sf.read(job.reference, dtype="float32"))
     for item, (key, info) in zip(rows, links, strict=True):
         result = results[key]
-        item["qc"] = {**result, "limit": info["limit"]}
+        item["qc"] = {**result, "limit": info["limit"], "recording": info["audio"]["sha256"]}
         item["raw_ms"] = info["ms"]
         pitch = result.get("pitch_hz")
         if pitch and ref_pitch and info["ms"] >= 1500:

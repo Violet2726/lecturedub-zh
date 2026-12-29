@@ -725,6 +725,38 @@ class MediaIntegrity(unittest.TestCase):
         with self.assertRaises(DubError):
             _source_info(job.source, meta)
 
+    def test_timeline_header_limit_is_checked_before_allocating_a_job(self):
+        import io
+        import struct
+        import wave
+        from lecturedub_zh import cli
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        source = root / "long.mp4"
+        source.write_bytes(b"container")
+        maximum = ((1 << 32) - 1 - 36) // (SR // 1000 * 2)
+
+        def header(ms):
+            # The wave writer emits the real RIFF header on its first write.
+            # No multi-gigabyte fixture is needed to exercise the exact bound.
+            with wave.open(io.BytesIO(), "wb") as writer:
+                writer.setparams((1, 2, SR, ms * (SR // 1000), "NONE", "not compressed"))
+                writer.writeframesraw(bytes(2))
+
+        header(maximum)
+        with self.assertRaises(struct.error):
+            header(maximum + 1)
+
+        def config(ms):
+            args = cli.parser().parse_args([str(source), "-o", str(root / "job")])
+            with patch.object(cli, "source_info", return_value=dict(duration=ms)):
+                return cli.finalize_config(args)
+
+        with self.assertRaisesRegex(DubError, "WAV"):
+            config(maximum + 1)
+        self.assertFalse((root / "job").exists())
+        self.assertEqual(config(maximum)["media"]["duration"], maximum)
+
     def test_two_audio_tracks_are_independent(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "short-second-track.mp4"
         ff(

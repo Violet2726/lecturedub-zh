@@ -15,6 +15,7 @@ from pathlib import Path
 from . import __version__, project, speech_backend as speech
 from .common import (
     THREADS,
+    SR,
     CODE,
     ROOT,
     TOOLS,
@@ -123,6 +124,10 @@ def finalize_config(args):
 
     source_stat = file_identity(src)
     media = source_info(src)
+    # The fitted timeline is mono PCM16. RIFF's 32-bit chunk length also
+    # includes the 36 bytes after its size field and before the first sample.
+    if args.stop_after in (None, "align") and media["duration"] * (SR // 1000) * 2 + 36 >= 2**32:
+        raise DubError("普通话时间轴超过 WAV 格式的长度上限，请先分段处理。", kind="media")
     supplied = supplied_tracks(src, media, args.english, args.chinese)
     fingerprint = sha(src)
     expected = vars(args).pop("source_sha256", None)
@@ -224,7 +229,7 @@ def child(stage, job, gpu, device=None):
             stage,
             str(job.run / "config.json"),
             digest(job.cfg),
-            json.dumps(job.model_checks),
+            json.dumps((job.model_checks, job.handoff)),
         ],
         cwd=CODE,
         env=env,
@@ -365,6 +370,9 @@ def orchestrate(job, t0):
                 raise DubError(
                     f"{label}失败。{rec['error']}", kind=rec.get("error_kind", "process")
                 )
+            job.handoff = rec.get("handoff")
+            if not job.handoff:
+                raise DubError(f"{label}缺少输入交接记录。", kind="process")
             if stage == "check":
                 retry = bool(rec.get("retry_count"))
             print(
@@ -442,6 +450,10 @@ def execute(args):
     t0 = time.monotonic()
     signal.signal(signal.SIGTERM, interrupted)
     with exclusive(ROOT / "work" / "dub.lock") as lock:
+        if (ROOT / "work/installing.json").exists():
+            raise DubError(
+                "运行库切换尚未完成，请在引擎设置中重新导入离线资源。", kind="dependency"
+            )
         config = finalize_config(args)
         folder = Path(config["output"])
         with project.locked(folder, create=True) as gate:

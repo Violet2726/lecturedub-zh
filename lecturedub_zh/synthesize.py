@@ -57,34 +57,38 @@ def wav(job, item):
 
 
 def metadata(job, item):
-    return read(wav(job, item).with_suffix(".json"), {})
-
-
-def available(job, item):
+    """One recording identity check for reuse, listening and alignment."""
     import wave
 
-    old = metadata(job, item)
     path = wav(job, item)
+    old = read(path.with_suffix(".json"), {})
     if not (
         old.get("key") == item["key"]
         and old.get("spoken") == item["spoken"]
-        and old.get("take") == item["take"]
+        and type(old.get("take")) is int
+        and old["take"] == item["take"]
         and type(old.get("limit")) is bool
         and type(old.get("ms")) is int
         and old["ms"] > 0
         and valid(path, old.get("audio"))
     ):
-        return False
+        return None
     try:
         with wave.open(str(path), "rb") as audio:
-            return (
+            if (
                 audio.getnchannels() == 1
                 and audio.getsampwidth() == 2
                 and audio.getframerate() == SR
                 and old["ms"] == round(audio.getnframes() * 1000 / SR)
-            )
+            ):
+                return old
     except (FileNotFoundError, EOFError, wave.Error):
-        return False
+        return None
+    return None
+
+
+def available(job, item):
+    return metadata(job, item) is not None
 
 
 def trim(x, pad_ms=42):

@@ -305,6 +305,66 @@ class Publication(unittest.TestCase):
             self.assertEqual(project.latest(job.path).run.name, "2")
             self.assertEqual(read(job.path / "last-run.json")["run"], "2")
 
+    def test_worker_rejects_replaced_dependency_before_consuming_it(self):
+        from lecturedub_zh.common import ff
+
+        video = self.root / "lecture.mp4"
+        ff(
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=320x180:r=25:d=6",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=230:d=6",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            video,
+        )
+        for lang, text in (("en", "The sample is small."), ("zh", "样本很小。")):
+            (self.root / (lang + ".srt")).write_text(srt([Cue(0, 5000, text)]), encoding="utf8")
+        script = """
+from lecturedub_zh import cli
+from lecturedub_zh.common import write
+real = cli.child
+def change(stage, job, *args):
+    if stage == "translate":
+        write(job.cache / "separate.json", {"key":"from another source"})
+    return real(stage,job,*args)
+cli.child=change
+raise SystemExit(cli.main())
+"""
+        target = self.root / "job"
+        child = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-X",
+                "utf8",
+                "-c",
+                script,
+                str(video),
+                "-o",
+                str(target),
+                "--english",
+                str(self.root / "en.srt"),
+                "--chinese",
+                str(self.root / "zh.srt"),
+                "--no-separate",
+                "--stop-after",
+                "translate",
+            ],
+            timeout=60,
+            capture_output=True,
+        )
+        self.assertEqual(child.returncode, 1, child.stderr.decode("utf-8", "replace"))
+        self.assertIsNone(read(target / "job.json")["current"])
+        self.assertEqual(read(target / "last-run.json")["error_kind"], "conflict")
+        self.assertFalse((target / "zh.srt").exists())
+
     def test_process_death_at_each_write_switch_recovery_and_cleanup_boundary(self):
         # A real exit skips finally blocks and releases the kernel's file locks.
         for phase in ("prepare", "publish", "rollback", "cleanup"):

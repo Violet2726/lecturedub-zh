@@ -28,6 +28,21 @@ MODULES = {
 }
 
 
+# Only these producers may change an existing handoff. The controller
+# passes the last accepted digest directly, independently of on-disk receipts.
+WRITES = {
+    "extract": {"extract.json"},
+    "separate": {"separate.json"},
+    "asr": {"en.srt", "asr.json"},
+    "reference": {"reference.json"},
+    "translate": {"zh.srt", "translation.json"},
+    "tts": {"plan.json", "selected.json"},
+    "check": {"retry-lines.json", "selected.json"},
+    "recheck": {"selected.json"},
+    "align": {"review.json", "alignment.json"},
+}
+
+
 def usage():
     if os.name == "nt":
         import time
@@ -87,7 +102,13 @@ def main():
             deny_ip()
         else:
             verify_offline()
-        model_checks.update(json.loads(pins))
+        from .project import control_files, stage_files
+
+        models, expected_files = json.loads(pins)
+        before = control_files(job)
+        if digest(before) != expected_files:
+            raise DubError("阶段间工作稿、处理计划或缓存记录已变化，请重新运行。", kind="conflict")
+        model_checks.update(models)
         previous = {key for key, verified in model_checks.items() if verified}
         job.ensure_current()
         module = importlib.import_module("." + MODULES[stage], "lecturedub_zh")
@@ -107,8 +128,11 @@ def main():
                 # Retain the identities of historical editions without retaining every MP4.
                 report = read(job.work / "review.json")
                 data.update(files=report["files"], review_digest=report["digest"])
-        from .project import stage_files
-
+        after = control_files(job)
+        for name in before.keys() - WRITES.get(stage, set()):
+            if after[name] != before[name]:
+                raise DubError(f"阶段执行期间 {name} 已变化。", kind="conflict")
+        data["handoff"] = digest(after)
         staged, reused = stage_files(job, stage, data)
         data["artifacts"] = staged | reused
         verified = {key for key, checked in model_checks.items() if checked} - previous

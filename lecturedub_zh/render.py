@@ -204,8 +204,8 @@ def _line(job, item, next_start):
     import soundfile as sf
 
     meta = metadata(job, item)
-    if not meta or not valid(wav(job, item), meta.get("audio")):
-        raise DubError("配音文件损坏，请再次运行以恢复。")
+    if not meta or item.get("qc") and item["qc"].get("recording") != meta["audio"]["sha256"]:
+        raise DubError("录音与朗读稿或回听结果不符，请重新生成。", kind="cache")
     # Spend part of a gap only when overlong. Keep an audible break and an
     # absolute start for the next utterance, even after thousands of lines.
     length = item["end"] - item["start"]
@@ -310,7 +310,7 @@ def align(job: Job):
         try:
             path, info, fresh = _line(job, item, next_start)
         except DubError as exc:
-            raise DubError(f"字幕第 {i + 1} 条：{exc}") from exc
+            raise DubError(f"字幕第 {i + 1} 条：{exc}", kind=exc.kind) from exc
         if fresh:
             generated.append(i + 1)
         aligned.append((item["start"], path))
