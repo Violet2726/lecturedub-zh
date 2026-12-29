@@ -19,7 +19,7 @@ internal sealed class Playback : IDisposable
     private MediaPlayer Player => active.MediaPlayer!;
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly Stopwatch clock = new();
-    private string? file;
+    private string? file, lastSource;
     private int shift, length, volume, frameMs, audioOrdinal;
     private (int Start, int End, Cue Last)? range;
     private int? heldPicture;
@@ -99,18 +99,18 @@ internal sealed class Playback : IDisposable
         }
         timer.Stop();
         SetPlaying(false);
-        if (file != null && file != path)
+        if (lastSource != null && lastSource != path)
         {
             // Detach the input and its file handle, retaining only the output resources.
             // Each output needs its own HWND or an inactive picture can cover the live one.
             var next = idle ?? CreateView();
-            Player.Media = null;
+            if (file != null) Player.Media = null;
             active.Visibility = Visibility.Hidden;
             idle = active;
             active = next;
             active.Visibility = Visibility.Visible;
         }
-        file = path;
+        file = lastSource = path;
         audioOrdinal = audio;
         length = duration;
         shift = (int)Math.Round(videoShiftUs / 1000d);
@@ -139,16 +139,9 @@ internal sealed class Playback : IDisposable
     public void Close()
     {
         timer.Stop();
-        if (file != null)
-        {
-            Player.Stop();
-            Player.Media = null;
-        }
-        if (idle != null)
-        {
-            Release(idle);
-            idle = null;
-        }
+        // set_media(NULL) stops and releases the input, but keeps the native
+        // outputs with their HWNDs. Stop() tears them down on every project.
+        if (file != null) Player.Media = null;
         file = null;
         loading = seekPending = false;
         range = null;
@@ -329,6 +322,7 @@ internal sealed class Playback : IDisposable
     {
         Close();
         timer.Tick -= Tick;
+        if (idle != null) Release(idle);
         Release(active);
         vlc.Dispose();
     }

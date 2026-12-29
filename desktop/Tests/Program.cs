@@ -198,6 +198,9 @@ static partial class Program
         rows[0].Change(new Cue(100, 1600, "校订"));
         Require(ReviewRow.Invalid(rows, 3400) == 0 && rows[0].Dirty && !rows[0].Reviewed, "overlap and invalidated approval");
         Require(rows[1].Matches("review", "#2") && !rows[1].Matches("review", "#1"), "search and filter");
+        Require(rows[0].Matches("all", "校订") && !rows[0].Matches("all", "例子") &&
+            !rows[0].Matches("all", "核对") && rows[1].Matches("all", "核对"),
+            "draft search only offers evidence still visible in the editor");
         var history = new EditHistory();
         var a = new Cue(0, 500, "一");
         var b = a with { Text = "一二" };
@@ -211,6 +214,8 @@ static partial class Program
         history.Add(1, b, a);
         Require(!history.CanRedo, "a new change discards only the redo branch");
         var clean = new ReviewRow(line, true);
+        Require(clean.Description.Contains("已核对") && clean.Hint.Contains("已核对") &&
+            clean.Hint.Contains(clean.TimeRange) && clean.Hint.EndsWith("核对"), "approval, time and notes remain accessible");
         ReviewRow[] span = [clean, rows[1]];
         Require(Timeline.ClampBoundary(span, 0, 3400, false, 1700) == 1500 &&
             Timeline.ClampBoundary(span, 1, 3400, true, 200) == 1300 &&
@@ -586,6 +591,38 @@ static partial class Program
         Require(growth < switches, "repeated playback switches release outputs and file handles");
     }
 
+    private static async Task CheckProjectSwitches(Project project, Document doc)
+    {
+        // Unlike the A/B buttons, opening a project detaches the current input
+        // before the next file has even been validated.
+        var host = new Grid();
+        var window = new Window { Content = host, ShowActivated = false, Width = 640, Height = 420 };
+        window.Show();
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            using var playback = new Playback(host, 0);
+            var samples = new List<int>();
+            const int repeats = 24;
+            var file = Path.Combine(project.Output, doc.Stage == "mux" ? "dubbed.mp4" : @".cache\preview.mkv");
+            for (int i = 0; i < repeats + 4; i++)
+            {
+                playback.Show(file, 0, doc.Media.Duration, 0);
+                playback.Play();
+                await Wait(() => playback.Position >= 180, "new project plays");
+                playback.Close();
+                using var released = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None);
+                if (i < 4) continue;
+                process.Refresh();
+                samples.Add(process.HandleCount);
+            }
+            Console.WriteLine($"project_switch_handles {string.Join(',', samples)}");
+            int growth = samples.TakeLast(3).Order().ElementAt(1) - samples.Take(3).Order().ElementAt(1);
+            Require(growth < repeats, "closing each project releases inputs without leaking native outputs");
+        }
+        finally { window.Close(); }
+    }
+
     private static Engine InstalledEngine(string install) =>
         new(new Workspace(Environment.GetEnvironmentVariable("LECTUREDUB_TEST_HOME") ?? Workspace.Home),
             Path.GetFullPath(install));
@@ -754,5 +791,6 @@ static partial class Program
         reopen.Close();
         var fresh = await engine.Open(project);
         Require(fresh.Revision == doc.Revision, "real job unchanged during review test");
+        await CheckProjectSwitches(project, doc);
     }
 }

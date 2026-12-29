@@ -13,7 +13,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
     public bool Flagged => Original.Notes.Length != 0;
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
-    public string Description => $"第{Index}句，{TimeRange}{(Badge.Length > 0 ? "，" + Badge : "")}。{English} {Chinese}";
+    public string Description => $"第{Index}句，{TimeRange}{(Badge.Length > 0 ? "，" + Badge : "")}。{Chinese} {English}";
     public string? Query { get; private set; }
     public bool SearchHit => Query != null;
     public void SetHit(string? value)
@@ -30,7 +30,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
         Original.Qc.Suspect || Original.Qc.Limit ? "回听" :
         Original.Speed > 1.45 ? "语速" : Flagged ? "复核" : Modified ? "已修改" : "";
     public string Hint => Dirty ? "保存后将重新核对译文，生成后更新录音。" :
-        Flagged ? string.Join("\n", Original.Notes) : TimeRange;
+        (Reviewed ? "已核对   ·   " : "") + TimeRange + (Flagged ? "\n" + string.Join("\n", Original.Notes) : "");
 
     public void Change(Cue cue)
     {
@@ -58,9 +58,10 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
             filter == "edited" && !Modified) return false;
         if (string.IsNullOrWhiteSpace(query)) return true;
         if (query[0] == '#' && int.TryParse(query.AsSpan(1), out var number)) return Index == number;
-        return English.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            Chinese.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            Original.Spoken.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        if (English.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            Chinese.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (Dirty) return false;
+        return Original.Spoken.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             (Original.Qc.Transcript?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
             Original.Notes.Any(n => n.Contains(query, StringComparison.OrdinalIgnoreCase));
     }

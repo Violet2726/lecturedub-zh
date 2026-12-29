@@ -159,7 +159,7 @@ internal sealed class SentenceView : FrameworkElement
         string tint = Selector.GetIsSelected(this) ? "Accent" : "Muted";
         var time = Text(row.Time, mono, 12, tint);
         var number = Text("#" + row.Number, mono, 12, tint);
-        string badge = row.Badge;
+        string badge = row.Reviewed ? "" : row.Badge;
         void Draw(FormattedText value, double x, double y) =>
             dc.DrawText(value, new Point(Pixel(x), Pixel(y + value.Baseline) - value.Baseline));
         if (stacked)
@@ -172,10 +172,18 @@ internal sealed class SentenceView : FrameworkElement
             Draw(time, 68 - time.Width, 14);
             Draw(number, 68 - number.Width, badge.Length == 0 ? 36 : 30);
         }
-        if (badge.Length > 0)
+        if (row.Reviewed)
         {
-            string key = row.Dirty ? "Info" : row.Reviewed ? "Success" :
-                row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
+            // Approved cues can fill the whole viewport. Keep the number in
+            // place and leave the text label to the tooltip and screen reader.
+            double x = stacked ? 36 + time.Width + number.Width : 49 - number.Width;
+            dc.PushTransform(new MatrixTransform(2d / 3, 0, 0, 2d / 3, Pixel(x), Pixel(stacked ? 9 : 35)));
+            dc.DrawGeometry(null, new Pen(Color("Success"), 2.6), (Geometry)FindResource("Icon.Check"));
+            dc.Pop();
+        }
+        else if (badge.Length > 0)
+        {
+            string key = row.Dirty ? "Info" : row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
             var label = Text(badge, App.Body, 12, key);
             Draw(label, stacked ? 46 + number.Width + time.Width : 68 - label.Width, stacked ? 8 : 45);
         }
