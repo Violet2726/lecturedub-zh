@@ -16,10 +16,12 @@ from .language import spoken
 from .notation import (
     CARDINAL as _CARDINAL,
     ORDINAL,
+    UNITS,
     number,
     numeral as _numeral,
     technical_spans,
     formulas,
+    linear_fractions,
     prose,
     without_code,
     ungroup,
@@ -29,7 +31,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v17"
+VERSION = "hy-mt3-03e24699-q8-utterance-v18"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -45,6 +47,7 @@ _DENOMINATORS = {
     "half": 2,
     "halve": 2,
 }
+_UNIT_AFTER_NUMBER = "|".join(re.escape(u) for u in sorted(set(UNITS.values())) if u[0] in _CN)
 _FRACTION_WORDS = re.compile(
     r"\b(an?|\d{1,4}|" + "|".join(_CARDINAL[1:]) + r")[ -](" + "|".join(_DENOMINATORS) + r")(s?)\b",
     re.I,
@@ -88,8 +91,8 @@ def _fraction_hints(source):
     return {
         f"{m[1]}/{m[2]}": _numeral(int(m[2])) + "分之" + _numeral(int(m[1]))
         for span in technical_spans(_source_text(source))
-        if span.kind == "formula"
-        for m in _FRACTION.finditer(span.text)
+        if span.kind in ("formula", "quantity")
+        for m in _FRACTION.finditer(linear_fractions(span.text))
     }
 
 
@@ -110,7 +113,9 @@ def _render_math(source, text):
         def render_fractions(part):
             for token, words in hints.items():
                 # Do not turn the suffix of 十四分之三 into 3/4.
-                part = re.sub(rf"(?<![{_CN}点]){words}(?![{_CN}点])", token, part)
+                part = re.sub(
+                    rf"(?<![{_CN}点]){words}(?=(?![{_CN}点])|{_UNIT_AFTER_NUMBER})", token, part
+                )
             return part
 
         text = prose(text, render_fractions)
@@ -301,13 +306,15 @@ def warnings(en, zh, *, evidence=None):
     if evidence is None:
         evidence = audit(_source_text(en), zh)
     issues = [item["message"] for item in evidence]
-    numeric_text = _render_math(en, zh)
+    numeric_text = linear_fractions(_render_math(en, zh))
     fractions = _fraction_hints(en)
     quantities = {f"{m[1]}/{m[2]}" for m in _FRACTION.finditer(without_code(numeric_text))}
     if any(
         token not in quantities and not (token == "1/2" and half_count(zh)) for token in fractions
     ):
         issues.append("分子分母需核对")
+    if fractions:
+        numeric_text = _FRACTION.sub(" ", numeric_text)
     for token, words in _powers(en).items():
         numeric_text = numeric_text.replace(token, words)
     canonical = re.sub(
@@ -355,9 +362,9 @@ def warnings(en, zh, *, evidence=None):
     # Compare exact values even when a different numeral is present elsewhere.
     # Fractions are already compared as pairs. Their separate digits need
     # not be repeated in words such as 一半.
-    digits = set(_amounts(_FRACTION.sub(" ", en) if fractions else en))
+    digits = set(_amounts(_FRACTION.sub(" ", linear_fractions(normalized)) if fractions else en))
     digits.difference_update(s.text[:4] for s in technical_spans(normalized) if s.kind == "decade")
-    found = set(_amounts(zh))
+    found = set(_amounts(numeric_text if fractions else zh))
     for value in digits - found:
         expected = number(value).replace("两", "二")
         if len(value) > 12 and value.endswith("0" * 12):

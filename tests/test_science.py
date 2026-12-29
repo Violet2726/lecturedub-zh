@@ -31,6 +31,65 @@ class Science(unittest.TestCase):
         self.assertIn("派", spoken("π"))
         self.assertIn("下标", spoken("a_i = 2"))
 
+    def test_unicode_fractions_are_one_operand_not_two_numbers(self):
+        from lecturedub_zh.notation import linear_fractions, technical_spans
+
+        self.assertEqual(linear_fractions("1 2/3；2½；5 1⁄2"), "1 2/3；2又1/2；5又1/2")
+        for notation, words in (
+            ("¼", "四分之一"),
+            ("⅚", "六分之五"),
+            ("1⁄2", "二分之一"),
+            ("¹⁄₈", "八分之一"),
+            ("2½", "二又二分之一"),
+            ("5 3⁄8", "五又八分之三"),
+            ("−½", "负二分之一"),
+            ("⅔²", "三分之二的平方"),
+            ("(3⁄4)^2", "四分之三的平方"),
+        ):
+            with self.subTest(notation=notation):
+                self.assertEqual(spoken(notation), words + "。")
+                (span,) = technical_spans("取" + notation + "。")
+                self.assertEqual(
+                    (span.start, span.end, span.text), (1, 1 + len(notation), notation)
+                )
+        self.assertEqual(spoken("⅛ + ⅜ = ½"), "八分之一加八分之三等于二分之一。")
+        self.assertEqual(_source_text("Run `x²` and `¼`."), "Run `x²` and `¼`.")
+
+    def test_check_glyph_fractions_without_hiding_wrong_denominators(self):
+        text = "这个比例更接近二分之一。"
+        for glyph in ("½", "1⁄2", "¹⁄₂"):
+            answer = "这个比例更接近" + glyph + "。"
+            self.assertEqual(compare(text, answer)["edits"], 0)
+            self.assertEqual(compare(text, answer)["transcript"], answer)
+            self.assertFalse(compare(text, answer)["suspect"])
+        for glyph in ("¼", "2⁄1", "1⁄20", "2½", "−½"):
+            self.assertTrue(compare(text, "这个比例更接近" + glyph + "。")["suspect"])
+        self.assertIn("分子分母需核对", warnings("Take ¼ of it.", "取它的 1/5。"))
+        self.assertNotIn("分子分母需核对", warnings("Take 1/4 of it.", "取它的 ¼。"))
+        self.assertNotIn("分子分母需核对", warnings("Take ¼ of it.", "取它的四分之一。"))
+        self.assertNotIn("分子分母需核对", warnings("Use `¼`.", "用 `¼`。"))
+
+    def test_fraction_parts_cannot_supply_missing_whole_values_or_units(self):
+        self.assertIn("数字需核对", warnings("Keep 2½", "保留二分之一。"))
+        self.assertIn("数字需核对", warnings("Keep 2 and 1/2.", "保留 1/2。"))
+        self.assertIn("数字需核对", warnings("Keep 2 and 1/2.", "保留二分之一。"))
+        self.assertEqual(warnings("Keep 2½", "保留二又二分之一。"), [])
+        self.assertEqual(warnings("That length is 1 half.", "该长度为 1/2。"), [])
+        self.assertEqual(warnings("Keep 3 halves.", "保留三分之二。").count("分子分母需核对"), 1)
+        self.assertNotIn("数字需核对", warnings("Keep 3 halves.", "保留 3/2。"))
+        self.assertEqual(warnings("Use 2½ kg.", "用 2½ kg。"), [])
+        self.assertEqual(warnings("Use 2 1⁄2 kg.", "用二又二分之一千克。"), [])
+        self.assertIn("数值与单位需核对", warnings("Use ½ kg.", "用二又二分之一千克。"))
+        self.assertEqual(warnings("Use 2000 m/s.", "用两千米每秒。"), [])
+        self.assertEqual(spoken("1/4 kg"), "四分之一千克。")
+        self.assertIn("一除以左括号", spoken("1/(4 kg)"))
+        for symbol in ("1⁄4", "¼", "1/4"):
+            with self.subTest(symbol=symbol):
+                source = f"Use {symbol} kg."
+                self.assertEqual(warnings(source, "用四分之一千克。"), [])
+                self.assertIn("数值与单位需核对", warnings(source, "用四分之一米。"))
+                self.assertIn("分子分母需核对", warnings(source, "用四分之三千克。"))
+
     def test_variables_and_relations(self):
         for symbol, expected in [
             ("!=", "不等于"),

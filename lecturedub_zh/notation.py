@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 import re
+from unicodedata import normalize
 
 _DIGITS = "零一二三四五六七八九"
 _SUPER = "⁰¹²³⁴⁵⁶⁷⁸⁹"
@@ -166,6 +167,21 @@ def without_code(text):
     return re.sub(_CODE, " ", text)
 
 
+# U+2044 binds a decimal numerator and denominator as a single operand.
+# Normalize only this token. Whole-text NFKC would erase exponents and subscripts.
+_RATIO = rf"[¼½¾⅐-⅞↉]|(?<!\d)\d+⁄\d+|(?<![{_SUPER}])[{_SUPER}]+⁄[{_SUB}]+"
+
+
+def linear_fractions(text):
+    """Keep a mixed number's whole part distinct when comparing quantities."""
+
+    def expand(m):
+        join = "又" if m[1] is not None else ""
+        return join + normalize("NFKC", m[2]).replace("⁄", "/")
+
+    return re.sub(rf"(?:(?<=\d)(\s*))?({_RATIO})", expand, text)
+
+
 _LEX = re.compile(
     rf"(?P<code>{_CODE})"
     r"|(?P<path>(?<![A-Za-z0-9_./)])(?=[A-Za-z0-9_.:@+~/\\-]*[A-Za-z])"
@@ -178,6 +194,7 @@ _LEX = re.compile(
     r"|(?P<decade>(?i:(?<=\bthe )|(?<=\bearly )|(?<=\blate )|(?<=\bmid ))(?:18|19|20)[0-9]0['’]?s\b)"
     r"|(?P<dimension>[0-9]+D(?![a-zA-Z0-9]))"
     r"|(?P<indexed>[A-Za-zα-ω][0-9]+(?![a-zA-Z0-9_]))"
+    rf"|(?P<ratio>{_RATIO})"
     r"|(?P<num>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+\-−]?[0-9]{1,4}(?![0-9]))?)"
     r"|(?P<unit>m/s|km/h|[μµ]s|°[CF])"
     r"|(?P<name>[A-Za-z][a-zA-Z0-9]*)"
@@ -327,6 +344,9 @@ class _Expression:
             if child in ("signed", "fraction"):
                 return "group", body
             return "group", "左括号，" + body + "，右括号"
+        if kind == "ratio":
+            top, bottom = linear_fractions(self.take()).split("/")
+            return "fraction", number(bottom) + "分之" + number(top)
         if kind == "num":
             parts = re.split("[eE]", self.take().replace(",", ""))
             body = number(parts[0])
@@ -334,6 +354,8 @@ class _Expression:
                 return "scientific", body + "乘以" + _power(
                     "十", number(str(int(parts[1].replace("−", "-"))))
                 )
+            if "." not in value and self.kind() == "ratio":
+                return "fraction", body + "又" + self.atom(depth)[1]
             return "decimal" if "." in value else "integer", body
         if value in _FUNCS:
             self.take()
@@ -405,9 +427,10 @@ class _Expression:
                     left = "百分之" + left
                 kind = "quantity"
                 continue
-            if op in UNITS and kind in ("integer", "decimal", "scientific", "signed"):
+            if op in UNITS and kind in ("integer", "decimal", "scientific", "signed", "fraction"):
                 if (
                     op == "s"
+                    and kind != "fraction"
                     and self.tokens[self.pos - 1].end() == self.tokens[self.pos].start()
                     and len(self.tokens[self.pos - 1][0]) == 1
                 ):
@@ -454,6 +477,15 @@ class _Expression:
             try:
                 if op == "^" and self.peek() in ("(", "{"):
                     rhs, right = self.bracket(depth, self.peek())
+                elif (
+                    op == "/"
+                    and kind in ("integer", "signed")
+                    and self.peek().isdecimal()
+                    and self.peek(1) in UNITS
+                ):
+                    # 1/4 kg is a mass. A denominator carrying its own unit
+                    # has to be grouped, as in 1/(4 kg).
+                    rhs, right = self.atom(depth + 1)
                 else:
                     rhs, right = self.parse(prec if op == "^" else prec + 1, depth + 1)
             except ValueError:
@@ -531,7 +563,7 @@ def technical_spans(text):
             i += 1
             continue
         if not (
-            k in ("name", "num", "indexed")
+            k in ("name", "num", "ratio", "indexed")
             or token[0] in _SYMBOLS
             or token[0] in ("(", "√", "+", "-", "−", "±")
         ):

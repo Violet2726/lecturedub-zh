@@ -12,6 +12,7 @@ from .notation import (
     _GREEK,
     arithmetic,
     formulas,
+    linear_fractions,
     number,
     technical_spans,
     verbal_math,
@@ -110,7 +111,7 @@ _UNIT_NAMES = {
     "gigahertz": "GHz",
 }
 _UNIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])([-−]?\d+(?:\.\d+)?)\s*("
+    r"(?<![A-Za-z0-9_.])([-−]?\d+(?:\.\d+|(?:又\d+)?/\d+)?)\s*("
     + "|".join(
         map(re.escape, sorted(set(UNITS) | set(_UNIT_NAMES) | {"%", "％"}, key=len, reverse=True))
     )
@@ -138,8 +139,7 @@ def _value(s):
     if not s:
         return ""
     if "/" in s:
-        n, d = s.split("/")
-        return number(d.strip()) + "分之" + number(n.strip())
+        return formulas(s)
     if s.lower() in _CARD:
         return _CARD[s.lower()]
     if re.fullmatch(r"[-−]?\d+(?:\.\d+)?", s):
@@ -253,8 +253,8 @@ def audit(source, target):
             continue
         found = "、".join(s.text for s in dst if s.kind == span.kind)
         add(span.kind, _KEYS[span.kind] + "需核对", span.text, found, bool(found))
-    en = ungroup(_without_literals(source, src))
-    zh = ungroup(_without_literals(target, dst))
+    en = ungroup(linear_fractions(_without_literals(source, src)))
+    zh = ungroup(linear_fractions(_without_literals(target, dst)))
     compact = _tight(zh)
     shares = HALF.findall(en)
     if shares and half_count(zh) < len(shares):
@@ -333,7 +333,7 @@ def audit(source, target):
         unit = _UNIT_NAMES.get(m[2], m[2])
         if m[2] == "s" and re.fullmatch(r"\ds", m[0]):
             continue
-        amounts = [_tight(m[1]), number(m[1])]
+        amounts = [_tight(m[1]), formulas(m[1])]
         if unit in ("%", "％"):
             candidates = [s + "%" for s in amounts] + ["百分之" + s for s in amounts]
             if amounts[1].startswith("负"):
@@ -350,7 +350,7 @@ def audit(source, target):
         # whole quantities, including the sign and the end of 百分之三.
         options = "|".join(map(re.escape, candidates))
         end = rf"(?![\d{_CN}]|[.点][\d{_CN}])" if unit in ("%", "％") else "(?![A-Za-z])"
-        if not re.search(rf"(?<![负\d{_CN}-])(?<![\d{_CN}][.点])(?:{options}){end}", compact):
+        if not re.search(rf"(?<![负\d{_CN}-])(?<![\d{_CN}][.点又])(?:{options}){end}", compact):
             add("unit", "数值与单位需核对", m[0], zh[:80])
     _, ambiguous = verbal_math(en)
     if ambiguous:
