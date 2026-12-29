@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import ExitStack
 import datetime as dt
 import json
 import os
@@ -27,6 +28,8 @@ from .common import (
     failure_kind,
     file_identity,
     flush_file,
+    hold_reader,
+    sync_file,
     move_new,
     sync_directory,
     ff,
@@ -113,8 +116,9 @@ def save_spoken(job, request):
 
 
 def commit_edit(job, path, data, before):
-    with atomic(path, durable=True) as tmp:
-        tmp.write_bytes(data.encode("utf-8"))
+    payload = data.encode("utf-8")
+    with atomic(path) as tmp:
+        tmp.write_bytes(payload)
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         backup = job.path / "edits" / f"{stamp}-{path.name}"
         backup.parent.mkdir(exist_ok=True)
@@ -123,7 +127,13 @@ def commit_edit(job, path, data, before):
                 f.write(path.read_bytes())
                 flush_file(f)
             sync_directory(backup.parent)
+        # Both flushes can block. Check the staged bytes and the live revision
+        # after them, just before the atomic replacement.
+        sync_file(tmp)
+        if tmp.read_bytes() != payload:
+            raise DubError("暂存稿与提交内容不符，工作稿未替换。", kind="conflict")
         require_revision(job, before)
+    sync_directory(path.parent)
 
 
 def waveform(path):
@@ -332,23 +342,36 @@ def deliver(job, request):
             sha256=hashes,
         )
         write(staging / "delivery.json", receipt, durable=True)
-        for name, checksum in hashes.items():
-            notify("stage", label=f"核验副本 {name}")
-            dest = staging / name
-            if dest.is_symlink() or sha(dest) != checksum:
-                raise DubError(f"复制校验失败，{name} 已改变。", kind="conflict")
-        if read(staging / "delivery.json") != receipt or {
-            p.name for p in staging.iterdir()
-        } != hashes.keys() | {"delivery.json"}:
-            raise DubError("交付清单或文件集合已改变。", kind="conflict")
-        current = latest(job.path)
-        if (
-            current.cfg != job.cfg
-            or published_report(current) != report
-            or any(file_identity(job.path / n) != stamp for n, stamp in before.items())
-        ):
-            raise DubError("导出期间生成记录或成片已改变，请重新核对。", kind="conflict")
-        require_revision(job, request["revision"])
+        # A later readback (especially a long WAV) can take minutes. Protect
+        # earlier copies until the final checks. NTFS requires all handles
+        # inside the directory to be closed before renaming the directory.
+        with ExitStack() as locks:
+            stamps = {}
+            for name in (*hashes, "delivery.json"):
+                dest = staging / name
+                if dest.is_symlink() or not dest.is_file():
+                    raise DubError(f"交付文件缺失或类型已变。{name}", kind="conflict")
+                if os.name == "nt":
+                    hold_reader(locks, dest)
+                stamps[dest] = file_identity(dest)
+            for name, checksum in hashes.items():
+                notify("stage", label=f"核验副本 {name}")
+                if sha(staging / name) != checksum:
+                    raise DubError(f"复制校验失败，{name} 已改变。", kind="conflict")
+            current = latest(job.path)
+            if (
+                current.cfg != job.cfg
+                or published_report(current) != report
+                or any(file_identity(job.path / n) != stamp for n, stamp in before.items())
+            ):
+                raise DubError("导出期间生成记录或成片已改变，请重新核对。", kind="conflict")
+            require_revision(job, request["revision"])
+            if (
+                read(staging / "delivery.json") != receipt
+                or set(staging.iterdir()) != stamps.keys()
+                or any(p.is_symlink() or file_identity(p) != stamp for p, stamp in stamps.items())
+            ):
+                raise DubError("交付清单或文件集合已改变。", kind="conflict")
         publish_directory(staging, target)
     return receipt
 

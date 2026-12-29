@@ -132,15 +132,19 @@ def manifest(job: Job):
     if not isinstance(files, dict):
         raise DubError("成片复核记录缺少文件清单。", kind="cache")
     receipt = read(job.run / "mux.json", {})
-    if job.work != job.path and not (
-        receipt.get("review_digest") and receipt.get("files") and report.get("edition")
+    if (job.work != job.path or "working_files" in job.cfg) and not (
+        receipt.get("review_digest")
+        and receipt.get("files")
+        and report.get("edition")
+        and report.get("source_sha256")
+        and (job.cfg.get("subtitles") != "bilingual" or "layout_sha256" in report)
     ):
         raise DubError("未取得合成阶段的完整复核凭据。", kind="cache")
     if (
-        report.get("edition", job.run.name) != job.run.name
-        or report.get("source_sha256", job.cfg.get("sha256")) != job.cfg.get("sha256")
-        or receipt.get("files", files) != files
-        or receipt.get("review_digest", checksum) != checksum
+        ("edition" in report and report["edition"] != job.run.name)
+        or ("source_sha256" in report and report["source_sha256"] != job.cfg.get("sha256"))
+        or ("files" in receipt and receipt["files"] != files)
+        or ("review_digest" in receipt and receipt["review_digest"] != checksum)
     ):
         raise DubError("成片或复核记录与生成版本不同。", kind="conflict")
     return report
@@ -150,9 +154,11 @@ def published_report(job: Job):
     """Recheck the edition, layout and manuscript metadata independently of media I/O."""
     folder = job.path
     identity = read(folder / "job.json", {})
+    if "working_files" in job.cfg and not {"current", "completed"} <= identity.keys():
+        raise DubError("缺少已提交成片的版本记录，请重新生成。", kind="cache")
     if identity and (
-        identity.get("current", job.run.name) != job.run.name
-        or identity.get("completed", job.run.name) != job.run.name
+        ("current" in identity and identity["current"] != job.run.name)
+        or ("completed" in identity and identity["completed"] != job.run.name)
         or identity.get("sha256") != job.cfg["sha256"]
         or read(job.run / "metrics.json", {}).get("status") != "complete"
     ):

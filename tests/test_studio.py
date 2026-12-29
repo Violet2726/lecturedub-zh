@@ -345,6 +345,97 @@ class Studio(unittest.TestCase):
                 self.assertEqual(list(self.root.glob(".lecturedub-*")), [])
                 (self.job.path / name).write_bytes(original)
 
+    def test_edit_must_recheck_revision_after_staging_flush(self):
+        from lecturedub_zh import common
+
+        other = srt([Cue(0, 4500, "另一位校对者的现场修改。")]).encode()
+        old, flush = self.job.zh.read_bytes(), common.flush_file
+
+        def racing_write(stream):
+            flush(stream)
+            if Path(stream.name).name.startswith(".ld-"):
+                self.job.zh.write_bytes(other)
+
+        with patch.object(common, "flush_file", racing_write), self.assertRaises(DubError):
+            self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
+        self.assertEqual(self.job.zh.read_bytes(), other)
+        self.assertEqual([p.read_bytes() for p in (self.job.path / "edits").glob("*.srt")], [old])
+
+    def test_changed_staged_manuscript_is_not_a_successful_save(self):
+        from lecturedub_zh import common
+
+        original, flush = self.job.zh.read_bytes(), common.flush_file
+
+        def damaged_copy(stream):
+            flush(stream)
+            path = Path(stream.name)
+            if path.name.startswith(".ld-"):
+                path.write_bytes(b"!" * path.stat().st_size)
+
+        with (
+            patch.object(common, "flush_file", damaged_copy),
+            self.assertRaises(DubError) as caught,
+        ):
+            self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
+        self.assertEqual(self.job.zh.read_bytes(), original)
+        self.assertEqual(caught.exception.kind, "conflict")
+
+    def test_export_cannot_publish_a_copy_changed_after_its_own_readback(self):
+        import os
+
+        target = self.root / "late"
+        changed = False
+
+        def readback(path):
+            nonlocal changed
+            value = sha(path)
+            if path.name == "zh.srt" and path.parent.name.startswith(".lecturedub-"):
+                changed = True
+                movie = path.parent / "dubbed.mp4"
+                stat = movie.stat()
+                try:
+                    movie.write_bytes(b"x" * stat.st_size)
+                    os.utime(movie, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                except PermissionError:
+                    pass  # A Windows reader may exclude the writer instead.
+            return value
+
+        with patch.object(studio, "sha", readback):
+            try:
+                result = self.do("deliver", destination=str(target), revision=self.doc["revision"])
+            except DubError as exc:
+                self.assertEqual(exc.kind, "conflict")
+                self.assertFalse(target.exists())
+            else:
+                self.assertEqual(sha(target / "dubbed.mp4"), result["sha256"]["dubbed.mp4"])
+        self.assertTrue(changed)
+        self.assertEqual(list(self.root.glob(".lecturedub-*")), [])
+
+    def test_transactional_review_does_not_infer_missing_receipts_or_completion(self):
+        from lecturedub_zh.project import proof
+
+        job = self.job
+        job.cfg["working_files"] = {"zh.srt": sha(job.zh), "en.srt": sha(job.en)}
+        write(job.run / "config.json", job.cfg)
+        review = read(job.path / "review.json")
+        receipt = dict(files=review["files"], review_digest=review["digest"])
+        for omit in (None, "files", "review_digest", "completed"):
+            with self.subTest(omit=omit):
+                write(job.run / "mux.json", {k: v for k, v in receipt.items() if k != omit})
+                identity = dict(
+                    job.cfg, current=job.run.name, completed=job.run.name, proof=proof(job.run)
+                )
+                if omit == "completed":
+                    identity.pop("completed")
+                write(job.path / "job.json", identity)
+                doc = self.do("open")
+                self.assertEqual(doc["stage"], "mux" if omit is None else "edited")
+                if omit is not None:
+                    target = self.root / omit
+                    with self.assertRaises(DubError):
+                        self.do("deliver", destination=str(target), revision=doc["revision"])
+                    self.assertFalse(target.exists())
+
     def test_edit_backup_flush_failure_leaves_the_original(self):
         import os
         import stat
