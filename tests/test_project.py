@@ -285,6 +285,7 @@ class ProjectIntegrity(unittest.TestCase):
             self.assertEqual(blocked.exception.kind, "conflict")
         with locked(self.folder):
             self.assertEqual(self.job.zh.read_bytes(), b"manual")
+            self.assertEqual((job.run / "unpublished-zh.srt").read_bytes(), b"new:zh.srt")
             self.assertEqual(studio.latest(self.folder).run, self.job.run)
         path = self.folder / "job.json"
         write(path, {**read(path), "current": "../other"})

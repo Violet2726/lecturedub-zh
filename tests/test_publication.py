@@ -104,6 +104,97 @@ class Publication(unittest.TestCase):
         with project.locked(folder):
             return edition(folder, 2, reuse=reuse, stop=stop)
 
+    def test_failed_attempt_keeps_a_displaced_working_copy_outside_cleanup(self):
+        # A human changed a line after the last complete edition. An external
+        # file move during generation leaves the worker's copy as the only one.
+        for name in ("en.srt", "zh.srt"):
+            for replacement in (None, b"external change"):
+                with self.subTest(name=name, replacement=replacement):
+                    old = self.project()
+                    project.recover(old.path)
+                    live = old.path / name
+                    manual = srt([Cue(0, 5000, "Manual correction 甲")]).encode()
+                    live.write_bytes(manual)
+                    job = project.begin({**old.cfg, "run": str(old.path / "runs/3")})
+                    self.assertEqual((job.work / name).read_bytes(), manual)
+                    if replacement is None:
+                        live.unlink()
+                    else:
+                        live.write_bytes(replacement)
+                    with self.assertRaises(DubError):
+                        job.ensure_current()
+                    for _ in range(2):
+                        project.recover(job.path)
+                        self.assertEqual((job.run / ("previous-" + name)).read_bytes(), manual)
+                        self.assertEqual(live.read_bytes() if live.exists() else None, replacement)
+                        self.assertEqual(project.latest(job.path).run.name, "1")
+
+    def test_failed_attempt_does_not_replace_an_occupied_recovery_slot(self):
+        old = self.project()
+        project.recover(old.path)
+        job = project.begin({**old.cfg, "run": str(old.path / "runs/3")})
+        (job.path / "zh.srt").unlink()
+        backup = job.run / "previous-zh.srt"
+        backup.write_bytes(b"unrelated")
+        with self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual(backup.read_bytes(), b"unrelated")
+        self.assertTrue((job.work / "zh.srt").exists())
+
+    def test_displaced_copies_are_preflighted_and_preservation_can_restart(self):
+        old = self.project()
+        project.recover(old.path)
+        job = project.begin({**old.cfg, "run": str(old.path / "runs/3")})
+        originals = {name: (job.path / name).read_bytes() for name in ("en.srt", "zh.srt")}
+        for name in originals:
+            (job.path / name).unlink()
+        job.zh.write_bytes(b"partial")
+        before = snapshot(job.path)
+        with self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual(snapshot(job.path), before)
+        job.zh.write_bytes(originals["zh.srt"])
+        move = project.move_new
+
+        def stop_after_first(source, target):
+            move(source, target)
+            raise SystemExit
+
+        with patch.object(project, "move_new", stop_after_first), self.assertRaises(SystemExit):
+            project.recover(job.path)
+        project.recover(job.path)
+        self.assertEqual(
+            {name: (job.run / ("previous-" + name)).read_bytes() for name in originals}, originals
+        )
+
+    def test_a_change_during_final_source_read_cannot_advance_an_invalid_set(self):
+        from lecturedub_zh import common
+
+        for name in ("dubbed.mp4", "en.srt", ".cache/mandarin.wav", "review.json"):
+            with self.subTest(name=name):
+                job = self.project()
+                changed = False
+
+                def write_during_read(path):
+                    nonlocal changed
+                    if path == job.source:
+                        target = job.path / name
+                        try:
+                            target.write_bytes(b"other")
+                            changed = True
+                        except PermissionError:
+                            pass  # Windows may prevent the write at the filesystem.
+                    return sha(path)
+
+                with patch.object(common, "sha", write_during_read):
+                    try:
+                        project.commit(job)
+                    except DubError:
+                        self.assertTrue(changed)
+                self.assertEqual(read(job.path / "job.json")["current"], "1" if changed else "2")
+                if changed:
+                    self.assertTrue((job.work / ("old-" + Path(name).name)).is_file())
+
     def test_an_audio_track_switch_cannot_inherit_the_old_working_copy(self):
         job = self.project()
         project.recover(job.path)

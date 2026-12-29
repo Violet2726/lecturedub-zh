@@ -18,6 +18,7 @@ from .common import (
     DubError,
     digest,
     file_identity,
+    hold_reader,
     notify,
     read,
     sha,
@@ -112,20 +113,13 @@ def pin_models():
     held = {}
     with ExitStack() as stack:
         if os.name == "nt":
-            import _winapi
-
             for item in read(CODE / "assets.lock.json", []):
                 if item["group"] != "models":
                     continue
                 path = ROOT / item["path"]
                 try:
                     before = file_identity(path)
-                    # FILE_SHARE_READ allows native decoders to open the same bytes,
-                    # but denies competing writers and removal. No model data is read here.
-                    handle = _winapi.CreateFile(
-                        str(path), _winapi.GENERIC_READ, 1, 0, _winapi.OPEN_EXISTING, 0, 0
-                    )
-                    stack.callback(_winapi.CloseHandle, handle)
+                    hold_reader(stack, path)
                     if file_identity(path) == before:
                         held[digest(item["path"], item["sha256"], before)] = False
                 except OSError:

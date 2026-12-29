@@ -223,6 +223,14 @@ def reading_fingerprint(folder):
     return sha(path) if path.is_file() else None
 
 
+def hold_reader(stack: ExitStack, path: Path):
+    """Keep a local Windows file open for reading, denying writes and replacement."""
+    import _winapi
+
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 1, 0, _winapi.OPEN_EXISTING, 0, 0)
+    stack.callback(_winapi.CloseHandle, handle)
+
+
 def file_identity(path):
     """Cheap mid-run guard. A fresh invocation still hashes the complete input."""
     s = path.stat()

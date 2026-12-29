@@ -520,8 +520,9 @@ class Protocol(unittest.TestCase):
     def test_explicit_audio_selection_reaches_the_controller(self):
         request = dict(op="run", input="lecture.mp4", output="job", options=dict(audio_track=2))
         raw = json.dumps(dict(protocol=1, request=request)).encode() + b"\n"
-        with patch.object(studio.cli, "execute", return_value="run") as execute, patch.object(
-            studio, "dispatch", return_value={"edition": "run", "stage": "mux"}
+        with (
+            patch.object(studio.cli, "execute", return_value="run") as execute,
+            patch.object(studio, "dispatch", return_value={"edition": "run", "stage": "mux"}),
         ):
             studio.run(studio.decode_request(raw))
         self.assertEqual(execute.call_args.args[0].audio_track, 2)

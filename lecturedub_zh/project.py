@@ -6,9 +6,10 @@ the reusable content cache, but cannot replace a published track or working copy
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import sys
+import os
 import re
 import shutil
 
@@ -18,6 +19,7 @@ from .common import (
     digest,
     move_new,
     file_identity,
+    hold_reader,
     read,
     sha,
     rollback_moves,
@@ -242,6 +244,44 @@ def _resolve(folder, work, identity):
     sync_directory(work)
 
 
+def _keep_working_copies(folder, work):
+    """Never discard the last copy of a script moved by an external editor."""
+    staged = [name for name in TRACKS[:2] if (work / name).exists()]
+    if not staged:
+        return
+    before = read(_ordinary(work.parent / "config.json"), {}).get("working_files")
+    if not isinstance(before, dict) or not all(name in before for name in staged):
+        raise DubError(f"无法确认暂存稿来源，请保留 {work}", kind="cache")
+    moves = []
+    for name in staged:
+        original = before[name]
+        live = _fingerprint(folder / name)
+        if original is None or live == original:
+            continue
+        candidate = work / name
+        backup = work.parent / ("previous-" + name)
+        if _fingerprint(backup) == original:
+            continue
+        staged_hash = _fingerprint(candidate)
+        if staged_hash != original:
+            if live is None:
+                raise DubError(f"原稿缺失且无法核对暂存稿，保留现场。{candidate}", kind="conflict")
+            if staged_hash == live:
+                continue
+            # A separate edit is already live. A distinct, unverified candidate
+            # must not be promoted or described as the previous manuscript.
+            backup = work.parent / ("unpublished-" + name)
+        if _fingerprint(backup) is not None:
+            raise DubError(f"改稿备份位置已占用，保留两份文件。{backup}", kind="conflict")
+        moves.append((candidate, backup))
+    for source, target in moves:
+        sync_file(source)
+        move_new(source, target)
+        sync_directory(target.parent)
+        sync_directory(source.parent)
+        print(f"外部工作稿已变化，独立副本保留在 {target}", file=sys.stderr)
+
+
 def _cleanup(work):
     # No old-* file belongs to cleanup. Only a validated plan can retire backups.
     for name in FILES:
@@ -264,6 +304,8 @@ def recover(folder):
         return
     _ordinary(work / ".cache")
     _resolve(folder, work, identity)
+    if identity.get("current") != attempt:
+        _keep_working_copies(folder, work)
     # Terminal metrics are prepared before the switch. If the process died in
     # that gap, the last attempt did not commit, regardless of its exit intent.
     metrics = read(run / "metrics.json", {})
@@ -577,24 +619,33 @@ def _switch(job, staged, retained, stamp):
             move_new(target, work / ("old-" + target.name))
         move_new(work / name, target)
     _sync_switch(folder, work)
-    if any(
-        _fingerprint(folder / name) != expected for name, expected in (files | retained).items()
-    ) or any(
-        _fingerprint(work / ("old-" + Path(name).name)) != expected
-        for name, expected in originals.items()
-    ):
-        raise DubError("切换时生成记录或文件已改变，请核对现场。", kind="conflict")
-    job.ensure_inputs(publish=True)
-    if (
-        proof(job.run) != stamp
-        or _fingerprint(job.run / "review.json") != review
-        or _identity(folder) != identity
-        or read(journal) != plan
-    ):
-        raise DubError("切换时运行证据或回滚记录发生变化。", kind="conflict")
-    identity.update(current=job.run.name, proof=stamp, input=str(job.source), media=job.info)
-    origins = identity.setdefault("origins", {})
-    origins.update({name: staged[name] for name in TRACKS[2:] if name in staged})
-    if not job.cfg.get("stop_after"):
-        identity["completed"] = job.run.name
-    _save_identity(folder / "job.json", identity)
+    # The source re-read can take minutes. Keep the already verified set
+    # stable through that read and the pointer replacement, without a second
+    # media pass. POSIX also detects same-size rewrites through st_ctime_ns.
+    checks = {folder / name: value for name, value in (files | retained).items()}
+    checks.update({work / ("old-" + Path(n).name): h for n, h in originals.items()})
+    with ExitStack() as locks:
+        stamps = {}
+        for path, expected in checks.items():
+            if not _ordinary(path).is_file():
+                raise DubError(f"切换时文件缺失。{path}", kind="conflict")
+            if os.name == "nt":
+                hold_reader(locks, path)
+            stamps[path] = file_identity(path)
+            if sha(path) != expected:
+                raise DubError(f"切换时文件已改变，保留现场。{path}", kind="conflict")
+        job.ensure_inputs(publish=True)
+        if (
+            proof(job.run) != stamp
+            or _fingerprint(job.run / "review.json") != review
+            or _identity(folder) != identity
+            or read(journal) != plan
+            or any(not p.is_file() or file_identity(p) != before for p, before in stamps.items())
+        ):
+            raise DubError("切换时运行证据或回滚记录发生变化。", kind="conflict")
+        identity.update(current=job.run.name, proof=stamp, input=str(job.source), media=job.info)
+        origins = identity.setdefault("origins", {})
+        origins.update({name: staged[name] for name in TRACKS[2:] if name in staged})
+        if not job.cfg.get("stop_after"):
+            identity["completed"] = job.run.name
+        _save_identity(folder / "job.json", identity)
