@@ -729,20 +729,12 @@ class Job:
     def ensure_current(self, *, publish=False):
         """Check known stage inputs. Same-tick writes can evade stat comparisons."""
         if self.work != self.path:
-            for name, expected in self.cfg["working_files"].items():
+            for name in ("en.srt", "zh.srt"):
+                expected = self.cfg["working_files"][name]
                 path = self.path / name
                 if (sha(path) if path.is_file() else None) != expected:
                     raise DubError(f"运行期间 {name} 已变化，保留当前工作稿。", kind="conflict")
-        if self.cfg.get("spoken_sha256") != reading_fingerprint(self.path):
-            raise DubError("运行期间指定读稿发生变化，请核对并重新生成。", kind="conflict")
-        expected = self.cfg.get("source_stat")
-        if expected and (
-            not self.source.is_file()
-            or file_identity(self.source) != expected
-            or publish
-            and sha(self.source) != self.cfg["sha256"]
-        ):
-            raise DubError("运行期间片源发生变化，已停止。请检查原片并重新运行。", kind="conflict")
+        self.ensure_inputs(publish=publish)
         for path, stage, field in (
             (self.en, "asr", "english_sha256"),
             (self.zh, "translate", "chinese_sha256"),
@@ -752,6 +744,26 @@ class Job:
                 raise DubError(
                     f"运行期间 {path.name} 已修改，保留现有稿件，请重新运行。", kind="conflict"
                 )
+
+    def ensure_inputs(self, *, publish=False):
+        """Inputs not moved by publication must remain valid right up to the commit."""
+        expected = self.cfg.get("source_stat")
+        if expected and (
+            not self.source.is_file()
+            or file_identity(self.source) != expected
+            or publish
+            and (sha(self.source) != self.cfg["sha256"] or file_identity(self.source) != expected)
+        ):
+            raise DubError("运行期间片源发生变化，已停止。请检查原片并重新运行。", kind="conflict")
+        layout = self.path / "subtitle-layout.json"
+        files = self.cfg.get("working_files", {})
+        if (
+            layout.name in files
+            and (sha(layout) if layout.is_file() else None) != files[layout.name]
+        ):
+            raise DubError("运行期间字幕布局已改变。", kind="conflict")
+        if self.cfg.get("spoken_sha256") != reading_fingerprint(self.path):
+            raise DubError("运行期间指定读稿发生变化，请核对并重新生成。", kind="conflict")
 
     def cache_dir(self, name):
         path = self.cache / name

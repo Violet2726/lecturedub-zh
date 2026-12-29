@@ -517,6 +517,7 @@ def _switch(job, staged, retained, stamp):
         or digest(read(job.run / "config.json")) != digest(job.cfg)
     ):
         raise DubError("项目身份已变化，请重新载入。", kind="conflict")
+    review = _fingerprint(job.run / "review.json")
     files, originals = {}, {}
     if any(work.glob("old-*")) or (work / "rollback.json").exists():
         raise DubError("暂存目录已有发布记录或备份。", kind="conflict")
@@ -540,20 +541,20 @@ def _switch(job, staged, retained, stamp):
     for name, expected in retained.items():
         if _fingerprint(folder / name) != expected:
             raise DubError(f"复用文件缺失或已改变。{name}", kind="cache")
-    job.ensure_current(publish=True)
+    job.ensure_current()
     if _state(folder) != job.cfg["outputs"]:
         raise DubError("运行期间成片或复核文件已变化，已保留现有文件。", kind="conflict")
     sync_directory(work / ".cache")
-    write(
-        work / "rollback.json",
-        dict(
-            files=files,
-            originals=originals,
-            retained=retained,
-            digest=digest(job.run.name, files, originals, retained),
-        ),
-        durable=True,
+    journal = work / "rollback.json"
+    plan = dict(
+        files=files,
+        originals=originals,
+        retained=retained,
+        digest=digest(job.run.name, files, originals, retained),
     )
+    write(journal, plan, durable=True)
+    if read(journal) != plan:
+        raise DubError("无法核对回滚记录，未切换文件。", kind="cache")
     for name in files:
         target = folder / name
         if name in originals:
@@ -562,18 +563,21 @@ def _switch(job, staged, retained, stamp):
             raise DubError(f"发布目标已被占用。{target}", kind="conflict")
         os.replace(work / name, target)
     _sync_switch(folder, work)
-    if (
-        proof(job.run) != stamp
-        or _identity(folder) != identity
-        or any(
-            _fingerprint(folder / name) != expected for name, expected in (files | retained).items()
-        )
-        or any(
-            _fingerprint(work / ("old-" + Path(name).name)) != expected
-            for name, expected in originals.items()
-        )
+    if any(
+        _fingerprint(folder / name) != expected for name, expected in (files | retained).items()
+    ) or any(
+        _fingerprint(work / ("old-" + Path(name).name)) != expected
+        for name, expected in originals.items()
     ):
         raise DubError("切换时生成记录或文件已改变，请核对现场。", kind="conflict")
+    job.ensure_inputs(publish=True)
+    if (
+        proof(job.run) != stamp
+        or _fingerprint(job.run / "review.json") != review
+        or _identity(folder) != identity
+        or read(journal) != plan
+    ):
+        raise DubError("切换时运行证据或回滚记录发生变化。", kind="conflict")
     identity.update(current=job.run.name, proof=stamp, input=str(job.source), media=job.info)
     origins = identity.setdefault("origins", {})
     origins.update({name: staged[name] for name in TRACKS[2:] if name in staged})

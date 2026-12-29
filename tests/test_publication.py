@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from lecturedub_zh import project
-from lecturedub_zh.common import DubError, digest, read, record, sha, write
+from lecturedub_zh.common import DubError, digest, file_identity, read, record, sha, write
 from lecturedub_zh.review import _draft, publish_review
 from lecturedub_zh.subtitles import Cue, srt
 
@@ -33,7 +33,8 @@ def edition(folder, number, *, reuse=False, stop=None):
             media=dict(duration=5000),
             stop_after=stop,
             no_separate=True,
-            subtitles="existing",
+            subtitles="bilingual",
+            source_stat=file_identity(source),
             studio_options={},
         )
     )
@@ -240,6 +241,56 @@ class Publication(unittest.TestCase):
                 with self.assertRaises(DubError), project.locked(job.path):
                     project.latest(job.path)
                 self.assertEqual(snapshot(job.path), before)
+
+    def test_last_moment_input_and_journal_changes_block_commit(self):
+        replace = os.replace
+        for which in (
+            "source",
+            "spoken.json",
+            "subtitle-layout.json",
+            "rollback.json",
+            "runs/2/review.json",
+        ):
+            with self.subTest(which=which):
+                job = self.project()
+                old = job.mp4.read_bytes()
+
+                def change(src, dst):
+                    replace(src, dst)
+                    if Path(dst) == job.path / "review.json":
+                        if which == "source":
+                            job.source.write_bytes(b"other source")
+                        elif which == "rollback.json":
+                            (job.work / which).write_bytes(b"broken")
+                        else:
+                            (job.path / which).write_text("[]")
+
+                with patch("os.replace", change), self.assertRaises(DubError):
+                    project.commit(job)
+                self.assertEqual(read(job.path / "job.json")["current"], "1")
+                if which == "rollback.json":
+                    before = snapshot(job.path)
+                    with self.assertRaises(DubError):
+                        project.recover(job.path)
+                    self.assertEqual(snapshot(job.path), before)
+                else:
+                    project.recover(job.path)
+                    self.assertEqual(job.mp4.read_bytes(), old)
+
+    def test_source_replaced_while_final_hash_is_in_flight(self):
+        job = self.project()
+
+        def replace(path):
+            value = sha(path)
+            if path == job.source:
+                other = path.with_suffix(".other")
+                other.write_bytes(b"changed copy")
+                os.replace(other, path)
+            return value
+
+        with patch("lecturedub_zh.common.sha", replace), self.assertRaises(DubError):
+            project.commit(job)
+        self.assertEqual(read(job.path / "job.json")["current"], "1")
 
     def test_reused_bytes_changed_during_switch_cannot_be_committed(self):
         job = self.project(reuse=True)
