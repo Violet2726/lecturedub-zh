@@ -848,8 +848,8 @@ public partial class MainWindow : Window
         InspectorHeight.MaxHeight = Math.Max(176, room - PreviewHeight.MinHeight - 1);
         InspectorHeight.MinHeight = Math.Min(210, InspectorHeight.MaxHeight);
         double standard = Math.Clamp(room * .28, 216, 292);
-        double edit = Math.Clamp(preferences.EditorHeight ?? standard, InspectorHeight.MinHeight, InspectorHeight.MaxHeight);
-        InspectorHeight.Height = new GridLength(edit);
+        InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
+            InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
         WaveToggle.IsEnabled = fits;
         WaveToggle.ToolTip = !fits ? "增大窗口高度即可显示时间轴" : visible ? "收起时间轴   Ctrl+T" : "显示时间轴   Ctrl+T";
         WaveToggle.SetResourceReference(ForegroundProperty, !fits ? "Disabled" : visible ? "Accent" : "Muted");
@@ -859,8 +859,8 @@ public partial class MainWindow : Window
         EditorPanel.Height = folded ? strip : double.NaN;
         EditorPanel.BorderThickness = new Thickness(0, folded ? 1 : 0, 0, 0);
         EditorSplit.Visibility = ShowIf(!expanded && rows.Count > 0 && !folded);
-        Grid.SetRowSpan(ViewingPane, expanded || rows.Count == 0 || folded && below == 0 ? 3 : 1);
-        ViewingPane.Margin = new Thickness(0, 0, 0, folded && below == 0 ? strip : below);
+        Grid.SetRowSpan(ViewingPane, expanded || rows.Count == 0 || folded ? 3 : 1);
+        ViewingPane.Margin = new Thickness(0, 0, 0, below + (folded ? strip : 0));
         // Keep a single waveform and a single decoder. In a short window the
         // waveform uses the foot of the manuscript so the picture stays legible.
         if (!visible && WavePanel.IsKeyboardFocusWithin)
@@ -868,7 +868,7 @@ public partial class MainWindow : Window
         WavePanel.Visibility = ShowIf(visible);
         Grid.SetColumn(WavePanel, stacked ? 0 : 2);
         Grid.SetRowSpan(WavePanel, stacked || folded ? 3 : 1);
-        WavePanel.Height = below > 0 && folded ? wave + edit + 1 - strip : wave;
+        WavePanel.Height = wave;
         WavePanel.Margin = new Thickness(0, 0, 0, below > 0 && folded ? strip : 0);
         Transcript.Margin = new Thickness(0, 0, 0, stacked ? wave : 0);
         LayoutOverlay();

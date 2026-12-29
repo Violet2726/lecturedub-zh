@@ -341,20 +341,26 @@ static partial class Program
             win.PlayTime.Text == pausedClock && win.Lines.SelectedIndex == selectedIndex, "reading size reflows text only");
         await Picture("large");
         double manuscript = win.Lines.ActualHeight;
+        double waveHeight = win.WavePanel.ActualHeight;
         var selected = win.Lines.SelectedItem;
         var position = win.SeekBar.Value;
         Press(win.Lines, Key.F8);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
-        Require(win.Lines.ActualHeight > manuscript && win.Screen.ActualHeight == videoHeight &&
+        Record("reading_space", new { videoHeight, reading = win.Screen.ActualHeight,
+            waveHeight, wave = win.WavePanel.ActualHeight });
+        Require(win.Lines.ActualHeight > manuscript && win.Screen.ActualHeight > videoHeight &&
+            win.WavePanel.ActualHeight == waveHeight && CurrentPlayer(win) == player &&
+            Math.Abs(win.ViewingPane.TranslatePoint(new Point(0, win.ViewingPane.ActualHeight), win.WavePanel).Y) <= 2 &&
             win.Lines.SelectedItem == selected && win.SeekBar.Value == position && !win.Chinese.IsVisible &&
             win.MarkButton.IsVisible && win.PlaySource.IsVisible &&
             win.TotalText.Text.StartsWith("#" + ((ReviewRow)selected).Number + " / "),
-            "reading keeps sentence, video and review actions");
+            "reading gives the freed space to the same video and preserves the timeline and review actions");
         Press(win.Lines, Key.F2);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Require(win.Chinese.IsVisible && win.Chinese.Text == ((ReviewRow)selected).Chinese &&
             win.Lines.ActualHeight == manuscript && win.SeekBar.Value == position &&
-            win.TotalText.Text == total + " 句", "edit the same sentence from reading");
+            win.Screen.ActualHeight == videoHeight && win.WavePanel.ActualHeight == waveHeight &&
+            win.TotalText.Text == total + " 句", "edit the same sentence and restore the exact monitor geometry");
         win.Lines.Focus();
         Click(win.ReviewSizeButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
