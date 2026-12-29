@@ -113,7 +113,8 @@ public partial class MainWindow
         }
         finally { binding = false; }
         UpdateControls();
-        if (active != null && doc != null)
+        // The queue records the final state after a successful bind or recovery.
+        if (active != null && doc != null && active != running)
         {
             try { workspace.Save(active); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

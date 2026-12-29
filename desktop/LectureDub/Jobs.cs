@@ -186,7 +186,8 @@ public partial class MainWindow
             {
                 bool stopped = ex is OperationCanceledException;
                 project.ErrorKind = (ex as EngineException)?.Kind;
-                project.Error = stopped ? "任务已停止。重新生成将从已校验的片段继续。" : ex.Message;
+                project.Error = !stopped ? ex.Message :
+                    stopSource.IsCancellationRequested ? null : "生成意外中断。继续后将复用已校验的片段。";
                 // Keep editing disabled until the engine has recovered a possible
                 // interrupted switch and checked the previous edition again.
                 if (active == project && project.Revision != null && !exitPending && !closing)
@@ -213,13 +214,25 @@ public partial class MainWindow
                 elapsed.Stop();
             }
             if (closing) return;
-            try { workspace.Save(project); }
-            catch (Exception ex) { Report(ex); }
-            if (project.Error != null && active == project)
-            {
-                Warn(project.OpenError ?? project.Error, project.ErrorKind);
+            if (active == project && project.State is "interrupted" or "failed")
                 Status.Text = CanExport ? "本次未完成，仍可导出上次核验通过的成片" :
                     project.State == "interrupted" ? "任务可继续" : "生成未完成。请查看任务详情。";
+            string? issue = active == project ? project.OpenError ?? project.Error : null;
+            string? storageDetail = null;
+            try { workspace.Save(project); }
+            catch (Exception ex)
+            {
+                string action = ex is RecordChanged ? "记录已在外部更改，请重新打开工作站核对。" :
+                    "请检查文件占用、写入权限和磁盘空间。";
+                string message = $"未能更新“{project.Name}”的任务库状态。{action}";
+                issue = issue == null ? message : message + "\n" + issue;
+                storageDetail = ex.Message;
+                Status.Text = "任务库状态未保存";
+            }
+            if (issue != null)
+            {
+                Warn(issue, active == project ? project.ErrorKind : null);
+                if (storageDetail != null) Warning.ToolTip = issue + "\n" + storageDetail;
             }
             running = null;
             if (exitPending)

@@ -478,7 +478,12 @@ public partial class MainWindow : Window
         }
         Status.Text = project.NeedsRecovery ? "工作稿未载入，生成和交付已暂停" :
             project.IsBusy ? "任务执行期间，本项目暂时只读" :
-            document == null ? (project.State == "ready" ? "素材已导入，可选择生成方式" : "请检查上方提示或任务详情") :
+            document == null ? project.State switch
+            {
+                "ready" => "素材已导入，可选择生成方式",
+                "interrupted" => "任务可继续",
+                _ => "请检查上方提示或任务详情"
+            } :
             Dirty ? "已恢复未保存的本地草稿" : "本地工作稿已载入";
         if (preferences.Last != project.Id)
         {

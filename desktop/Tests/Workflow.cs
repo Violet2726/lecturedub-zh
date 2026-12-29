@@ -191,11 +191,26 @@ static partial class Program
         await Capture(win, output, "processing");
         await Wait(() => p.State == "running" && win.StopButton.IsEnabled && Directory.Exists(Path.Combine(p.Output, "runs")),
             "draft generation started");
-        Console.WriteLine("Stopping at " + win.RunStage.Text + " / " + p.State);
+        string metadata = Path.Combine(store.Root, "Library", p.Id + ".json");
+        using (File.OpenRead(metadata))
+        {
+            Click(win.StopButton);
+            await Wait(() => !p.IsBusy && win.GenerateButton.IsEnabled, "stop with a locked task record");
+            Require(p.State == "interrupted" && Workspace.Read<Project>(metadata)?.State == "running",
+                "the catalog could not record the stop");
+            Console.WriteLine("Stop feedback: " + win.Status.Text + " / " + win.Warning.Text);
+            Require(win.Banner.IsVisible && win.Warning.Text.Contains("任务库") && win.Warning.Text.Contains(p.Name) &&
+                win.Warning.Text.Contains("占用") && win.Warning.ToolTip?.ToString()?.Length > win.Warning.Text.Length,
+                "a normal stop must not hide a catalog write failure");
+        }
+        Click(win.EmptyAction);
+        await Wait(() => p.IsRunning && win.StopButton.IsEnabled, "resume after unlocking the catalog");
         Click(win.StopButton);
         await Wait(() => !p.IsBusy && win.GenerateButton.IsEnabled, "control returned after stopping");
         Require(p.State == "interrupted", $"stop and retain progress ({p.State}, {p.Error})");
         Require(win.EmptyAction.IsEnabled && win.EmptyAction.Content?.ToString() == "继续生成", "stopped job offers resume");
+        Require(Workspace.Read<Project>(metadata) is { State: "interrupted", Stop: "translate", Error: null } &&
+            !win.Banner.IsVisible, "explicit stop is resumable without reporting a failure");
         await SourcePicture("stopped");
         Click(win.EmptyAction);
         await Wait(() => p.State == "running" && win.Projects.IsEnabled, "resume from controls");
@@ -230,7 +245,12 @@ static partial class Program
         using (File.Open(extracted, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             RunDraft();
-            await Wait(() => p.State == "failed" && win.GenerateButton.IsEnabled, "failed extraction can be retried");
+            using (File.OpenRead(metadata))
+            {
+                await Wait(() => p.State == "failed" && win.GenerateButton.IsEnabled, "failed extraction can be retried");
+                Require(p.Error != null && win.Warning.Text.Contains("任务库") && win.Warning.Text.Contains(p.Error) &&
+                    win.RecoveryButton.IsVisible, "catalog errors preserve the generation failure and its recovery action");
+            }
             var after = await engine.Open(p);
             Require(after.Stage == "translate" && after.Edition == verified.Edition &&
                 after.Revision == verified.Revision && p.ErrorKind == "permission" && !p.NeedsRecovery &&
@@ -243,7 +263,6 @@ static partial class Program
             resumed.Warning == "" && p.Error == null, "only a successful retry advances the edition");
 
         win.Lines.SelectedIndex = 0;
-        string metadata = Path.Combine(store.Root, "Library", p.Id + ".json");
         using (File.OpenRead(metadata))
         {
             await win.ReviewLine();
