@@ -76,7 +76,7 @@ def parser():
     p.add_argument("--glossary", type=Path, help="频道术语 JSON 文件，指定保留、译法和读法")
     p.add_argument("--no-check", action="store_true", help="跳过中文回听和重读")
     p.add_argument("--no-retry", action="store_true", help="回听但不重读")
-    p.add_argument("--keep-original", action="store_true", help="附加可切换的英文音轨")
+    p.add_argument("--keep-original", action="store_true", help="附加所选的原声音轨")
     p.add_argument(
         "--subtitles",
         choices=("bilingual", "existing"),

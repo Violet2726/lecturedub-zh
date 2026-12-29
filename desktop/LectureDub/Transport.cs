@@ -186,7 +186,8 @@ public partial class MainWindow
             }
             playback.Pause();
             PreparePreview();
-            playback.Show(source, position, active.Media.Duration, chinese ? 0 : active.Media.VideoShiftUs, hold);
+            playback.Show(source, position, active.Media.Duration, chinese ? 0 : active.Media.VideoShiftUs,
+                hold, chinese ? 0 : active.Media.AudioOrdinal);
         }
         catch (Exception ex)
         {

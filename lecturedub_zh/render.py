@@ -381,9 +381,9 @@ def _encode(job, tmp, backend, directory, burn):
             second = ["-map", f"{extra}:a:0", "-c:a:1", "aac", "-b:a:1", "192k"]
         second += [
             "-metadata:s:a:1",
-            "language=eng",
+            f"language={job.info['audio_language']}",
             "-metadata:s:a:1",
-            "handler_name=English (original)",
+            "handler_name=Original",
             "-disposition:a:1",
             "0",
         ]
@@ -459,7 +459,12 @@ def validate_tracks(meta, job):
         raise DubError("输出轨道信息不完整。", kind="media")
     video = [s for s in streams if s.get("codec_type") == "video"]
     audio = [s for s in streams if s.get("codec_type") == "audio"]
-    expected = ["zho", "eng"] if job.cfg["keep_original"] else ["zho"]
+    expected = ["zho"]
+    if job.cfg["keep_original"]:
+        language = job.info.get("audio_language")
+        if not language:
+            raise DubError("缺少原声音轨的语言记录，请重新生成后再交付。", kind="media")
+        expected.append(language)
     if len(video) != 1 or len(streams) != len(audio) + 1 or not video[0].get("codec_name"):
         raise DubError("输出必须为一条视频轨及指定音轨。", kind="media")
     if len(audio) != len(expected):
@@ -475,7 +480,10 @@ def validate_tracks(meta, job):
             raise DubError("输出音轨或默认中文音轨设置不正确。", kind="media")
 
     starts, durations = [], {}
-    for name, track in zip(["video", *expected], video + audio, strict=True):
+    labels = ["video", "zho"]
+    if len(expected) == 2:
+        labels.append(f"original ({expected[1]})")
+    for name, track in zip(labels, video + audio, strict=True):
         start = media_number(track.get("start_time"), name + ".start_time")
         length = media_number(track.get("duration"), name + ".duration")
         if start is None or abs(start * 1000) > 5:
@@ -496,7 +504,7 @@ def validate_tracks(meta, job):
     return dict(
         video_ms=durations["video"],
         audio_ms=durations["zho"],
-        original_ms=durations.get("eng"),
+        original_ms=durations[labels[2]] if len(labels) == 3 else None,
         stream_start_ms=starts,
         frames=frames,
         codec=video[0]["codec_name"],

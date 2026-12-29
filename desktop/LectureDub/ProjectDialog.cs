@@ -109,7 +109,7 @@ internal sealed class ProjectDialog : Dialogs
             else Add("直接在双语稿中修订已导入的字幕。更换整份字幕请另建任务。", "Muted", 12);
         }
         var existing = Check("保留画面中已有的字幕，不再叠加双语字幕", initial.Subtitles == "existing");
-        var keep = Check("另存一条可切换的英文原声音轨", initial.KeepOriginal);
+        var keep = Check("另存一条可切换的原声音轨", initial.KeepOriginal);
         revealMore = MoreOptions("更多设置", "音色、术语与背景音", previous != null);
         var voice = Input("参考音色", "音频|*.wav;*.flac;*.m4a;*.mp3;*.aac;*.ogg", initial.Reference, "自动从原片选择清晰的人声");
         var terms = Input("术语表", "JSON 术语表|*.json", initial.Glossary, "可选，指定术语译法与读音");

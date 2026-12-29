@@ -20,10 +20,10 @@ internal sealed class Playback : IDisposable
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly Stopwatch clock = new();
     private string? file;
-    private int shift, length, volume, frameMs;
+    private int shift, length, volume, frameMs, audioOrdinal;
     private (int Start, int End, Cue Last)? range;
     private int? heldPicture;
-    private bool loading, seekPending;
+    private bool loading, seekPending, selectingAudio;
     private long lastNative;
     private float rate = 1;
     public int Position { get; private set; }
@@ -85,9 +85,9 @@ internal sealed class Playback : IDisposable
         view.Dispose();
     }
 
-    public void Show(string path, int ms, int duration, long videoShiftUs, int? hold = null)
+    public void Show(string path, int ms, int duration, long videoShiftUs, int? hold = null, int audio = 0)
     {
-        if (file == path && Player.State is not VLCState.Ended and not VLCState.Error)
+        if (file == path && audioOrdinal == audio && Player.State is not VLCState.Ended and not VLCState.Error)
         {
             Seek(ms, hold);
             return;
@@ -111,15 +111,18 @@ internal sealed class Playback : IDisposable
             active.Visibility = Visibility.Visible;
         }
         file = path;
+        audioOrdinal = audio;
         length = duration;
         shift = (int)Math.Round(videoShiftUs / 1000d);
         using var media = new Media(vlc, path, FromType.FromPath);
         // A zero-time pause may stop the demuxer before it has created a video
         // output. Prime it with a positive seek, then apply the exact pending time.
         media.AddOption(FormattableString.Invariant($":start-time={Math.Max(1, (hold ?? ms) - shift) / 1000d:F3}"));
+        media.AddOption(FormattableString.Invariant($":audio-track={audioOrdinal}"));
         media.AddOption(":start-paused");
         media.AddOption(":no-spu");
         loading = true;
+        selectingAudio = false;
         frameMs = 0;
         clock.Restart();
         Seek(ms, hold);
@@ -158,7 +161,7 @@ internal sealed class Playback : IDisposable
     {
         if (file != null && !loading && Player.State == VLCState.Ended)
         {
-            Show(file, ms, length, shift * 1000L, hold);
+            Show(file, ms, length, shift * 1000L, hold, audioOrdinal);
             return;
         }
         range = null;
@@ -187,7 +190,7 @@ internal sealed class Playback : IDisposable
         if (file == null) return;
         if (Player.State == VLCState.Ended && !loading)
         {
-            Show(file, from ?? Position, length, shift * 1000L);
+            Show(file, from ?? Position, length, shift * 1000L, audio: audioOrdinal);
             if (file == null) return;
         }
         if (from is int start)
@@ -273,6 +276,20 @@ internal sealed class Playback : IDisposable
                 return;
             }
             if (state != VLCState.Paused || Player.VoutCount == 0) return;
+            // MP4 can mark a non-default stream as disabled. VLC may ignore
+            // :audio-track in that case. Force its native ES id before unpausing.
+            var tracks = Player.AudioTrackDescription.Where(t => t.Id >= 0).ToArray();
+            if (audioOrdinal >= tracks.Length) return;
+            int id = tracks[audioOrdinal].Id;
+            if (Player.AudioTrack != id)
+            {
+                if (!selectingAudio)
+                {
+                    selectingAudio = true;
+                    if (!Player.SetAudioTrack(id)) Error("播放器无法选择与处理任务一致的音轨。");
+                }
+                return;
+            }
             using var media = Player.Media;
             var video = media!.Tracks.FirstOrDefault(t => t.TrackType == TrackType.Video).Data.Video;
             frameMs = video.FrameRateNum > 0 && video.FrameRateDen > 0

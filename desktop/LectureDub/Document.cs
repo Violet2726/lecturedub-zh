@@ -46,9 +46,25 @@ internal static class Format
 }
 
 internal sealed record MediaInfo(int Duration, int Width, int Height, string Codec,
-    int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1, string? SourceSha256 = null)
+    int? EnglishStream, long VideoShiftUs, string? Poster = null, int AudioStreams = 1, string? SourceSha256 = null,
+    int AudioOrdinal = 0, string? AudioLanguage = null)
 {
+    [JsonIgnore] public string AudioSummary
+    {
+        get
+        {
+            string language = AudioLanguage switch
+            {
+                "eng" => "英语", "zho" or "chi" => "中文", null or "und" => "语言未标注",
+                _ => AudioLanguage.ToUpperInvariant()
+            };
+            return AudioStreams > 1 ? $"音轨 {AudioOrdinal + 1}/{AudioStreams} · {language}" : language;
+        }
+    }
+
     [JsonIgnore] public bool Valid => Duration > 0 && Width > 0 && Height > 0 &&
+        AudioOrdinal >= 0 && AudioOrdinal < AudioStreams &&
+        (AudioLanguage == null || AudioLanguage.Length == 3 && AudioLanguage.All(char.IsAsciiLetterLower)) &&
         !string.IsNullOrWhiteSpace(Codec) && (SourceSha256 == null || Format.IsDigest(SourceSha256));
 }
 

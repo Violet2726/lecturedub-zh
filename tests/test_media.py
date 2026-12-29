@@ -494,13 +494,16 @@ class Media(unittest.TestCase):
             self.assertEqual(checks["captions"]["pixels"][lang]["checked"], 2)
         tracks = probe(job.mp4)["streams"]
         self.assertEqual([s["codec_type"] for s in tracks], ["video", "audio", "audio"])
-        self.assertEqual([s["tags"]["language"] for s in tracks[1:]], ["zho", "eng"])
+        # A synthetic tone has no declared language. Explicit English sources
+        # are checked separately against the actual selected and decoded track.
+        self.assertEqual(probe(src)["streams"][1]["tags"]["language"], "und")
+        self.assertEqual([s["tags"]["language"] for s in tracks[1:]], ["zho", "und"])
         self.assertEqual(tracks[0]["codec_name"], "h264")
         with sf.SoundFile(job.cache / "mandarin.wav") as prepared:
             self.assertEqual(len(prepared), 5 * SR)
         # A changed recording with identical on-screen captions needs no
         # video encoder. Verify both that the audio changed and that the
-        # English original was carried over from the source.
+        # original recording was carried over from the source.
         video = video_hash(job.mp4)
         prior = record(job.mp4)
         voice = wav(job, rows[0])
@@ -611,6 +614,116 @@ class MediaIntegrity(unittest.TestCase):
         self.assertEqual(
             packets(discard + row + b"program,stream,0,2\nstream,0,2\n"), [(0.04, None, 0.04)]
         )
+
+    def two_tones(self, first, second, default, *, ext="mp4", codec="aac"):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        video = root / ("多音轨." + ext)
+        ff(
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=320x180:r=25:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=310:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=790:d=2",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:a",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            codec,
+            "-metadata:s:a:0",
+            "language=" + first,
+            "-metadata:s:a:1",
+            "language=" + second,
+            "-disposition:a:0",
+            "default" if default == 0 else "0",
+            "-disposition:a:1",
+            "default" if default == 1 else "0",
+            video,
+        )
+        return Job(
+            dict(
+                input=str(video),
+                output=str(root),
+                run=str(root),
+                media=source_info(video),
+                keep_original=True,
+                no_separate=True,
+                sha256=record(video)["sha256"],
+            )
+        )
+
+    def frequency(self, file, stream="0:a:0"):
+        pcm = np.frombuffer(
+            ff("-i", file, "-map", stream, "-ac", 1, "-ar", 8000, "-t", 1, "-f", "f32le", "pipe:1"),
+            dtype="<f4",
+        )
+        self.assertEqual(len(pcm), 8000)
+        return int(np.abs(np.fft.rfft(pcm)).argmax())
+
+    def test_audio_choice_and_metadata_across_real_containers(self):
+        for first, second, default, expected, ext, codec in (
+            ("fra", "eng", 1, 1, "mp4", "aac"),
+            ("zho", "eng", 0, 1, "mp4", "aac"),
+            ("eng", "eng", 1, 1, "mp4", "aac"),
+            ("fra", "jpn", 1, 1, "mp4", "aac"),
+            ("und", "und", 1, 1, "mp4", "aac"),
+            ("zho", "fra", 0, 0, "mp4", "aac"),
+            ("spa", "en-US", 0, 1, "mkv", "flac"),
+            ("deu", "jpn", 0, 0, "mkv", "flac"),
+        ):
+            with self.subTest(languages=(first, second), default=default, container=ext):
+                job = self.two_tones(first, second, default, ext=ext, codec=codec)
+                self.assertEqual(job.info["audio"], expected + 1)
+                extract(job)
+                tone = (310, 790)[expected]
+                self.assertEqual(self.frequency(job.cache / "source.flac"), tone)
+                sf.write(job.cache / "mandarin.wav", np.zeros(2 * SR), SR)
+                render._encode(job, job.mp4, "copy", job.path, False)
+                self.assertEqual(self.frequency(job.mp4, "0:a:1"), tone)
+                tracks = probe(job.mp4)["streams"]
+                language = (first, second)[expected]
+                if language == "en-US":
+                    language = "eng"
+                self.assertEqual(tracks[2]["tags"]["language"], language)
+                self.assertEqual(job.info["audio_ordinal"], expected)
+                self.assertEqual(job.info["audio_language"], language)
+                media = render._validate(job.mp4, job)
+                self.assertLessEqual(abs(media["original_ms"] - 2000), 70)
+                self.assertLessEqual(abs(media["audio_ms"] - 2000), 70)
+                tracks[2]["tags"]["language"] = "und" if language != "und" else "eng"
+                with self.assertRaises(DubError):
+                    render.validate_tracks(dict(streams=tracks), job)
+
+    def test_identical_clocks_do_not_reuse_another_source_track(self):
+        job = self.two_tones("eng", "eng", 0)
+        self.assertFalse(extract(job)["cached"])
+        self.assertEqual(self.frequency(job.cache / "source.flac"), 310)
+        job.info["audio"] = 2
+        self.assertFalse(extract(job)["cached"])
+        self.assertEqual(self.frequency(job.cache / "source.flac"), 790)
+        self.assertTrue(extract(job)["cached"])
+
+    def test_main_track_beats_commentary_and_malformed_track_indexes_are_rejected(self):
+        from lecturedub_zh.common import _source_info
+
+        job = self.two_tones("eng", "eng", 0)
+        meta = probe(job.source)
+        meta["streams"][1]["disposition"]["comment"] = 1
+        self.assertEqual(_source_info(job.source, meta)["audio"], 2)
+        meta["streams"][2]["index"] = 1
+        with self.assertRaises(DubError):
+            _source_info(job.source, meta)
 
     def test_two_audio_tracks_are_independent(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "short-second-track.mp4"

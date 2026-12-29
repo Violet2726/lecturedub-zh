@@ -101,7 +101,7 @@ def timing_stats(example, words):
 def intro_audio(job):
     import numpy as np
 
-    def audio(path):
+    def audio(path, stream):
         return np.frombuffer(
             ff(
                 "-i",
@@ -109,7 +109,7 @@ def intro_audio(job):
                 "-t",
                 20,
                 "-map",
-                "0:a:0",
+                stream,
                 "-ac",
                 1,
                 "-ar",
@@ -121,7 +121,7 @@ def intro_audio(job):
             dtype="<f4",
         )
 
-    src, out = audio(job.source), audio(job.mp4)
+    src, out = audio(job.source, f"0:{job.info['audio']}"), audio(job.mp4, "0:a:0")
     size = min(len(src), len(out))
 
     def signal(x):
@@ -521,8 +521,8 @@ def verify(job, example=None):
                 "-i", path, "-map", idx, "-c", "copy", "-f", "hash", "-hash", "sha256", "pipe:1"
             )
 
-        if packets(job.source, "0:a:0") != packets(job.mp4, "0:a:1"):
-            raise DubError("保留的英文原声与原片数据不一致。")
+        if packets(job.source, f"0:{job.info['audio']}") != packets(job.mp4, "0:a:1"):
+            raise DubError("保留的原声与所选片源音轨不一致。")
         result["original_audio_identical"] = True
     if example:
         result["english"] = asr_stats(example, en)

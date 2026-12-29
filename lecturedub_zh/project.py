@@ -69,6 +69,7 @@ def _identity(folder):
         or (
             "current" not in record and record.keys() & {"proof", "origins", "attempt", "completed"}
         )
+        or not isinstance(record.get("media"), dict)
         or not isinstance(record.get("input"), str)
         or not isinstance(record.get("origins", {}), dict)
         or record.get("origins", {}).keys() - set(TRACKS[2:])
@@ -323,6 +324,10 @@ def begin(config):
         ):
             raise DubError(
                 "输入内容或分离模式已变，请另建任务，保留原任务和手工字幕。", kind="conflict"
+            )
+        if previous.get("media", {}).get("audio") != config["media"].get("audio"):
+            raise DubError(
+                "自动选择的音轨与原任务不同。请另建任务，保留原稿和成片。", kind="conflict"
             )
         current = previous["current"] if "current" in previous else _history(folder)[0]
         if current:

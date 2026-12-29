@@ -114,6 +114,10 @@ static partial class Program
             Media = new(6000, 1280, 720, "h264", null, 0),
             State = "running"
         };
+        var alternate = p.Media with { AudioStreams = 2, AudioOrdinal = 1, AudioLanguage = "eng" };
+        Require(alternate.Valid && alternate.AudioSummary == "音轨 2/2 · 英语" &&
+            !(alternate with { AudioOrdinal = 2 }).Valid && !(alternate with { AudioOrdinal = -1 }).Valid &&
+            !(alternate with { AudioLanguage = "EN" }).Valid, "selected audio is in range and labeled");
         workspace.Save(p);
         workspace.ClearDraft(p);
         Require(!p.HasDraft && workspace.GetDraft(p) == null, "fresh workspace can close without a draft folder");
@@ -343,7 +347,8 @@ static partial class Program
             var expected = chinese ? mixed : project.Input;
             if (!string.Equals(new Uri(active.Mrl).LocalPath, expected, StringComparison.OrdinalIgnoreCase) ||
                 Math.Abs(player.Time + (chinese ? 0 : doc.Media.VideoShiftUs / 1000) - win.SeekBar.Value) > 250 ||
-                chinese && player.AudioTrack != player.AudioTrackDescription.First(t => t.Id >= 0).Id)
+                player.AudioTrack != player.AudioTrackDescription.Where(t => t.Id >= 0)
+                    .ElementAt(chinese ? 0 : doc.Media.AudioOrdinal).Id)
                 throw new InvalidOperationException($"Wrong media, clock or audio after switch {i + 1}.");
             Click(win.PlayButton);
             await Wait(() => player.State == VLCState.Playing && win.SeekBar.Value >= anchor + 450 &&

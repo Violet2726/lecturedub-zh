@@ -103,6 +103,22 @@ class Publication(unittest.TestCase):
         with project.locked(folder):
             return edition(folder, 2, reuse=reuse, stop=stop)
 
+    def test_an_audio_track_switch_cannot_inherit_the_old_working_copy(self):
+        job = self.project()
+        project.recover(job.path)
+        path = job.path / "job.json"
+        # An existing source fingerprint covers the whole container, not one track.
+        record = read(path)
+        record.pop("state_digest", None)
+        record["media"]["audio"] = 1
+        write(path, record)
+        before = snapshot(job.path)
+        with self.assertRaisesRegex(DubError, "音轨"):
+            project.begin(
+                {**job.cfg, "media": dict(job.info, audio=2), "run": str(job.path / "runs/3")}
+            )
+        self.assertEqual(snapshot(job.path), before)
+
     def test_missing_staged_movie_never_certifies_old_movie(self):
         job = self.project()
         old = job.mp4.read_bytes()

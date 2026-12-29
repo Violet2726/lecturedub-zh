@@ -40,7 +40,7 @@ def timing_filters(job):
 def extract(job: Job):
     src = job.cache / "source.flac"
     tag = job.cache / "extract.json"
-    key = digest("extract-v2", job.cfg["sha256"], timing_filters(job))
+    key = digest("extract-v3", job.cfg["sha256"], job.info["audio"], timing_filters(job))
     old = read(tag, {})
     if old.get("key") == key and valid(src, old.get("source")):
         return dict(summary="已复用原音轨", cached=True)

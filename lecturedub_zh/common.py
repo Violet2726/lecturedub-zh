@@ -460,6 +460,33 @@ def source_info(path: Path) -> dict:
         raise DubError("媒体轨道、时钟或画幅参数无效，请检查片源。", kind="media") from exc
 
 
+def _language(track):
+    # MP4's mdhd field carries three lower-case letters. Keep unknown languages
+    # explicitly undetermined instead of attributing an untagged recording to English.
+    value = track.get("tags", {}).get("language")
+    code = value.lower().replace("_", "-").partition("-")[0] if isinstance(value, str) else ""
+    if len(code) == 3 and code.isascii() and code.isalpha():
+        return code
+    return {"en": "eng", "zh": "zho"}.get(code, "und")
+
+
+def _audio_priority(track):
+    flags = track.get("disposition", {})
+    if not isinstance(flags, dict):
+        raise DubError("音轨标志格式无效。", kind="media")
+
+    def flag(name):
+        value = flags.get(name, 0)
+        if type(value) is not int or value not in (0, 1):
+            raise DubError(f"音轨标志 {name} 无效。", kind="media")
+        return value
+
+    auxiliary = any(
+        flag(k) for k in ("comment", "visual_impaired", "descriptions", "clean_effects", "karaoke")
+    )
+    return not auxiliary, _language(track) == "eng", flag("default"), flag("original")
+
+
 def _source_info(path, meta):
     tracks = meta["streams"]
     container = meta.get("format", {})
@@ -471,16 +498,16 @@ def _source_info(path, meta):
         ),
         None,
     )
-    aud = next((s for s in tracks if s.get("codec_type") == "audio"), None)
-    if not vid or not aud:
+    audio_tracks = [s for s in tracks if s.get("codec_type") == "audio"]
+    if not vid or not audio_tracks:
         raise DubError("输入必须有视频和音频流。", kind="media")
+    if len({media_count(track, "index") for track in tracks}) != len(tracks):
+        raise DubError("片源的轨道编号重复，无法可靠选轨。", kind="media")
+    # LibVLC takes the ordinal among audio tracks. FFmpeg uses the global index.
+    ordinal, aud = max(enumerate(audio_tracks), key=lambda pair: _audio_priority(pair[1]))
     video = media_count(vid, "index")
     audio = media_count(aud, "index")
-    if (
-        video == audio
-        or not isinstance(vid.get("codec_name"), str)
-        or not vid["codec_name"].strip()
-    ):
+    if not isinstance(vid.get("codec_name"), str) or not vid["codec_name"].strip():
         raise DubError("视频编码或音视频轨道编号无效。", kind="media")
     origin = media_number(container.get("start_time"), "format.start_time", default=0)
     v0 = media_number(vid.get("start_time"), "video.start_time", default=origin)
@@ -515,8 +542,7 @@ def _source_info(path, meta):
         for track in tracks
         if track.get("codec_type") == "subtitle"
         and track.get("codec_name") in {"subrip", "webvtt", "mov_text", "ass", "ssa", "text"}
-        and str(track.get("tags", {}).get("language", "")).lower()
-        in {"en", "eng", "en-us", "en-gb"}
+        and _language(track) == "eng"
         and not track.get("disposition", {}).get("forced")
     ]
     tags = container.get("tags", {})
@@ -525,7 +551,9 @@ def _source_info(path, meta):
         duration=round(length * 1000),
         video=video,
         audio=audio,
-        audio_streams=sum(s.get("codec_type") == "audio" for s in tracks),
+        audio_streams=len(audio_tracks),
+        audio_ordinal=ordinal,
+        audio_language=_language(aud),
         copyright=str(tags.get("copyright") or tags.get("COPYRIGHT") or "")[:1400],
         codec=vid["codec_name"],
         offset=round((a0 - v0) * 1000),

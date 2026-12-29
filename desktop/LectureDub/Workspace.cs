@@ -132,7 +132,7 @@ internal sealed class Project : Observable
             throw new EngineException("source", "任务库和工作稿指向不同的原片。");
         if (Media.Duration != doc.Media.Duration || Media.Width != doc.Media.Width || Media.Height != doc.Media.Height)
             throw new EngineException("cache", "任务库和工作稿的时长或画幅不一致，请检查任务目录。");
-        if (Media.SourceSha256 == null) Media = Media with { SourceSha256 = doc.Media.SourceSha256 };
+        Media = doc.Media with { Poster = Media.Poster };
         return doc;
     }
 
