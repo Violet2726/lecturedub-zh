@@ -430,10 +430,13 @@ public partial class MainWindow
     private void CycleFocus(bool backwards)
     {
         // Skip collapsed panels and keep focus inside the current workspace.
+        FrameworkElement manuscript = InputTracks.IsVisible ? InputTracks : AllTab.IsVisible ? AllTab : EmptyAction;
+        if (Lines.HasItems)
+            manuscript = Lines.ItemContainerGenerator.ContainerFromItem(current) as ListBoxItem ?? (FrameworkElement)Lines;
         (FrameworkElement panel, FrameworkElement target)[] stops =
         [
             (RailPanel, Projects),
-            (Transcript, InputTracks.IsVisible ? InputTracks : Lines.HasItems ? Lines : AllTab.IsVisible ? AllTab : EmptyAction),
+            (Transcript, manuscript),
             (VideoPanel, PlayButton),
             (EditorPanel, reading ? PlaySource : TextTab.IsChecked == true ? Chinese : VoiceTab),
             (WavePanel, Track)

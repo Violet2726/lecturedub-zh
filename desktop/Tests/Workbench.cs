@@ -169,6 +169,8 @@ static partial class Program
             win.SnapsToDevicePixels && win.Chinese.FontWeight == FontWeights.Normal &&
             TextBlock.GetLineHeight(win.Chinese) == SentenceView.Leading(win.Chinese.FontSize),
             "static aligned text and consistent editor leading");
+        Require(win.JumpButton.ActualHeight >= 24 && win.SeekBar.ActualHeight >= 23 &&
+            win.JumpButton.IsAncestorOf(win.PreviewInfo), "one full-size target for the timecode and preview label");
         var unnamed = Controls<Control>(win).Where(c => c.IsVisible && c.IsEnabled &&
             c is Button or RadioButton or CheckBox or Slider or TextBox &&
             string.IsNullOrWhiteSpace(UIElementAutomationPeer.CreatePeerForElement(c)?.GetName()))
@@ -618,6 +620,27 @@ static partial class Program
             if (bottom < win.Lines.ActualHeight - 2) gaps++;
         });
         Require(gaps == 0, "realized rows cover the transcript after short scrolls");
+
+        // A fractional context rectangle can never settle on a rounded
+        // viewport. Count actual routed requests, independent of CPU speed.
+        win.Width = 1230; win.Height = 700;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        int brings = 0, maximumBrings = 0;
+        RequestBringIntoViewEventHandler observe = (_, _) => brings++;
+        win.Lines.AddHandler(FrameworkElement.RequestBringIntoViewEvent, observe, true);
+        for (int i = 1; i <= 12; i++)
+        {
+            brings = 0;
+            win.Lines.SelectedIndex = i * (total - 1) / 13;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            maximumBrings = Math.Max(maximumBrings, brings);
+            Require(SelectionVisible(), "small viewport keeps the requested sentence visible");
+        }
+        win.Lines.RemoveHandler(FrameworkElement.RequestBringIntoViewEvent, observe);
+        Record("max_bring_requests", maximumBrings);
+        Require(maximumBrings is > 0 and < 32, "context reveal converges without repeated fractional scrolls");
+        win.Width = 1480; win.Height = 960;
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Click(win.FollowButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double startWidth = win.Transcript.ActualWidth, startHeight = win.EditorPanel.ActualHeight;
@@ -636,7 +659,9 @@ static partial class Program
         win.TextTab.IsChecked = true;
         win.Lines.Focus();
         Press(win.Lines, Key.F6);
-        Require(win.PlayButton.IsKeyboardFocused, "F6 moves from transcript to player");
+        Require(win.PlayButton.IsKeyboardFocused &&
+            win.PlayButton.Template.FindName("PlayFocus", win.PlayButton) is System.Windows.Shapes.Ellipse { Stroke: not null },
+            "F6 moves from transcript to visible player focus");
         Press(win.PlayButton, Key.F6);
         Require(win.Chinese.IsKeyboardFocusWithin, "F6 reaches the translation field");
         Press(win.Chinese, Key.F6);
@@ -681,6 +706,21 @@ static partial class Program
             win.SeekBar.Value == point, "seek outside a filter keeps both the search query and exact media position");
         win.Find.Clear();
         string draft = win.Chinese.Text + "（草稿）";
+        var checkpoint = Stopwatch.StartNew();
+        string draftPath = Path.Combine(store.Root, "Drafts", project.Id + ".json");
+        int changes = 0;
+        while (checkpoint.ElapsedMilliseconds < 5000 && !File.Exists(draftPath))
+        {
+            win.Chinese.Text = draft + ++changes;
+            await Task.Delay(80);
+        }
+        Record("continuous_input_ms", checkpoint.ElapsedMilliseconds);
+        var auto = Workspace.Read<Draft>(draftPath);
+        Require(changes > 1 && auto != null && auto.Revision == doc.Revision &&
+            auto.Cues[total - 2].Text.StartsWith(draft, StringComparison.Ordinal),
+            "continuous typing checkpoints without waiting for an idle gap");
+        Require(Workspace.Read<Project>(Path.Combine(store.Root, "Library", project.Id + ".json"))?.Position == point,
+            "a crash can reopen the active sentence before a normal close");
         win.Chinese.Text = draft;
         await ChooseSize(18);
         Require(win.Chinese.Text == draft && win.SaveButton.IsEnabled, "reading size preserves unsaved input");

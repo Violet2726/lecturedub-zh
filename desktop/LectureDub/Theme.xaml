@@ -426,18 +426,21 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid Background="Transparent">
-                        <Border x:Name="Line" Margin="10,1,1,1" CornerRadius="{StaticResource ControlCorner}"/>
+                        <Border x:Name="Line" Margin="10,1,1,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1"/>
                         <ContentPresenter/>
                         <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="10,11,0,11" CornerRadius="1.5"/>
                         <Border x:Name="Focus" Margin="10,1,1,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Line" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+                        <!-- A stationary pointer crosses rows while scrolling. A rollover here
+                             schedules a second paint after the input hit test. Keep the hand
+                             cursor and reserve row emphasis for the selection and keyboard. -->
                         <DataTrigger Binding="{Binding SearchHit}" Value="True">
                             <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Amber}"/>
                         </DataTrigger>
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="Line" Property="Background" Value="{DynamicResource Selection}"/>
+                            <Setter TargetName="Line" Property="BorderBrush" Value="{DynamicResource StateOutline}"/>
                             <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Accent}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
@@ -530,13 +533,7 @@
         <Setter Property="Width" Value="32"/>
     </Style>
     <Style x:Key="Play" TargetType="Button" BasedOn="{StaticResource Transport}">
-        <Setter Property="FocusVisualStyle">
-            <Setter.Value><Style TargetType="Control">
-                <Setter Property="Template">
-                    <Setter.Value><ControlTemplate><Ellipse Stroke="{StaticResource PlayerAccent}" StrokeThickness="2" Margin="-4"/></ControlTemplate></Setter.Value>
-                </Setter>
-            </Style></Setter.Value>
-        </Setter>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="ContentTemplate" Value="{StaticResource SolidIcon}"/>
         <Setter Property="Width" Value="36"/>
         <Setter Property="Height" Value="36"/>
@@ -545,10 +542,12 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
+                        <Ellipse x:Name="PlayFocus" Margin="-4" StrokeThickness="2" IsHitTestVisible="False"/>
                         <Ellipse x:Name="PlayDisc" Fill="{StaticResource PlayerText}" StrokeThickness="2"/>
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PlayFocus" Property="Stroke" Value="{StaticResource PlayerAccent}"/></Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlayDisc" Property="Fill" Value="#D5CFFF"/></Trigger>
                         <Trigger Property="IsPressed" Value="True"><Setter TargetName="PlayDisc" Property="Fill" Value="#BFBAF8"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="PlayDisc" Property="Fill" Value="{StaticResource PlayerDisabled}"/></Trigger>

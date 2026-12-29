@@ -68,7 +68,7 @@ public partial class MainWindow : Window
         {
             if (overlayOpen && !RailPanel.IsMouseOver && !LibraryButton.IsMouseOver) DismissLibrary();
         };
-        draftTimer.Tick += (_, _) => SaveDraft();
+        draftTimer.Tick += CheckpointDraft;
         elapsedTimer.Tick += (_, _) => UpdateElapsed();
         Track.Seek += SeekTo;
         Track.ScrubStarted += () => playback?.Pause();
@@ -900,15 +900,15 @@ public partial class MainWindow : Window
         VideoPanel.Padding = new Thickness(inset, inset, inset, 0);
         double bar = height < 310 ? 58 : height < 480 ? 66 : 72;
         TransportHeight.Height = new GridLength(bar);
-        SeekBar.Margin = new Thickness(0, bar == 72 ? 4 : 0, 0, 0);
-        TransportBar.Margin = new Thickness(0, bar == 72 ? 17 : 13, 0, bar == 58 ? 1 : 4);
+        SeekBar.Height = bar == 58 ? 16 : 24;
+        TransportBar.Margin = new Thickness(0, bar == 58 ? 13 : 20, 0, bar == 58 ? 1 : 4);
         double available = width - inset * 2;
         bool tight = available < 490;
         double segment = available < 408 ? 2 : tight ? 6 : 10;
         Original.Padding = Dubbed.Padding = new Thickness(segment, 4, segment, 4);
         ClockGroup.Orientation = available < (hours ? 888 : 750) ? Orientation.Vertical : Orientation.Horizontal;
-        ClockGroup.Margin = new Thickness(tight ? 1 : 11, 0, 0, 0);
-        PreviewInfo.Margin = new Thickness(ClockGroup.Orientation == Orientation.Vertical ? 4 : 10, 0, 0, 0);
+        JumpButton.Margin = new Thickness(tight ? 1 : 11, 0, 0, 0);
+        PreviewInfo.Margin = new Thickness(ClockGroup.Orientation == Orientation.Vertical ? 0 : 10, 0, 0, 0);
         PlayTime.FontSize = tight ? hours ? 11 : 12 : 14;
         Sound.Visibility = ShowIf(available >= 586);
         TotalTime.Visibility = ShowIf(available >= (hours ? 755 : 660));

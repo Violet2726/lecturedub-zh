@@ -15,7 +15,8 @@ public partial class MainWindow
     private ReviewRow? current;
     private string filter = "all";
     private readonly List<ReviewRow> hits = [];
-    private bool following, changingAudio, draftPending;
+    private bool following, changingAudio;
+    private long? draftSince;
     private int storedVolume = 80;
     private int rateIndex = 1;
     private readonly float[] rates = [0.75f, 1f, 1.25f, 1.5f];
@@ -51,7 +52,8 @@ public partial class MainWindow
         {
             // An unreadable draft must never be cleared by autosave on the next navigation.
             var draft = active != null && doc != null ? ReadDraft(active) : null;
-            draftPending = false;
+            draftTimer.Stop();
+            draftSince = null;
             history.Clear();
             document = doc;
             current = null;
@@ -254,7 +256,10 @@ public partial class MainWindow
         if (sender is not ListBoxItem { IsSelected: true, ActualHeight: > 0 } item ||
             e.TargetObject != item || !e.TargetRect.IsEmpty || Mouse.LeftButton == MouseButtonState.Pressed) return;
         double space = Lines.ActualHeight - item.ActualHeight;
-        double margin = Math.Min(132, space / 3);
+        // MakeVisible retries a rectangle until the viewport reaches its
+        // requested offset. A fractional pixel is unreachable with layout rounding.
+        double scale = System.Windows.Media.VisualTreeHelper.GetDpi(item).DpiScaleY;
+        double margin = Math.Floor(Math.Min(132, space / 3) * scale) / scale;
         if (margin < 16) return;
         double y = item.TranslatePoint(new Point(), Lines).Y;
         contextTop = y < margin ? margin : y > space - margin ? space - margin : null;
@@ -348,7 +353,7 @@ public partial class MainWindow
         bool choosing = rows.Count == 0 && active is { State: "ready", NeedsRecovery: false } &&
             InputTracks.HasItems && !File.Exists(Path.Combine(active.Output, "job.json"));
         TrackPicker.Visibility = ShowIf(choosing);
-        PendingArt.Visibility = ShowIf(rows.Count == 0 && !choosing);
+        PendingArt.Visibility = ShowIf(rows.Count == 0 && !choosing && !SystemParameters.HighContrast);
         if (choosing)
         {
             InputTracks.IsEnabled = !busy;
@@ -715,9 +720,12 @@ public partial class MainWindow
             UpdateControls();
         }
         if (Find.Text.Length > 0) FindMatches();
-        draftPending = true;
         Status.Text = Dirty ? "正在编辑    ·    Ctrl+S 保存工作稿" : "工作稿未修改";
-        draftTimer.Stop();
+        // Wait for a short pause, but don't let continuous typing postpone the
+        // checkpoint indefinitely. After two seconds keep the scheduled tick.
+        long now = Environment.TickCount64;
+        if (!draftTimer.IsEnabled) draftSince = now;
+        if (now - draftSince < 2000) draftTimer.Stop();
         draftTimer.Start();
     }
 
@@ -815,10 +823,25 @@ public partial class MainWindow
         SaveDraft();
     }
 
+    private void CheckpointDraft(object? sender, EventArgs e)
+    {
+        if (!SaveDraft() || active is not { HasDraft: true } p || p.Position == ReviewPosition) return;
+        // The manuscript is already safe. Failure to remember the cursor
+        // must not invalidate it or prevent a subsequent save.
+        int previous = p.Position;
+        p.Position = ReviewPosition;
+        try { workspace.Save(p); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            p.Position = previous;
+            Warn("本地草稿已保留，但未能记住校对位置。" + ex.Message);
+        }
+    }
+
     private bool SaveDraft(bool leaving = false)
     {
         draftTimer.Stop();
-        if (active == null || document == null || !draftPending) return true;
+        if (active == null || document == null || draftSince == null) return true;
         try
         {
             if (Dirty)
@@ -832,7 +855,7 @@ public partial class MainWindow
                 workspace.ClearDraft(active);
                 UpdateControls();
             }
-            draftPending = false;
+            draftSince = null;
             return true;
         }
         catch (RecordChanged ex)
@@ -846,7 +869,7 @@ public partial class MainWindow
                 {
                     string copy = workspace.CopyDraft(active, new Draft(document.Revision, DraftCues));
                     Inform("本窗口的修改已另存", copy);
-                    draftPending = false;
+                    draftSince = null;
                     return true;
                 }
                 catch (Exception save) { Warn("另存失败，请保持窗口打开。" + save.Message); return false; }

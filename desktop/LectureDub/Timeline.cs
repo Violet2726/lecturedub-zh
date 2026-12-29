@@ -464,7 +464,7 @@ internal sealed class Timeline : FrameworkElement
             dc.DrawRoundedRectangle(selectedInk, null, new Rect(edge - .8, WaveTop, 1.6, waveHeight), 1, 1);
             dc.DrawRoundedRectangle(selectedInk, new Pen(Ink("SignalBed"), 1.5),
                 new Rect(grip - 4, mid - extent, 8, 2 * extent), 3, 3);
-            dc.DrawRoundedRectangle(Ink("Rail"), null, new Rect(grip - .8, mid - extent * .45, 1.6, extent * .9), 1, 1);
+            dc.DrawRoundedRectangle(Ink("SignalBed"), null, new Rect(grip - .8, mid - extent * .45, 1.6, extent * .9), 1, 1);
         }
     }
 }

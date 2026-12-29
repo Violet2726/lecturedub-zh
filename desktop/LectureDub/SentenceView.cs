@@ -162,6 +162,8 @@ internal sealed class SentenceView : FrameworkElement
         string badge = row.Reviewed ? "" : row.Badge;
         void Draw(FormattedText value, double x, double y) =>
             dc.DrawText(value, new Point(Pixel(x), Pixel(y + value.Baseline) - value.Baseline));
+        double timeTop = 12 + (Leading(TextElement.GetFontSize(this)) - time.Height) / 2;
+        double numberTop = timeTop + (badge.Length == 0 ? 22 : 16);
         if (stacked)
         {
             Draw(time, 20, 10);
@@ -169,15 +171,15 @@ internal sealed class SentenceView : FrameworkElement
         }
         else
         {
-            Draw(time, 68 - time.Width, 14);
-            Draw(number, 68 - number.Width, badge.Length == 0 ? 36 : 30);
+            Draw(time, 68 - time.Width, timeTop);
+            Draw(number, 68 - number.Width, numberTop);
         }
         if (row.Reviewed)
         {
             // Approved cues can fill the whole viewport. Keep the number in
             // place and leave the text label to the tooltip and screen reader.
             double x = stacked ? 36 + time.Width + number.Width : 49 - number.Width;
-            dc.PushTransform(new MatrixTransform(2d / 3, 0, 0, 2d / 3, Pixel(x), Pixel(stacked ? 9 : 35)));
+            dc.PushTransform(new MatrixTransform(2d / 3, 0, 0, 2d / 3, Pixel(x), Pixel(stacked ? 9 : numberTop - 1)));
             dc.DrawGeometry(null, new Pen(Color("Success"), 2.6), (Geometry)FindResource("Icon.Check"));
             dc.Pop();
         }
@@ -185,7 +187,7 @@ internal sealed class SentenceView : FrameworkElement
         {
             string key = row.Dirty ? "Info" : row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
             var label = Text(badge, App.Body, 12, key);
-            Draw(label, stacked ? 46 + number.Width + time.Width : 68 - label.Width, stacked ? 8 : 45);
+            Draw(label, stacked ? 46 + number.Width + time.Width : 68 - label.Width, stacked ? 8 : numberTop + 15);
         }
         // A hit can span a soft wrap. Locate it once, then ask each participating
         // line for the exact glyph bounds without changing kerning or line breaks.

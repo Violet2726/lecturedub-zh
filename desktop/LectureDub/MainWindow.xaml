@@ -383,7 +383,7 @@
                                         ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </Grid>
                                 <Grid Grid.Row="2" Background="{StaticResource Player}">
-                                    <Slider x:Name="SeekBar" ToolTipService.InitialShowDelay="160" ToolTipService.ShowDuration="60000" Margin="0,7,0,0" Minimum="0" Maximum="1" Style="{StaticResource Seek}" VerticalAlignment="Top"
+                                    <Slider x:Name="SeekBar" ToolTipService.InitialShowDelay="160" ToolTipService.ShowDuration="60000" Minimum="0" Maximum="1" Style="{StaticResource Seek}" VerticalAlignment="Top"
                                         AutomationProperties.Name="视频进度" SmallChange="1000" LargeChange="10000" ValueChanged="Scrub"
                                         PreviewMouseLeftButtonDown="StartScrub" PreviewMouseMove="MoveScrub" PreviewMouseLeftButtonUp="EndScrub" LostMouseCapture="LostScrub">
                                         <Slider.ToolTip>
@@ -410,17 +410,17 @@
                                                     <RadioButton x:Name="Dubbed" ToolTipService.ShowOnDisabled="True" Content="配音" Style="{StaticResource AudioSegment}" GroupName="view" Checked="SwitchAudio" ToolTip="切换至配音，保留播放位置"/>
                                                 </StackPanel>
                                             </Border>
-                                            <StackPanel x:Name="ClockGroup" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button x:Name="JumpButton" Click="StartJump" Style="{StaticResource Quiet}" Padding="3,0" MinHeight="18" Foreground="{StaticResource PlayerText}"
-                                                        ToolTip="跳到指定时间   Ctrl+G" AutomationProperties.Name="跳到时间">
+                                            <Button x:Name="JumpButton" Click="StartJump" Style="{StaticResource Quiet}" Padding="3,0" MinHeight="30" Foreground="{StaticResource PlayerText}"
+                                                ToolTip="点击时码或句子编号跳转   Ctrl+G&#10;预览可以播放相邻句，修订区仍保留校对目标。"
+                                                AutomationProperties.Name="跳到时间" AutomationProperties.AcceleratorKey="Ctrl+G">
+                                                <StackPanel x:Name="ClockGroup" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                         <TextBlock x:Name="PlayTime" FontFamily="{StaticResource Mono}" FontWeight="Normal" FontSize="13" Text="00:00.000"/>
-                                                    </Button>
-                                                    <TextBlock x:Name="TotalTime" FontFamily="{StaticResource Mono}" Foreground="{StaticResource PlayerSub}" FontSize="12" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                                                        <TextBlock x:Name="TotalTime" FontFamily="{StaticResource Mono}" Foreground="{StaticResource PlayerSub}" FontWeight="Normal" FontSize="12" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="PreviewInfo" Style="{StaticResource Small}" Foreground="{StaticResource PlayerAccent}" FontSize="12" Margin="10,0,0,0"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="PreviewInfo" Style="{StaticResource Small}" Foreground="{StaticResource PlayerAccent}" FontSize="12" Margin="10,0,0,0"
-                                                           ToolTip="画面对应的字幕序号。连听、编辑或浏览其他位置时，校对对象保持不变。"/>
-                                            </StackPanel>
+                                            </Button>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
                                             <Button x:Name="PrevCueButton" Click="Previous" Content="{StaticResource Icon.Back}" Style="{StaticResource Transport}" ToolTip="上一句   Alt+↑"/>

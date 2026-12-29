@@ -59,9 +59,9 @@ internal static class Palette
     private static Color SystemInk(string key) => key switch
     {
         "Background" or "Rail" or "Panel" or "Field" or "Key" or "Raised" or "Selection" or
-            "Caution" or "Hover" or "Match" or "SignalBed" or "Clip" => SystemColors.WindowColor,
-        "Command" or "Brand" => SystemColors.HighlightColor,
-        "OnCommand" or "OnBrand" => SystemColors.HighlightTextColor,
+            "Caution" or "Hover" or "Match" or "Clip" => SystemColors.WindowColor,
+        "Command" or "Brand" or "SignalBed" => SystemColors.HighlightColor,
+        "OnCommand" or "OnBrand" or "ActiveWave" or "Signal" => SystemColors.HighlightTextColor,
         "Disabled" => SystemColors.GrayTextColor,
         _ => SystemColors.WindowTextColor
     };
