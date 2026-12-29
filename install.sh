@@ -9,6 +9,10 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--cn" && "$1" != "--verify" ) ]]; then
     echo '用法 ./install.sh [--cn | --verify]' >&2
     exit 2
 fi
+if ! /usr/bin/setpriv --pdeathsig KILL -- /usr/bin/true; then
+    echo '需要 util-linux 的 setpriv 支持父进程退出通知。' >&2
+    exit 1
+fi
 exec 8>>work/dub.lock
 if ! flock -n 8; then
     echo '项目正在运行任务或安装，请结束后再试。' >&2

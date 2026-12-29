@@ -84,6 +84,49 @@ except KeyboardInterrupt:
         with marker.open("rb") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_abrupt_worker_death_does_not_leave_a_decoder_alive(self):
+        # No finally block can run after TerminateProcess or SIGKILL. Retain a
+        # kernel reference to this exact decoder until we have observed its exit.
+        from contextlib import ExitStack
+        from tempfile import TemporaryDirectory
+
+        root = self.enterContext(TemporaryDirectory())
+        script = """
+from lecturedub_zh import common
+from pathlib import Path
+import sys
+common.worker_run = Path(sys.argv[1])
+child = "import os,time; print(os.getpid(),flush=True); time.sleep(5)"
+with common._stream([sys.executable,"-c",child]) as stream:
+    print(int(stream.readline()),flush=True)
+    sys.stdin.read(1)
+"""
+        with ExitStack() as stack:
+            worker = stack.enter_context(
+                subprocess.Popen(
+                    [*python(script), root], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+                )
+            )
+            try:
+                pid = int(worker.stdout.readline())
+                if os.name == "nt":
+                    import _winapi
+
+                    handle = _winapi.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+                    stack.callback(_winapi.CloseHandle, handle)
+                else:
+                    import select
+
+                    fd = os.pidfd_open(pid)
+                    stack.callback(os.close, fd)
+            finally:
+                worker.kill()
+                worker.wait(timeout=3)
+            if os.name == "nt":
+                self.assertEqual(_winapi.WaitForSingleObject(handle, 2000), _winapi.WAIT_OBJECT_0)
+            else:
+                self.assertTrue(select.select([fd], [], [], 2)[0])
+
     def test_stdout_and_advancing_media_clock_renew_only_the_idle_deadline(self):
         for line in ("print(i)", "print(f'out_time_us={i}',file=sys.stderr)"):
             with self.subTest(line=line):

@@ -347,6 +347,24 @@ def owned_process(args, *, interrupt_grace=0, **options):
                 raise ct.WinError(ct.get_last_error())
             stack.callback(_winapi.CloseHandle, handle)
             group = ct.c_void_p(handle)
+
+            # A killed worker never reaches stop_tree. Ask the kernel to close
+            # its nested job even while the enclosing desktop job is still live.
+            class Limits(ct.Structure):
+                _fields_ = [
+                    ("times", ct.c_int64 * 2),
+                    ("flags", ct.c_uint32),
+                    ("working_sets", ct.c_size_t * 2),
+                    ("active", ct.c_uint32),
+                    ("affinity", ct.c_size_t),
+                    ("priority", ct.c_uint32 * 2),
+                    ("io", ct.c_uint64 * 6),
+                    ("memory", ct.c_size_t * 4),
+                ]
+
+            limits = Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not kernel.SetInformationJobObject(group, 9, ct.byref(limits), ct.sizeof(limits)):
+                raise ct.WinError(ct.get_last_error())
         elif worker_run is not None and threading.current_thread() is threading.main_thread():
             # A disappearing controller sends SIGTERM to its worker. Unwind
             # the media scope before releasing the inherited project locks.
@@ -411,8 +429,11 @@ def owned_process(args, *, interrupt_grace=0, **options):
 def _stream(args, *, data=None, cwd=None, timeout=MEDIA_IDLE):
     """Own a media process, drain both pipes, and expire only an idle producer."""
     name = Path(args[0]).name
+    # A decoder in its own session survives SIGKILL of its worker unless
+    # the kernel observes the owner as well. Avoid preexec_fn in threaded Python.
+    launcher = [] if os.name == "nt" else ["/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]
     with owned_process(
-        [str(arg) for arg in args],
+        launcher + [str(arg) for arg in args],
         cwd=cwd,
         stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
