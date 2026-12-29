@@ -49,8 +49,16 @@ def exercise(root, compiler, key):
     ):
         raise ValueError("The test installation must use only private locations.")
 
-    def build(version, *, fail_switch=False):
+    def build(version, *, fail_switch=False, exit_after=None):
         script = template
+        if exit_after:
+            step = (
+                r'Rename "$INSTDIR" "$Previous"'
+                if exit_after == "backup"
+                else r'Rename "$Stage" "$INSTDIR"'
+            )
+            assert step in script
+            script = script.replace(step, step + "\n        SetErrorLevel 86\n        Quit")
         if fail_switch:
             rename = r'Rename "$Stage" "$INSTDIR"'
             assert script.count(rename) == 2
@@ -93,6 +101,8 @@ def exercise(root, compiler, key):
         print(exe.relative_to(root), rc, registered())
 
     old, new, fault = build("1.0.0"), build("2.0.0"), build("1.9.0", fail_switch=True)
+    placed = build("0.9.0", exit_after="placement")
+    retired = build("1.5.0", exit_after="backup")
     target.mkdir()
     dll = target / "LectureDub.dll"
     uninstaller = target / "Uninstall.exe"
@@ -101,11 +111,29 @@ def exercise(root, compiler, key):
         run(old, success=False)
         assert path.read_bytes() == b"foreign" and registered() is None
     target.rename(root / "foreign")
+    run(placed, success=False)
+    assert dll.read_text() == "0.9.0"
+    claim = target / ".pending-setup"
+    token = claim.read_bytes()
+    claim.write_bytes(b"not this installation")
+    run(old, success=False)
+    assert registered() is None and dll.read_text() == "0.9.0"
+    claim.write_bytes(token)
+    # A fresh payload was already moved when setup exited before registration.
     run(old)
+    assert registered() == dll.read_text() == "1.0.0"
     (target / "notes").write_bytes(b"keep")
     run(fault, success=False)
     assert registered() == "1.0.0" and shortcut.is_file()
     assert dll.read_text() == (target / "engine/file").read_text() == "1.0.0"
+    run(new)
+    assert registered() == dll.read_text() == "2.0.0"
+    assert [p.read_bytes() for p in apps.glob("LectureDub-ZH.previous.*/notes")] == [b"keep"]
+    run(retired, success=False)
+    assert not target.exists() and registered() == "2.0.0"
+    assert [p.read_text() for p in apps.glob("LectureDub-ZH.previous.*/LectureDub.dll")] == [
+        "2.0.0"
+    ]
     run(new)
     assert registered() == dll.read_text() == "2.0.0"
     assert [p.read_bytes() for p in apps.glob("LectureDub-ZH.previous.*/notes")] == [b"keep"]
@@ -114,6 +142,11 @@ def exercise(root, compiler, key):
     # uninstaller outlive the test or erase a directory reached via a junction.
     un = root / "remove.exe"
     shutil.copyfile(uninstaller, un)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as entry:
+        winreg.SetValueEx(entry, "InstallLocation", 0, winreg.REG_SZ, str(root / "foreign"))
+        run(un, uninstall=True, success=False)
+        assert dll.exists() and shortcut.exists() and uninstaller.exists()
+        winreg.SetValueEx(entry, "InstallLocation", 0, winreg.REG_SZ, str(target))
     private = root / "private"
     (target / "data").rename(private)
     link = target / "data"

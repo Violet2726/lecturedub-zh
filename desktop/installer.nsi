@@ -6,6 +6,7 @@ Var Tree
 Var RemoveFailed
 Var Stage
 Var Previous
+Var Pending
 !include MUI2.nsh
 !include LogicLib.nsh
 !include x64.nsh
@@ -69,7 +70,19 @@ ShowInstDetails nevershow
     !insertmacro IfPlainDirectory "$INSTDIR"
         IfFileExists "$INSTDIR\Uninstall.exe" 0 ${foreign}
         ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
-        StrCmp $2 "$INSTDIR" ${owned} ${foreign}
+        StrCmp $2 "$INSTDIR" ${owned}
+        ; An interrupted first install may have switched the tree before
+        ; registration. A lone Uninstall.exe never proves ownership.
+        StrCmp $2 "" 0 ${foreign}
+        ReadRegStr $Pending HKCU "${APPKEY}" "PendingSetup"
+        StrCmp $Pending "" ${foreign}
+        ClearErrors
+        FileOpen $3 "$INSTDIR\.pending-setup" r
+        IfErrors ${foreign}
+        FileRead $3 $4
+        FileClose $3
+        IfErrors ${foreign}
+        StrCmp $4 $Pending ${owned} ${foreign}
     ${EndIf}
     Goto ${foreign}
 !macroend
@@ -93,6 +106,10 @@ Function un.onInit
     StrCmp $INSTDIR "$LOCALAPPDATA\Programs\LectureDub-ZH" valid
     Abort
     valid:
+    ReadRegStr $2 HKCU "${APPKEY}" "InstallLocation"
+    StrCmp $2 "$INSTDIR" registered_uninstall
+    Abort
+    registered_uninstall:
     !insertmacro IfPlainDirectory "$INSTDIR"
         Return
     ${EndIf}
@@ -126,20 +143,37 @@ Section "LectureDub ZH"
     WriteUninstaller "$Stage\Uninstall.exe"
     SetOutPath "$LOCALAPPDATA\Programs"
     IfErrors failed
+    StrCpy $Pending ""
     !insertmacro CheckTarget fresh owned failed
     owned:
         ClearErrors
+        ${If} $Pending != ""
+            ; Promote only a matched recovery marker, under the studio lock.
+            WriteRegStr HKCU "${APPKEY}" "InstallLocation" "$INSTDIR"
+            IfErrors failed
+            Delete "$INSTDIR\.pending-setup"
+            DeleteRegValue HKCU "${APPKEY}" "PendingSetup"
+            StrCpy $Pending ""
+            ClearErrors
+        ${EndIf}
         Rename "$INSTDIR" "$Previous"
         IfErrors failed
         Rename "$Stage" "$INSTDIR"
         IfErrors rollback
-        StrCpy $Tree "$Previous"
-        Call CleanTree
-        IfFileExists "$Previous\*.*" 0 installed
-        MessageBox MB_OK|MB_ICONINFORMATION "已保留旧目录中的其他文件。$\r$\n$Previous" /SD IDOK
         Goto installed
-
     fresh:
+        StrCpy $Previous ""
+        System::Call 'ole32::CoCreateGuid(g .r3) i.r0'
+        StrCmp $0 "0" 0 failed
+        StrCpy $Pending $3
+        StrCmp $Pending "" failed
+        ClearErrors
+        FileOpen $4 "$Stage\.pending-setup" w
+        IfErrors failed
+        FileWrite $4 "$Pending"
+        FileClose $4
+        WriteRegStr HKCU "${APPKEY}" "PendingSetup" "$Pending"
+        IfErrors failed
         Rename "$Stage" "$INSTDIR"
         IfErrors failed installed
     rollback:
@@ -148,8 +182,12 @@ Section "LectureDub ZH"
         MessageBox MB_OK|MB_ICONSTOP "未能切换版本。旧程序保留在以下目录，请关闭占用文件的程序后将其改回原名。$\r$\n$Previous" /SD IDOK
         Abort
     failed:
+        StrCmp $Stage "" notify_failed
+        StrCmp $Previous "" 0 +2
+        Delete "$Stage\.pending-setup"
         StrCpy $Tree "$Stage"
         Call CleanTree
+    notify_failed:
         MessageBox MB_OK|MB_ICONSTOP "安装未完成。原程序和任务已保留，请检查磁盘空间并关闭占用文件的程序后重试。" /SD IDOK
         Abort
     installed:
@@ -165,9 +203,21 @@ Section "LectureDub ZH"
     WriteRegDWORD HKCU "${APPKEY}" "NoModify" 1
     WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
     IfErrors 0 registered
-    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但未能登记快捷方式或卸载信息。请先从安装目录运行 Uninstall.exe，再重新安装。" /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已安装，但未能登记快捷方式或卸载信息。请检查权限并重新运行安装程序。" /SD IDOK
     SetErrorLevel 2
+    Goto release
     registered:
+    ${If} $Pending != ""
+        Delete "$INSTDIR\.pending-setup"
+        DeleteRegValue HKCU "${APPKEY}" "PendingSetup"
+    ${EndIf}
+    ${If} $Previous != ""
+        StrCpy $Tree "$Previous"
+        Call CleanTree
+        IfFileExists "$Previous\*.*" 0 release
+        MessageBox MB_OK|MB_ICONINFORMATION "已保留旧目录中的其他文件。$\r$\n$Previous" /SD IDOK
+    ${EndIf}
+    release:
     System::Call 'kernel32::CloseHandle(p r8)'
 SectionEnd
 
