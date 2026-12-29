@@ -26,6 +26,8 @@ from .common import (
     digest,
     failure_kind,
     file_identity,
+    flush_file,
+    sync_directory,
     ff,
     notify,
     read,
@@ -39,7 +41,7 @@ from .language import read_overrides, spoken
 from .offline import deny_ip, local_environment
 from .project import attempt_warning, latest, locked
 from .paths import destination, local_path
-from .review import _draft, _source_timing, checked_report
+from .review import _draft, _source_timing, checked_report, published_report
 from .subtitles import Cue, has_text, overlaps, parse_srt, read_srt, srt
 
 
@@ -118,6 +120,8 @@ def commit_edit(job, path, data, before):
         if path.exists():
             with backup.open("xb") as f:
                 f.write(path.read_bytes())
+                flush_file(f)
+            sync_directory(backup.parent)
         require_revision(job, before)
 
 
@@ -262,6 +266,30 @@ def snapshot(job, *, include_waveform=True):
     )
 
 
+def publish_directory(staging, target):
+    """A concurrent creator wins even if their new directory is still empty."""
+    import ctypes
+
+    try:
+        if os.name == "nt":
+            # Same volume, MOVEFILE_WRITE_THROUGH, without REPLACE_EXISTING.
+            move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+            if not move(str(staging), str(target), 8):
+                raise ctypes.WinError(ctypes.get_last_error())
+        else:
+            # Linux rename() alone can overwrite an existing empty directory.
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+            if rename(-100, os.fsencode(staging), -100, os.fsencode(target), 1):  # RENAME_NOREPLACE
+                code = ctypes.get_errno()
+                raise OSError(code, os.strerror(code), str(target))
+    except FileExistsError as exc:
+        raise DubError("交付目录刚被占用，请更换名称。", kind="conflict") from exc
+    try:
+        sync_directory(target.parent)
+    except OSError as exc:
+        raise DubError(f"交付目录已生成，但未确认目录写入。请核对 {target}", kind="io") from exc
+
+
 def deliver(job, request):
     """Verify the copy in a private staging directory before publishing a new folder."""
     require_revision(job, request["revision"])
@@ -273,11 +301,12 @@ def deliver(job, request):
     names = ["dubbed.mp4", "zh.srt", "en.srt"]
     if request.get("voice"):
         names.append(".cache/mandarin.wav")
+    before = {name: file_identity(job.path / name) for name in names}
     total = sum((job.path / name).stat().st_size for name in names)
     if shutil.disk_usage(target.parent).free < total:
         raise DubError(f"交付盘可用空间不足，需要至少 {total / 2**20:.1f} MiB。", kind="disk_full")
     notify("stage", label="正在核对成片与工作稿")
-    report = checked_report(job)
+    report = checked_report(job, timeline=bool(request.get("voice")))
     if "keep_original" in job.cfg:
         from .render import _validate
 
@@ -300,9 +329,7 @@ def deliver(job, request):
                     if sent != percent:
                         notify("progress", label=f"复制 {source.name}", current=percent, total=100)
                         sent = percent
-            notify("stage", label=f"核验副本 {source.name}")
-            if sha(dest) != report["files"].get(name):
-                raise DubError(f"复制校验失败，{source.name} 已改变。", kind="conflict")
+                flush_file(writer)
             hashes[dest.name] = report["files"][name]
         receipt = dict(
             version=__version__,
@@ -312,10 +339,24 @@ def deliver(job, request):
             sha256=hashes,
         )
         write(staging / "delivery.json", receipt, durable=True)
+        for name, checksum in hashes.items():
+            notify("stage", label=f"核验副本 {name}")
+            dest = staging / name
+            if dest.is_symlink() or sha(dest) != checksum:
+                raise DubError(f"复制校验失败，{name} 已改变。", kind="conflict")
+        if read(staging / "delivery.json") != receipt or {
+            p.name for p in staging.iterdir()
+        } != hashes.keys() | {"delivery.json"}:
+            raise DubError("交付清单或文件集合已改变。", kind="conflict")
+        current = latest(job.path)
+        if (
+            current.cfg != job.cfg
+            or published_report(current) != report
+            or any(file_identity(job.path / n) != stamp for n, stamp in before.items())
+        ):
+            raise DubError("导出期间生成记录或成片已改变，请重新核对。", kind="conflict")
         require_revision(job, request["revision"])
-        if target.exists() or target.is_symlink():
-            raise DubError("交付目录刚被占用，请更换名称。", kind="conflict")
-        staging.rename(target)
+        publish_directory(staging, target)
     return receipt
 
 

@@ -322,12 +322,15 @@ def align(job: Job):
     mix_key = digest(keys, job.duration)
     tag = job.cache / "alignment.json"
     last = read(tag, {})
-    if last.get("key") != mix_key or not valid(job.result(".cache/mandarin.wav"), last.get("file")):
+    reuse = last.get("key") == mix_key and valid(
+        job.result(".cache/mandarin.wav"), last.get("file")
+    )
+    if not reuse:
         last = dict(key=mix_key, file=_timeline(job, aligned))
         write(job.work / ".cache/alignment.json", last)
     flags = [r["index"] for r in report if r["notes"]]
     metrics = dict(video_ms=job.duration, count=len(items), review=flags, lines=report)
-    write(job.run / "review.json", metrics)
+    write(job.run / "review.json", metrics, durable=True)
     preview = None
     if job.cfg.get("stop_after") == "align" and "studio_options" in job.cfg:
         preview = _preview(job)
@@ -336,6 +339,7 @@ def align(job: Job):
         generated=len(generated),
         generated_lines=generated,
         preview=preview,
+        reused_timeline=bool(reuse),
         proof=digest(metrics, last["file"], preview),
         shortened_pauses={
             r["index"]: r["pause_removed_ms"] for r in report if r["pause_removed_ms"]

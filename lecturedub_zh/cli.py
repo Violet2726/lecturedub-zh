@@ -263,6 +263,7 @@ def child(stage, job, gpu, device=None):
     if proc.returncode == 0 and (not isinstance(result.get("summary"), str) or result.get("error")):
         raise DubError(f"{stage} 子进程未写入完整的本轮结果，已停止发布。", kind="process")
     if not proc.returncode:
+        result["receipt"] = digest(result)
         for stamp in result.get("verified_models", []):
             if stamp in job.model_checks:
                 job.model_checks[stamp] = True
@@ -395,7 +396,7 @@ def orchestrate(job, t0):
         if info["status"] in ("complete", "paused"):
             try:
                 write(job.run / "metrics.json", info, durable=True)
-                project.commit(job)
+                project.commit(job, info)
             except BaseException as exc:
                 # Do not invalidate a successfully switched edition on late cancellation.
                 if read(job.path / "job.json", {}).get("current") != job.run.name:

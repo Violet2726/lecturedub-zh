@@ -1,0 +1,387 @@
+"""Exercise publication and recovery with real files, independent of model availability."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from lecturedub_zh import project
+from lecturedub_zh.common import DubError, digest, read, record, sha, write
+from lecturedub_zh.review import _draft, publish_review
+from lecturedub_zh.subtitles import Cue, srt
+
+
+def snapshot(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def edition(folder, number, *, reuse=False, stop=None):
+    """A small controller/worker exchange with explicitly identified old/new bytes."""
+    folder.mkdir(exist_ok=True)
+    source = folder.parent / "input.mp4"
+    if not source.exists():
+        source.write_bytes(b"source video")
+    job = project.begin(
+        dict(
+            input=str(source),
+            sha256=sha(source),
+            output=str(folder),
+            run=str(folder / f"runs/{number}"),
+            media=dict(duration=5000),
+            stop_after=stop,
+            no_separate=True,
+            subtitles="existing",
+            studio_options={},
+        )
+    )
+    stages = []
+
+    def finish(stage, names, **data):
+        receipt = dict(summary=stage, artifacts={n: sha(job.result(n)) for n in names}, **data)
+        write(job.run / f"{stage}.json", receipt)
+        stages.append(dict(**receipt, stage=stage, returncode=0, receipt=digest(receipt)))
+
+    suffix = "" if reuse or number == 1 else " 2"
+    for name, text in (("en.srt", "One." + suffix), ("zh.srt", "一。" + suffix)):
+        (job.work / name).write_text(srt([Cue(0, 5000, text)]), encoding="utf-8")
+    write(job.asr, dict(english=number))
+    write(job.translation, dict(chinese=number))
+    finish("asr", ["en.srt", ".cache/asr.json"], english_sha256=sha(job.en))
+    finish("translate", ["zh.srt", ".cache/translation.json"], chinese_sha256=sha(job.zh))
+
+    def media(name, tag):
+        if reuse:
+            return [name, tag]
+        (job.work / name).write_bytes(f"{number}-{name}".encode())
+        write(job.work / tag, dict(file=record(job.work / name)))
+        return [name, tag]
+
+    review = _draft(job)
+    write(job.run / "review.json", review)
+    audio = media(".cache/mandarin.wav", ".cache/alignment.json")
+    preview = None
+    if stop:
+        path = job.work / ".cache/preview.mkv"
+        path.write_bytes(f"preview-{number}".encode())
+        preview = record(path)
+        publish_review(job, "align")
+        audio.extend([".cache/preview.mkv", "review.html"])
+    finish(
+        "align",
+        audio,
+        preview=preview,
+        reused_timeline=reuse,
+        proof=digest(review, record(job.result(".cache/mandarin.wav")), preview),
+    )
+    if not stop:
+        files = media("dubbed.mp4", ".cache/mux.json")
+        publish_review(job, "mux")
+        approved = read(job.work / "review.json")
+        finish(
+            "mux",
+            files + ["review.json", "review.html"],
+            files=approved["files"],
+            review_digest=approved["digest"],
+            cached=reuse,
+        )
+    metrics = dict(status="paused" if stop else "complete", run=job.run.name, stages=stages)
+    write(job.run / "metrics.json", metrics)
+    return job
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+
+    def project(self, *, reuse=False, stop=None):
+        folder = Path(self.enterContext(TemporaryDirectory(dir=self.root)))
+        with project.locked(folder, create=True):
+            project.commit(edition(folder, 1, stop=stop))
+        with project.locked(folder):
+            return edition(folder, 2, reuse=reuse, stop=stop)
+
+    def test_missing_staged_movie_never_certifies_old_movie(self):
+        job = self.project()
+        old = job.mp4.read_bytes()
+        (job.work / "dubbed.mp4").unlink()
+        with self.assertRaises(DubError):
+            project.commit(job)
+        self.assertEqual(read(job.path / "job.json")["current"], "1")
+        self.assertEqual(job.mp4.read_bytes(), old)
+
+    def test_staged_files_and_stage_receipts_are_mandatory(self):
+        for name in project.FILES:
+            for change in ("remove", "replace"):
+                with self.subTest(name=name, change=change):
+                    job = self.project(stop="align" if name.endswith(".mkv") else None)
+                    path = job.work / name
+                    if change == "remove":
+                        path.unlink()
+                    else:
+                        path.write_bytes(b"!" * path.stat().st_size)
+                    with self.assertRaises(DubError):
+                        project.commit(job)
+                    self.assertEqual(read(job.path / "job.json")["current"], "1")
+        for name in ("asr", "translate", "align", "mux", "metrics", "config", "review"):
+            with self.subTest(receipt=name):
+                job = self.project()
+                (job.run / (name + ".json")).write_bytes(b"{")
+                with self.assertRaises(DubError):
+                    project.commit(job)
+
+    def test_reuse_requires_real_content_and_cannot_substitute_for_staging(self):
+        job = self.project(reuse=True)
+        project.commit(job)
+        with project.locked(job.path):
+            self.assertEqual(project.latest(job.path).run.name, "2")
+        for name in ("dubbed.mp4", ".cache/mandarin.wav"):
+            with self.subTest(name=name):
+                job = self.project(reuse=True)
+                path = job.path / name
+                stat = path.stat()
+                path.write_bytes(b"!" * stat.st_size)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                with self.assertRaises(DubError):
+                    project.commit(job)
+            with self.subTest(substitute=name):
+                job = self.project()
+                tag = ".cache/mux.json" if name == "dubbed.mp4" else ".cache/alignment.json"
+                for n in (name, tag):
+                    (job.work / n).unlink()
+                with self.assertRaises(DubError):
+                    project.commit(job)
+
+    def switched(self, stop=None):
+        job = self.project(stop=stop)
+        replace = os.replace
+
+        def crash(source, target):
+            if Path(target) == job.path / "job.json":
+                raise SystemExit
+            replace(source, target)
+
+        with patch("os.replace", crash), self.assertRaises(SystemExit):
+            project.commit(job)
+        return job
+
+    def test_every_backup_verified_before_first_recovery_move(self):
+        for name in project.FILES:
+            with self.subTest(name=name):
+                job = self.switched("align" if name.endswith(".mkv") else None)
+                backup = job.work / ("old-" + Path(name).name)
+                if not backup.exists():
+                    # This file was unchanged or absent. An extra backup is also ambiguous.
+                    backup.write_bytes(b"unknown")
+                else:
+                    backup.write_bytes(b"!" * backup.stat().st_size)
+                before = snapshot(job.path)
+                with self.assertRaises(DubError):
+                    project.recover(job.path)
+                self.assertEqual(snapshot(job.path), before)
+
+    def test_missing_rollback_or_wrong_candidate_does_not_discard_other_files(self):
+        for name in ("rollback.json", "dubbed.mp4", ".cache/mandarin.wav", "review.json"):
+            with self.subTest(name=name):
+                job = self.switched()
+                if name == "rollback.json":
+                    (job.work / name).unlink()
+                else:
+                    (job.path / name).write_bytes(b"modified after crash")
+                before = snapshot(job.path)
+                with self.assertRaises(DubError):
+                    project.recover(job.path)
+                self.assertEqual(snapshot(job.path), before)
+
+    def test_late_commit_crash_cannot_clean_evidence_without_verified_targets(self):
+        for name in (
+            "dubbed.mp4",
+            "review.json",
+            ".cache/translation.json",
+            ".cache/mandarin.wav",
+            "runs/2/config.json",
+        ):
+            with self.subTest(name=name):
+                job = self.project()
+                project.commit(job)
+                (job.path / name).write_bytes(b"damaged after commit")
+                before = snapshot(job.path)
+                with self.assertRaises(DubError):
+                    project.recover(job.path)
+                self.assertEqual(snapshot(job.path), before)
+
+    def test_missing_or_shifted_pointer_is_not_an_invitation_to_scan_by_date(self):
+        for field in ("current", "attempt", "proof", "completed", "origins"):
+            with self.subTest(field=field):
+                job = self.project()
+                path = job.path / "job.json"
+                identity = read(path)
+                del identity[field]
+                write(path, identity)
+                before = snapshot(job.path)
+                with self.assertRaises(DubError), project.locked(job.path):
+                    project.latest(job.path)
+                self.assertEqual(snapshot(job.path), before)
+
+    def test_reused_bytes_changed_during_switch_cannot_be_committed(self):
+        job = self.project(reuse=True)
+        replace = os.replace
+
+        def change(source, target):
+            replace(source, target)
+            if Path(target) == job.path / "review.json":
+                job.mp4.write_bytes(b"unrelated movie")
+
+        with patch("os.replace", change), self.assertRaises(DubError):
+            project.commit(job)
+        self.assertEqual(read(job.path / "job.json")["current"], "1")
+        before = snapshot(job.path)
+        with self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual(snapshot(job.path), before)
+
+    def test_original_altered_during_rollback_preserves_the_candidate(self):
+        job = self.switched()
+        replace = os.replace
+
+        def damaged(source, target):
+            replace(source, target)
+            if Path(source).name == "old-dubbed.mp4":
+                Path(target).write_bytes(b"unrelated")
+
+        with patch("os.replace", damaged), self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual((job.work / "dubbed.mp4").read_bytes(), b"2-dubbed.mp4")
+        self.assertTrue((job.work / "rollback.json").exists())
+
+    def test_unverified_previous_run_blocks_rollback_and_preserves_backups(self):
+        job = self.switched()
+        (job.path / "runs/1/config.json").write_bytes(b"{}")
+        before = snapshot(job.path)
+        with self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual(snapshot(job.path), before)
+
+    def test_corrupt_plan_and_unexpected_slot_preserve_every_copy(self):
+        for name in ("rollback.json", ".cache/preview.mkv", "old-unregistered"):
+            with self.subTest(name=name):
+                job = self.switched()
+                (job.work / name).write_bytes(b"unexpected")
+                before = snapshot(job.path)
+                with self.assertRaises(DubError):
+                    project.recover(job.path)
+                self.assertEqual(snapshot(job.path), before)
+
+    def test_failed_summary_is_repaired_without_reversing_the_commit(self):
+        job = self.project()
+        project.commit(job)
+
+        def full(path, *args, **kwargs):
+            if path.name == "last-run.json":
+                raise OSError("disk full")
+            write(path, *args, **kwargs)
+
+        with patch.object(project, "write", full):
+            project.recover(job.path)
+        with project.locked(job.path):
+            self.assertEqual(project.latest(job.path).run.name, "2")
+            self.assertEqual(read(job.path / "last-run.json")["run"], "2")
+
+    def test_process_death_at_each_write_switch_recovery_and_cleanup_boundary(self):
+        # A real exit skips finally blocks and releases the kernel's file locks.
+        for phase in ("prepare", "publish", "rollback", "cleanup"):
+            for cut in range(1, 201):
+                with self.subTest(phase=phase, cut=cut), TemporaryDirectory(dir=self.root) as root:
+                    folder = Path(root) / "job"
+                    child = subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            "import sys;sys.path.insert(0,'tests');from test_publication import interrupt;interrupt()",
+                            str(folder),
+                            phase,
+                            str(cut),
+                        ],
+                        timeout=30,
+                    )
+                    if child.returncode not in (0, 75):
+                        raise RuntimeError(f"test worker failed: {child.returncode}")
+                    version = read(folder / "job.json")["current"]
+                    self.assertIn(version, ("1", "2"))
+                    if phase in ("prepare", "rollback"):
+                        self.assertEqual(version, "1")
+                    elif phase == "cleanup" or child.returncode == 0:
+                        self.assertEqual(version, "2")
+                    for _ in range(2):
+                        with project.locked(folder):
+                            self.assertEqual(project.latest(folder).run.name, version)
+                            expected = read(folder / "runs" / version / "metrics.json")
+                            for stage in expected["stages"]:
+                                for name, checksum in stage["artifacts"].items():
+                                    self.assertEqual(sha(folder / name), checksum, name)
+                            identity = read(folder / "job.json")
+                            last = read(folder / "last-run.json")
+                            self.assertEqual(last["run"], identity["attempt"])
+                            if identity["attempt"] != version:
+                                self.assertEqual(last["status"], "interrupted")
+                    if child.returncode == 0:
+                        break
+            else:
+                self.fail("fault sequence never terminated")
+            print(f"{phase}: {cut - 1} process exits")
+
+
+def interrupt():
+    import shutil
+
+    folder, phase, cut = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+    folder.mkdir()
+    with project.locked(folder, create=True):
+        project.commit(edition(folder, 1))
+
+    def trace(owner, operation):
+        original = getattr(owner, operation)
+
+        def step(*args, **kwargs):
+            nonlocal cut
+            result = original(*args, **kwargs)
+            cut -= 1
+            if not cut:
+                os._exit(75)
+            return result
+
+        setattr(owner, operation, step)
+
+    def observe():
+        for name in ("mkdir", "fsync", "replace", "unlink", "rmdir"):
+            trace(os, name)
+        trace(shutil, "copyfile")
+
+    with project.locked(folder):
+        if phase == "prepare":
+            observe()
+        job = edition(folder, 2)
+        if phase == "prepare":
+            return
+        if phase == "publish":
+            observe()
+        if phase == "rollback":
+            replace = os.replace
+
+            def crash(source, target):
+                if Path(target) == folder / "job.json":
+                    raise SystemExit
+                replace(source, target)
+
+            with patch("os.replace", crash):
+                try:
+                    project.commit(job)
+                except SystemExit:
+                    pass
+        else:
+            project.commit(job)
+        if phase in ("rollback", "cleanup"):
+            observe()
+            project.recover(folder)

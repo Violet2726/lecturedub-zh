@@ -146,7 +146,8 @@ def manifest(job: Job):
     return report
 
 
-def checked_report(job: Job, *, timeline=False):
+def published_report(job: Job):
+    """Recheck the edition, layout and manuscript metadata independently of media I/O."""
     folder = job.path
     identity = read(folder / "job.json", {})
     if identity and (
@@ -164,6 +165,12 @@ def checked_report(job: Job, *, timeline=False):
             raise DubError("字幕布局已改变，请重新生成。", kind="conflict")
     if files.get("spoken.json") != reading_fingerprint(folder):
         raise DubError("指定读稿已改变，需重新生成。", kind="conflict")
+    return report
+
+
+def checked_report(job: Job, *, timeline=False):
+    report = published_report(job)
+    folder, files = job.path, report["files"]
     paths = ["en.srt", "zh.srt", "dubbed.mp4"]
     if timeline:
         paths.append(".cache/mandarin.wav")

@@ -288,6 +288,84 @@ class Studio(unittest.TestCase):
         self.assertEqual(blocked.exception.kind, "conflict")
         self.assertFalse(target.exists())
 
+    def test_each_export_flush_failure_stops_publication(self):
+        import errno
+        import os
+        import stat
+
+        target = self.root / "flush"
+        before = self.job.mp4.read_bytes()
+        flush = os.fsync
+        for cut in range(1, 6):  # The movie, both scripts, the voice and the receipt.
+            remaining = cut
+
+            def full(fd):
+                nonlocal remaining
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    remaining -= 1
+                    if not remaining:
+                        raise OSError(errno.ENOSPC, "full")
+                flush(fd)
+
+            with self.subTest(cut=cut), patch("os.fsync", full), self.assertRaises(OSError):
+                self.do(
+                    "deliver", destination=str(target), revision=self.doc["revision"], voice=True
+                )
+            self.assertFalse(target.exists())
+            self.assertEqual(self.job.mp4.read_bytes(), before)
+            self.assertFalse(list(self.root.glob(".lecturedub-*")))
+
+    def test_export_does_not_replace_a_newly_created_empty_directory(self):
+        target = self.root / "occupied"
+        staging = self.root / "ready"
+        staging.mkdir()
+        target.mkdir()
+        (staging / "movie").write_bytes(b"verified")
+        with self.assertRaises(DubError) as blocked:
+            studio.publish_directory(staging, target)
+        self.assertEqual(blocked.exception.kind, "conflict")
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual((staging / "movie").read_bytes(), b"verified")
+
+    def test_delivery_rechecks_final_copy_and_edition(self):
+        for name in ("dubbed.mp4", "zh.srt", "review.json", "runs/20261201/config.json"):
+            with self.subTest(name=name):
+                target = self.root / Path(name).stem
+                original = (self.job.path / name).read_bytes()
+
+                def late_change(path, data, **kwargs):
+                    write(path, data, **kwargs)
+                    if path.name == "delivery.json":
+                        root = path.parent if name in ("dubbed.mp4", "zh.srt") else self.job.path
+                        (root / name).write_bytes(b"!" * len(original))
+
+                with patch.object(studio, "write", late_change), self.assertRaises(DubError):
+                    self.do("deliver", destination=str(target), revision=self.doc["revision"])
+                self.assertFalse(target.exists())
+                self.assertEqual(list(self.root.glob(".lecturedub-*")), [])
+                (self.job.path / name).write_bytes(original)
+
+    def test_edit_backup_flush_failure_leaves_the_original(self):
+        import os
+        import stat
+
+        before = self.job.zh.read_bytes()
+        sync = os.fsync
+        flushed = []
+
+        def observe(fd):
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                flushed.append(os.fstat(fd).st_size)
+                if len(flushed) == 2:
+                    raise OSError("disk full")
+            sync(fd)
+
+        with patch("os.fsync", observe), self.assertRaises(OSError):
+            self.do("save", track="zh", cues=self.cues, revision=self.doc["revision"])
+        self.assertEqual(flushed[0], len(before))
+        self.assertEqual(self.job.zh.read_bytes(), before)
+        self.assertEqual(next((self.job.path / "edits").glob("*-zh.srt")).read_bytes(), before)
+
     def test_export_preflights_space_and_cancels_without_partial_delivery(self):
         from types import SimpleNamespace
 

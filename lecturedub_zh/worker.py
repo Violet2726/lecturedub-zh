@@ -105,11 +105,15 @@ def main():
                 # Retain the identities of historical editions without retaining every MP4.
                 report = read(job.work / "review.json")
                 data.update(files=report["files"], review_digest=report["digest"])
+        from .project import stage_files
+
+        staged, reused = stage_files(job, stage, data)
+        data["artifacts"] = staged | reused
         verified = {key for key, checked in model_checks.items() if checked} - previous
         if verified:
             data["verified_models"] = sorted(verified)
         data.update(usage())
-        write(result, data)
+        write(result, data, durable=True)
     except KeyboardInterrupt:
         return 130
     except Exception as exc:

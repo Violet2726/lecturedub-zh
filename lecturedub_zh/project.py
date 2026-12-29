@@ -20,8 +20,10 @@ from .common import (
     file_identity,
     read,
     sha,
+    rollback_moves,
     sync_directory,
     sync_file,
+    valid,
     write,
 )
 from .offline import exclusive
@@ -52,10 +54,21 @@ def _run(folder, name):
     return _ordinary(folder / "runs" / name)
 
 
+def _save_identity(path, record):
+    # Accidental edits must not turn an attempt into a committed edition.
+    write(path, dict(record, state_digest=digest(record)), durable=True)
+
+
 def _identity(folder):
     record = read(folder / "job.json", {})
+    if "state_digest" in record and record.pop("state_digest") != digest(record):
+        raise DubError("项目版本记录校验失败，未移动任何文件。", kind="cache")
     if (
-        not record.get("sha256")
+        not isinstance(record.get("sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+        or (
+            "current" not in record and record.keys() & {"proof", "origins", "attempt", "completed"}
+        )
         or not isinstance(record.get("input"), str)
         or not isinstance(record.get("origins", {}), dict)
         or record.get("origins", {}).keys() - set(TRACKS[2:])
@@ -71,6 +84,9 @@ def _history(folder):
         run = _run(folder, path.parent.name)
         if not _ordinary(path).is_file():
             continue
+        if "working_files" in read(path, {}):
+            # This run had a commit pointer. Never promote its uncommitted metrics by date.
+            raise DubError("缺少项目版本指针，已保留历史与工作稿。", kind="cache")
         fallback = fallback or run.name
         status = read(_ordinary(run / "metrics.json"), {}).get("status")
         if status in ("complete", "paused"):
@@ -128,12 +144,97 @@ def _state(folder):
     }
 
 
+def _fingerprint(path):
+    if not _ordinary(path).exists():
+        return None
+    if not path.is_file():
+        raise DubError(f"恢复路径不是普通文件。{path}", kind="conflict")
+    return sha(path)
+
+
+def _hashes(mapping):
+    return (
+        isinstance(mapping, dict)
+        and not mapping.keys() - set(FILES)
+        and all(
+            isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in mapping.values()
+        )
+    )
+
+
+def _sync_switch(folder, work):
+    for path in (work / ".cache", work, folder / ".cache", folder):
+        if path.is_dir():
+            sync_directory(path)
+
+
+def _resolve(folder, work, identity):
+    """Validate the *whole* journal before the first move or deletion."""
+    plan = _ordinary(work / "rollback.json")
+    attempt = identity["attempt"]
+    committed = identity.get("current") == attempt
+    backups = {p.name for p in work.glob("old-*")}
+    if not plan.exists():
+        if backups:
+            raise DubError(f"缺少发布记录，请检查保留的备份。{work}", kind="cache")
+        return
+    record = read(plan, {})
+    files, originals = record.get("files"), record.get("originals")
+    retained = record.get("retained")
+    if (
+        not all(_hashes(m) for m in (files, originals, retained))
+        or originals.keys() - files.keys()
+        or retained.keys() & files.keys()
+        or backups - {"old-" + Path(name).name for name in originals}
+        or record.get("digest") != digest(attempt, files, originals, retained)
+    ):
+        raise DubError(f"发布记录损坏或备份不符，已保留工作稿和备份。{work}", kind="cache")
+    if identity.get("current"):
+        latest(folder)
+    for name in set(FILES) - files.keys():
+        if _fingerprint(work / name) not in (None, retained.get(name)):
+            raise DubError(f"暂存目录存在未登记的内容，保留现场。{name}", kind="conflict")
+    moves = []
+    for name, expected in reversed(files.items()):
+        staged, target = work / name, folder / name
+        backup = work / ("old-" + target.name)
+        if committed:
+            if (
+                _fingerprint(target) != expected
+                or _fingerprint(staged) is not None
+                or _fingerprint(backup) not in (None, originals.get(name))
+            ):
+                raise DubError(f"已提交的文件或备份已改变，保留现场。{target}", kind="conflict")
+        else:
+            moves.extend(
+                rollback_moves(target, staged, backup, expected, originals.get(name), _fingerprint)
+            )
+    for name, expected in retained.items():
+        if _fingerprint(folder / name) != expected:
+            raise DubError(f"复用文件已改变，保留现场。{name}", kind="conflict")
+    for source, target in moves:
+        if target.exists():
+            raise DubError(f"恢复期间目标已被占用。{target}", kind="conflict")
+        os.replace(source, target)
+    _sync_switch(folder, work)
+    # A writer outside the project lock can also change a restored file.
+    if moves and any(_fingerprint(folder / name) != originals.get(name) for name in files):
+        raise DubError("回滚期间文件已变化，保留候选与恢复记录。", kind="conflict")
+    # A committed switch keeps its journal until *all* backups are removed.
+    # An interrupted rollback can discard staging only once all originals are back.
+    if committed:
+        for name in originals:
+            (work / ("old-" + Path(name).name)).unlink(missing_ok=True)
+        sync_directory(work)
+    plan.unlink()
+    sync_directory(work)
+
+
 def _cleanup(work):
-    # Never recursively delete an unknown directory, even in an interrupted run.
-    (work / "rollback.json").unlink(missing_ok=True)
+    # No old-* file belongs to cleanup. Only a validated plan can retire backups.
     for name in FILES:
-        for path in (work / name, work / ("old-" + Path(name).name)):
-            path.unlink(missing_ok=True)
+        (work / name).unlink(missing_ok=True)
     for path in (work / ".cache", work):
         if path.is_dir() and not any(path.iterdir()):
             path.rmdir()
@@ -149,42 +250,7 @@ def recover(folder):
     if not work.exists():
         return
     _ordinary(work / ".cache")
-    plan = _ordinary(work / "rollback.json")
-    if not plan.exists() and identity.get("current") != attempt and any(work.glob("old-*")):
-        raise DubError(f"缺少发布记录，请检查保留的备份。{work}", kind="cache")
-    if plan.exists() and identity.get("current") != attempt:
-        record = read(plan, {})
-        files, originals = record.get("files"), record.get("originals")
-        if (
-            not isinstance(files, dict)
-            or not isinstance(originals, dict)
-            or files.keys() - set(FILES)
-            or originals.keys() - files.keys()
-            or record.get("digest") != digest(attempt, files, originals)
-        ):
-            raise DubError(f"发布记录损坏，已保留工作稿和备份。{work}", kind="cache")
-        for name, expected in reversed(files.items()):
-            staged, target = _ordinary(work / name), _ordinary(folder / name)
-            backup = _ordinary(work / ("old-" + target.name))
-            if backup.exists():
-                if name not in originals or (name in TRACKS and _value(backup) != originals[name]):
-                    raise DubError(f"备份内容不符，已保留工作目录。{backup}", kind="cache")
-            elif name in originals and not (staged.exists() and target.exists()):
-                raise DubError(f"缺少原有文件的回滚备份，已保留现有版本。{backup}", kind="cache")
-            if not staged.exists():
-                if _value(target) != expected:
-                    raise DubError(
-                        f"恢复期间 {name} 已变化，保留现有文件与备份。{work}", kind="conflict"
-                    )
-                os.replace(target, staged)
-            if backup.exists():
-                if target.exists():
-                    raise DubError(
-                        f"恢复目标已存在，请检查 {target} 与 {backup}。", kind="conflict"
-                    )
-                os.replace(backup, target)
-        sync_directory(folder / ".cache")
-        sync_directory(folder)
+    _resolve(folder, work, identity)
     # Terminal metrics are prepared before the switch. If the process died in
     # that gap, the last attempt did not commit, regardless of its exit intent.
     metrics = read(run / "metrics.json", {})
@@ -198,12 +264,13 @@ def recover(folder):
             error_kind="interrupted",
             error="上次生成未完成发布，已恢复工作目录。",
         )
-        write(run / "metrics.json", metrics)
+        write(run / "metrics.json", metrics, durable=True)
     if metrics:
         try:
-            write(folder / "last-run.json", metrics)
+            write(folder / "last-run.json", metrics, durable=True)
         except OSError as exc:
             print(f"最近尝试摘要写入失败。{exc}", file=sys.stderr)
+            return  # Keep the pending marker so the next open repairs the summary.
     _cleanup(work)
 
 
@@ -258,13 +325,16 @@ def begin(config):
                 "输入内容或分离模式已变，请另建任务，保留原任务和手工字幕。", kind="conflict"
             )
         current = previous["current"] if "current" in previous else _history(folder)[0]
+        if current:
+            latest(folder)
     else:
         previous = {name: config[name] for name in ("input", "sha256", "no_separate", "media")}
         current = None
         # An interrupted first configuration must still leave a recognizable, resumable job.
-        write(identity, dict(previous, current=None), durable=True)
+        _save_identity(identity, dict(previous, current=None))
     job = Job(config, staging=True)
     job.run.mkdir(parents=True)
+    sync_directory(job.run.parent)
     names = ("en.srt", "zh.srt")
     if config["subtitles"] == "bilingual":
         names += ("subtitle-layout.json",)
@@ -275,8 +345,10 @@ def begin(config):
         previous["proof"] = proof(_run(folder, current))
         if read(_run(folder, current) / "metrics.json", {}).get("status") == "complete":
             previous["completed"] = current
-    write(identity, dict(previous, attempt=job.run.name, current=current), durable=True)
+    # Once the attempt is visible, recovery must always find its pending marker.
     (job.work / ".cache").mkdir(parents=True)
+    sync_directory(job.run)
+    _save_identity(identity, dict(previous, attempt=job.run.name, current=current))
     origins = previous.get("origins", {})
     for name in TRACKS:
         source = folder / name
@@ -290,14 +362,126 @@ def begin(config):
                     kind="cache",
                 )
             continue
+        if config["stop_after"] == "asr" and name in ("zh.srt", ".cache/translation.json"):
+            continue
         if source.is_file():
             shutil.copyfile(source, job.work / name)
     job.ensure_current()
     return job
 
 
-def commit(job):
-    """The final atomic job.json replacement is the only commit point."""
+def stage_files(job, stage, result):
+    """Derive both the publisher's and the consumer's file sets from the same contract.
+
+    Large media already have a producer hash. The controller reads actual bytes
+    independently at the switch, including any explicitly reused copies.
+    """
+    staged, retained = {}, {}
+
+    def media(name, tag, reuse):
+        if type(reuse) is not bool:
+            raise DubError(f"缺少 {name} 的复用状态。", kind="cache")
+        root = job.path if reuse else job.work
+        metadata = _ordinary(root / tag)
+        info = read(metadata, {}).get("file")
+        if not isinstance(info, dict) or not valid(root / name, info, full=False):
+            raise DubError(f"{name} 缺失或与阶段记录不符。", kind="cache")
+        dest = retained if reuse else staged
+        dest[name], dest[tag] = info.get("sha256"), sha(metadata)
+        return info
+
+    stop = job.cfg["stop_after"]
+    if stage == "asr":
+        staged.update({"en.srt": result.get("english_sha256"), ".cache/asr.json": _value(job.asr)})
+    elif stage == "translate":
+        staged.update(
+            {
+                "zh.srt": result.get("chinese_sha256"),
+                ".cache/translation.json": _value(job.translation),
+            }
+        )
+    elif stage == "align":
+        info = media(".cache/mandarin.wav", ".cache/alignment.json", result.get("reused_timeline"))
+        review = read(_ordinary(job.run / "review.json"), {})
+        preview = result.get("preview")
+        if not review.get("lines") or result.get("proof") != digest(review, info, preview):
+            raise DubError("对齐凭据与配音记录不符。", kind="cache")
+        if stop == "align" and "studio_options" in job.cfg:
+            if not valid(job.work / ".cache/preview.mkv", preview, full=False):
+                raise DubError("配音预览缺失。", kind="cache")
+            staged[".cache/preview.mkv"] = preview.get("sha256")
+    elif stage == "mux":
+        media("dubbed.mp4", ".cache/mux.json", result.get("cached"))
+        staged["review.json"] = _value(job.work / "review.json")
+    if stage == "mux" or stage in ("translate", "align") and stop == stage:
+        staged["review.html"] = _value(job.work / "review.html")
+    if not _hashes(staged) or not _hashes(retained):
+        raise DubError(f"{stage} 缺少发布记录或文件。", kind="cache")
+    return staged, retained
+
+
+def _approved(job, metrics):
+    """Match the worker receipts to the controller's in-memory successful results."""
+    stop = job.cfg["stop_after"]
+    if (
+        metrics.get("run") != job.run.name
+        or metrics.get("status") != ("paused" if stop else "complete")
+        or not isinstance(metrics.get("stages"), list)
+    ):
+        raise DubError("缺少本轮完整的运行记录。", kind="cache")
+    completed, staged, retained = set(), {}, {}
+    for stage in metrics["stages"]:
+        if not isinstance(stage, dict):
+            raise DubError("阶段记录格式无效。", kind="cache")
+        if stage.get("returncode") != 0:
+            continue  # A failed device attempt can precede the successful CPU run.
+        name = stage.get("stage")
+        if not isinstance(name, str) or not re.fullmatch("[a-z]+", name) or name in completed:
+            raise DubError("阶段记录名称无效或重复。", kind="cache")
+        result = read(_ordinary(job.run / (name + ".json")), {})
+        if stage.get("receipt") != digest(result):
+            raise DubError(f"{name} 阶段凭据缺失或已改变。", kind="cache")
+        new, reused = stage_files(job, name, result)
+        if result.get("artifacts") != new | reused:
+            raise DubError(f"{name} 阶段成果与记录不符。", kind="cache")
+        completed.add(name)
+        staged.update(new)
+        retained.update(reused)
+
+    required = {"asr"}
+    if stop != "asr":
+        required.add("translate")
+    if stop in (None, "align"):
+        required.add("align")
+    if not stop:
+        required.add("mux")
+    if not required <= completed:
+        raise DubError("缺少发布所需的阶段凭据。", kind="cache")
+    if not stop:
+        from .review import manifest
+
+        approved = manifest(job)["files"]
+        expected = staged | retained
+        if any(
+            expected[n] != approved.get(n)
+            for n in ("en.srt", "zh.srt", ".cache/mandarin.wav", "dubbed.mp4")
+        ):
+            raise DubError("复核凭据与本轮稿件或媒体不符。", kind="cache")
+    return staged, retained
+
+
+def commit(job, metrics=None):
+    """Only a verified controller result can authorize a switch."""
+    stamp = proof(job.run)
+    saved = read(job.run / "metrics.json", {})
+    if metrics is not None and digest(saved) != digest(metrics):
+        raise DubError("本轮运行记录已改变。", kind="conflict")
+    staged, retained = _approved(job, saved)
+    _switch(job, staged, retained, stamp)
+
+
+def _switch(job, staged, retained, stamp):
+    """Switch an approved file set. The job.json replacement is the commit point."""
     folder, work = job.path, job.work
     identity = _identity(folder)
     if (
@@ -306,68 +490,66 @@ def commit(job):
         or digest(read(job.run / "config.json")) != digest(job.cfg)
     ):
         raise DubError("项目身份已变化，请重新载入。", kind="conflict")
-    files = {}
+    files, originals = {}, {}
+    if any(work.glob("old-*")) or (work / "rollback.json").exists():
+        raise DubError("暂存目录已有发布记录或备份。", kind="conflict")
     for name in FILES:
         path = _ordinary(work / name)
-        if not path.is_file():
+        checksum = _fingerprint(path)
+        if name not in staged:
+            if checksum is not None:
+                raise DubError(f"未登记的暂存文件。{name}", kind="conflict")
             continue
-        checksum = sha(path)
-        if name in TRACKS and checksum == _value(folder / name):
+        if checksum != staged[name]:
+            raise DubError(f"暂存文件缺失或已改变。{name}", kind="cache")
+        original = _fingerprint(folder / name)
+        if original == checksum:
+            retained[name] = checksum
             continue
+        if original is not None:
+            originals[name] = original
         sync_file(path)
         files[name] = checksum
-    approved = {}
-    if not job.cfg["stop_after"]:
-        from .review import manifest
-
-        approved = manifest(job)["files"]
-        if "review.json" not in files or any(
-            approved.get(name) != _value(work / name) for name in TRACKS[:2]
-        ):
-            raise DubError("缺少当前工作稿的有效复核记录。", kind="cache")
-    for name, tag in (
-        ("dubbed.mp4", ".cache/mux.json"),
-        (".cache/mandarin.wav", ".cache/alignment.json"),
-    ):
-        if not approved and (name not in files or job.cfg["stop_after"] != "align"):
-            continue
-        recorded = read(job.result(tag), {}).get("file")
-        checksum = recorded.get("sha256") if isinstance(recorded, dict) else None
-        if (
-            not checksum
-            or files.get(name, checksum) != checksum
-            or (approved and approved.get(name) != checksum)
-        ):
-            raise DubError(f"{name} 与阶段校验记录不符，保留原版本。", kind="cache")
-    sync_directory(work / ".cache")
-    # A missing backup must be distinguishable from a newly introduced file.
-    # Hash the small authoritative manuscripts, not another copy of every movie.
-    originals = {
-        name: sha(folder / name) if name in TRACKS else True
-        for name in files
-        if (folder / name).is_file()
-    }
-    write(
-        work / "rollback.json",
-        dict(files=files, originals=originals, digest=digest(job.run.name, files, originals)),
-        durable=True,
-    )
+    for name, expected in retained.items():
+        if _fingerprint(folder / name) != expected:
+            raise DubError(f"复用文件缺失或已改变。{name}", kind="cache")
     job.ensure_current(publish=True)
     if _state(folder) != job.cfg["outputs"]:
         raise DubError("运行期间成片或复核文件已变化，已保留现有文件。", kind="conflict")
+    sync_directory(work / ".cache")
+    write(
+        work / "rollback.json",
+        dict(
+            files=files,
+            originals=originals,
+            retained=retained,
+            digest=digest(job.run.name, files, originals, retained),
+        ),
+        durable=True,
+    )
     for name in files:
         target = folder / name
-        if target.exists():
+        if name in originals:
             os.replace(target, work / ("old-" + target.name))
+        if target.exists():
+            raise DubError(f"发布目标已被占用。{target}", kind="conflict")
         os.replace(work / name, target)
-    sync_directory(work / ".cache")
-    sync_directory(work)
-    sync_directory(folder / ".cache")
-    sync_directory(folder)
-    identity.update(
-        current=job.run.name, proof=proof(job.run), input=str(job.source), media=job.info
-    )
-    identity["origins"] = {name: sha(p) for name in TRACKS[2:] if (p := folder / name).is_file()}
+    _sync_switch(folder, work)
+    if (
+        proof(job.run) != stamp
+        or _identity(folder) != identity
+        or any(
+            _fingerprint(folder / name) != expected for name, expected in (files | retained).items()
+        )
+        or any(
+            _fingerprint(work / ("old-" + Path(name).name)) != expected
+            for name, expected in originals.items()
+        )
+    ):
+        raise DubError("切换时生成记录或文件已改变，请核对现场。", kind="conflict")
+    identity.update(current=job.run.name, proof=stamp, input=str(job.source), media=job.info)
+    origins = identity.setdefault("origins", {})
+    origins.update({name: staged[name] for name in TRACKS[2:] if name in staged})
     if not job.cfg.get("stop_after"):
         identity["completed"] = job.run.name
-    write(folder / "job.json", identity, durable=True)
+    _save_identity(folder / "job.json", identity)

@@ -100,9 +100,14 @@ def read(path: Path, default=None):
         return default
 
 
+def flush_file(stream):
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
 def sync_file(path):
     with path.open("r+b") as stream:
-        os.fsync(stream.fileno())
+        flush_file(stream)
 
 
 def sync_directory(path):
@@ -143,6 +148,33 @@ def write(path: Path, obj, *, durable=False):
     write_text(
         path, json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n", durable=durable
     )
+
+
+def rollback_moves(target, staged, backup, expected, original, fingerprint):
+    """Plan a two-rename switch or its inverse, without changing any file.
+
+    A crash can leave the old target in place, in the backup slot, or already
+    restored. The only valid states are the three prefixes of the same switch.
+    """
+    old = fingerprint(backup)
+    new = fingerprint(staged)
+    live = fingerprint(target)
+    if old is not None and (original is None or old != original):
+        raise DubError(f"备份内容不符，已保留现场。{backup}", kind="cache")
+    if new is not None and new != expected:
+        raise DubError(f"暂存内容不符，已保留现场。{staged}", kind="cache")
+    if old is None and original is not None:
+        if live == original and new == expected:
+            return []
+        raise DubError(f"缺少有效的原件或备份，已保留现场。{backup}", kind="cache")
+    moves = []
+    if new is None and live == expected:
+        moves.append((target, staged))
+    elif new is None or live is not None:
+        raise DubError(f"恢复目标已变化，已保留现有文件与备份。{target}", kind="conflict")
+    if old is not None:
+        moves.append((backup, target))
+    return moves
 
 
 def reading_fingerprint(folder):
@@ -612,7 +644,10 @@ class Job:
                 return
             backup = self.run / ("previous-" + path.name)
             if not backup.exists():
-                backup.write_bytes(path.read_bytes())
+                with backup.open("xb") as stream:
+                    stream.write(path.read_bytes())
+                    flush_file(stream)
+                sync_directory(self.run)
         write_text(path, data)
 
 

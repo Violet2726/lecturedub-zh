@@ -13,6 +13,17 @@ from lecturedub_zh.subtitles import Cue, srt
 from lecturedub_zh.translate import translate
 
 
+def switch(job):
+    """Exercise the file switch with arbitrary bytes in all eleven slots.
+
+    The full controller/receipt contract is exercised separately in test_publication.
+    """
+    from lecturedub_zh.project import FILES, _switch, proof
+
+    staged = {n: sha(job.work / n) for n in FILES if (job.work / n).is_file()}
+    _switch(job, staged, {}, proof(job.run))
+
+
 class ProjectIntegrity(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -113,7 +124,7 @@ class ProjectIntegrity(unittest.TestCase):
         return job
 
     def test_every_rename_is_recoverable_before_or_after_the_commit(self):
-        from lecturedub_zh.project import FILES, commit, locked
+        from lecturedub_zh.project import FILES, locked
 
         # Cover both an in-place upgrade and newly introduced outputs.
         for i, name in enumerate(FILES):
@@ -146,7 +157,7 @@ class ProjectIntegrity(unittest.TestCase):
                 with locked(self.folder):
                     job = self.prepared(20261202 + cut)
                     with patch("os.replace", side_effect=crash), self.assertRaises(SystemExit):
-                        commit(job)
+                        switch(job)
                 # Reopening triggers recovery. Repeating it must be harmless.
                 for _ in range(2):
                     with locked(self.folder):
@@ -160,7 +171,7 @@ class ProjectIntegrity(unittest.TestCase):
                     self.assertFalse(job.work.exists())
 
     def test_rollback_can_restart_after_each_of_its_own_file_moves(self):
-        from lecturedub_zh.project import commit, locked, FILES
+        from lecturedub_zh.project import locked, FILES
 
         original = {}
         for name in FILES:
@@ -179,7 +190,7 @@ class ProjectIntegrity(unittest.TestCase):
         with locked(self.folder):
             job = self.prepared(20261202)
             with patch("os.replace", side_effect=stop_after_switch), self.assertRaises(SystemExit):
-                commit(job)
+                switch(job)
 
         def stop_after_move(src, dst):
             replace(src, dst)
@@ -197,7 +208,7 @@ class ProjectIntegrity(unittest.TestCase):
             self.assertFalse(job.work.exists())
 
     def test_interrupted_recovery_keeps_both_unexpected_edit_and_backup(self):
-        from lecturedub_zh.project import commit, locked
+        from lecturedub_zh.project import locked
 
         replace = os.replace
 
@@ -210,7 +221,7 @@ class ProjectIntegrity(unittest.TestCase):
         with locked(self.folder):
             job = self.prepared(20261202)
             with patch("os.replace", side_effect=crash), self.assertRaises(KeyboardInterrupt):
-                commit(job)
+                switch(job)
         self.job.zh.write_bytes(b"outside edit")
         with self.assertRaises(DubError) as blocked, locked(self.folder):
             self.fail("outside edit must not be overwritten")
@@ -219,7 +230,7 @@ class ProjectIntegrity(unittest.TestCase):
         self.assertEqual((job.work / "old-zh.srt").read_bytes(), original)
 
     def test_missing_or_damaged_backup_cannot_erase_the_surviving_working_copy(self):
-        from lecturedub_zh.project import commit, locked
+        from lecturedub_zh.project import locked
 
         replace = os.replace
 
@@ -232,7 +243,7 @@ class ProjectIntegrity(unittest.TestCase):
         with locked(self.folder):
             job = self.prepared(20261202)
             with patch("os.replace", side_effect=crash), self.assertRaises(KeyboardInterrupt):
-                commit(job)
+                switch(job)
         backup = job.work / "old-zh.srt"
         backup.unlink()
         for damaged in (None, b"corrupt"):
@@ -247,13 +258,13 @@ class ProjectIntegrity(unittest.TestCase):
             self.assertEqual(self.job.zh.read_bytes(), old)
 
     def test_edit_during_generation_and_nonlocal_pointer_are_rejected(self):
-        from lecturedub_zh.project import commit, locked
+        from lecturedub_zh.project import locked
 
         with locked(self.folder):
             job = self.prepared(20261202)
             self.job.zh.write_bytes(b"manual")
             with self.assertRaises(DubError) as blocked:
-                commit(job)
+                switch(job)
             self.assertEqual(blocked.exception.kind, "conflict")
         with locked(self.folder):
             self.assertEqual(self.job.zh.read_bytes(), b"manual")
@@ -264,11 +275,11 @@ class ProjectIntegrity(unittest.TestCase):
             studio.latest(self.folder)
 
     def test_published_run_is_not_ordered_by_wall_clock(self):
-        from lecturedub_zh.project import commit, locked
+        from lecturedub_zh.project import locked
 
         with locked(self.folder):
             job = self.prepared(20251101)
-            commit(job)
+            switch(job)
         with locked(self.folder):
             self.assertEqual(studio.latest(self.folder).run, job.run)
             write(job.run / "config.json", {**job.cfg, "readings": {"a": "b"}})
@@ -283,8 +294,8 @@ class ProjectIntegrity(unittest.TestCase):
         script = """
 import os,sys
 from pathlib import Path
-from lecturedub_zh.common import read,write
-from lecturedub_zh.project import locked, begin, commit
+from lecturedub_zh.common import read,write,sha
+from lecturedub_zh.project import locked, begin, _switch, proof
 
 folder = Path(sys.argv[1])
 with locked(folder):
@@ -298,7 +309,7 @@ with locked(folder):
         if Path(dst)==folder/'zh.srt':
             os._exit(75)
     os.replace=interrupt
-    commit(job)
+    _switch(job, {"en.srt":sha(job.en), "zh.srt":sha(job.zh)}, {}, proof(job.run))
 """
         run = subprocess.run([sys.executable, "-c", script, str(self.folder)], timeout=20)
         self.assertEqual(run.returncode, 75)
@@ -313,7 +324,7 @@ with locked(folder):
         self.assertEqual(studio.latest(self.folder).run.name, "20261201")
 
     def test_failed_first_configuration_is_resumable(self):
-        from lecturedub_zh.project import begin, locked, commit
+        from lecturedub_zh.project import begin, locked
         import errno
 
         folder = self.root / "new"
@@ -340,7 +351,7 @@ with locked(folder):
         with locked(folder, create=True):
             job = begin({**config, "run": str(folder / "runs/20261203")})
             write(job.run / "metrics.json", dict(status="paused"))
-            commit(job)
+            switch(job)
         with locked(folder):
             self.assertEqual(studio.latest(folder).run, job.run)
 
@@ -359,11 +370,15 @@ with locked(folder):
         self.assertEqual(self.job.zh.read_bytes(), original)
 
     def test_missing_origin_cannot_change_ownership_of_working_text(self):
-        from lecturedub_zh.project import begin, commit, locked
+        from lecturedub_zh.project import begin, locked
 
         with locked(self.folder):
             job = self.prepared(20261202)
-            commit(job)
+            switch(job)
+        # Finish the normal post-commit cleanup first. Damage before cleanup
+        # must block recovery itself and preserve the journal and backups.
+        with locked(self.folder):
+            self.assertEqual(studio.latest(self.folder).run, job.run)
         self.job.translation.unlink()
         with locked(self.folder), self.assertRaisesRegex(DubError, "--chinese"):
             begin(
