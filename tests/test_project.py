@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from lecturedub_zh import cli, studio
+from lecturedub_zh import cli, project, studio
 from lecturedub_zh.common import DubError, Job, read, sha, write
 from lecturedub_zh.offline import exclusive
 from lecturedub_zh.subtitles import Cue, srt
@@ -140,14 +140,17 @@ class ProjectIntegrity(unittest.TestCase):
 
         previous = snapshot()
         count = len(previous) + len(FILES) + 1
-        replace = os.replace
+        replace, move = os.replace, project.move_new
         for cut in range(1, count + 1):
             with self.subTest(cut=cut):
                 remaining = cut
 
                 def crash(src, dst):
                     nonlocal remaining
-                    replace(src, dst)
+                    if Path(dst).name in ("rollback.json", "job.json"):
+                        replace(src, dst)
+                    else:
+                        move(src, dst)
                     if Path(dst).name == "rollback.json":
                         return
                     remaining -= 1
@@ -156,7 +159,11 @@ class ProjectIntegrity(unittest.TestCase):
 
                 with locked(self.folder):
                     job = self.prepared(20261202 + cut)
-                    with patch("os.replace", side_effect=crash), self.assertRaises(SystemExit):
+                    with (
+                        patch("os.replace", crash),
+                        patch.object(project, "move_new", crash),
+                        self.assertRaises(SystemExit),
+                    ):
                         switch(job)
                 # Reopening triggers recovery. Repeating it must be harmless.
                 for _ in range(2):
@@ -180,7 +187,7 @@ class ProjectIntegrity(unittest.TestCase):
                 path.write_bytes(b"{}")
             if path.exists():
                 original[name] = path.read_bytes()
-        replace = os.replace
+        replace = project.move_new
 
         def stop_after_switch(src, dst):
             replace(src, dst)
@@ -189,14 +196,17 @@ class ProjectIntegrity(unittest.TestCase):
 
         with locked(self.folder):
             job = self.prepared(20261202)
-            with patch("os.replace", side_effect=stop_after_switch), self.assertRaises(SystemExit):
+            with (
+                patch.object(project, "move_new", side_effect=stop_after_switch),
+                self.assertRaises(SystemExit),
+            ):
                 switch(job)
 
         def stop_after_move(src, dst):
             replace(src, dst)
             raise SystemExit
 
-        with patch("os.replace", side_effect=stop_after_move):
+        with patch.object(project, "move_new", side_effect=stop_after_move):
             for i in range(len(FILES) + len(original)):
                 with self.subTest(move=i), self.assertRaises(SystemExit), locked(self.folder):
                     self.fail("recovery still had work to do")
@@ -210,7 +220,7 @@ class ProjectIntegrity(unittest.TestCase):
     def test_interrupted_recovery_keeps_both_unexpected_edit_and_backup(self):
         from lecturedub_zh.project import locked
 
-        replace = os.replace
+        replace = project.move_new
 
         def crash(src, dst):
             replace(src, dst)
@@ -220,7 +230,10 @@ class ProjectIntegrity(unittest.TestCase):
         original = self.job.zh.read_bytes()
         with locked(self.folder):
             job = self.prepared(20261202)
-            with patch("os.replace", side_effect=crash), self.assertRaises(KeyboardInterrupt):
+            with (
+                patch.object(project, "move_new", side_effect=crash),
+                self.assertRaises(KeyboardInterrupt),
+            ):
                 switch(job)
         self.job.zh.write_bytes(b"outside edit")
         with self.assertRaises(DubError) as blocked, locked(self.folder):
@@ -232,7 +245,7 @@ class ProjectIntegrity(unittest.TestCase):
     def test_missing_or_damaged_backup_cannot_erase_the_surviving_working_copy(self):
         from lecturedub_zh.project import locked
 
-        replace = os.replace
+        replace = project.move_new
 
         def crash(src, dst):
             replace(src, dst)
@@ -242,7 +255,10 @@ class ProjectIntegrity(unittest.TestCase):
         old = self.job.zh.read_bytes()
         with locked(self.folder):
             job = self.prepared(20261202)
-            with patch("os.replace", side_effect=crash), self.assertRaises(KeyboardInterrupt):
+            with (
+                patch.object(project, "move_new", side_effect=crash),
+                self.assertRaises(KeyboardInterrupt),
+            ):
                 switch(job)
         backup = job.work / "old-zh.srt"
         backup.unlink()
@@ -293,6 +309,7 @@ class ProjectIntegrity(unittest.TestCase):
         before = self.job.zh.read_bytes()
         script = """
 import os,sys
+from lecturedub_zh import project
 from pathlib import Path
 from lecturedub_zh.common import read,write,sha
 from lecturedub_zh.project import locked, begin, _switch, proof
@@ -303,12 +320,12 @@ with locked(folder):
     job=begin({**cfg, 'run':str(folder/'runs/20261203'),'subtitles':'bilingual'})
     job.zh.write_bytes(b'replacement')
     write(job.run/'metrics.json',dict(status='paused',run=job.run.name))
-    real=os.replace
+    real=project.move_new
     def interrupt(src,dst):
         real(src,dst)
         if Path(dst)==folder/'zh.srt':
             os._exit(75)
-    os.replace=interrupt
+    project.move_new=interrupt
     _switch(job, {"en.srt":sha(job.en), "zh.srt":sha(job.zh)}, {}, proof(job.run))
 """
         run = subprocess.run([sys.executable, "-c", script, str(self.folder)], timeout=20)

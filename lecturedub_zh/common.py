@@ -153,11 +153,44 @@ def write(path: Path, obj, *, durable=False):
     )
 
 
+def move_new(source, target):
+    """Transfer ownership without replacing an entry created after preflight."""
+    import ctypes
+
+    try:
+        if os.name == "nt":
+            # Same volume, MOVEFILE_WRITE_THROUGH, without REPLACE_EXISTING.
+            move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+            if not move(str(source), str(target), 8):
+                raise ctypes.WinError(ctypes.get_last_error())
+        else:
+            # Linux rename() alone can overwrite an existing empty directory.
+            rename = ctypes.CDLL(None, use_errno=True).renameat2
+            if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):  # RENAME_NOREPLACE
+                code = ctypes.get_errno()
+                if code not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+                    raise OSError(code, os.strerror(code), str(target))
+                if not source.is_file():
+                    raise DubError(
+                        "该文件系统不支持无覆盖的目录发布，请改用 Linux 本地目录或 Windows 工作站。",
+                        kind="io",
+                    )
+                # DrvFS can reject RENAME_NOREPLACE but support NTFS hard links.
+                # The journal recognizes a crash with both names still present.
+                os.link(source, target, follow_symlinks=False)
+                sync_directory(target.parent)
+                if not source.samefile(target):
+                    raise DubError(f"切换期间文件发生变化。{target}", kind="conflict")
+                source.unlink()
+    except FileExistsError as exc:
+        raise DubError(f"目标已被占用，未覆盖。{target}", kind="conflict") from exc
+
+
 def rollback_moves(target, staged, backup, expected, original, fingerprint):
     """Plan a two-rename switch or its inverse, without changing any file.
 
     A crash can leave the old target in place, in the backup slot, or already
-    restored. The only valid states are the three prefixes of the same switch.
+    restored. A partial link transfer must also identify the same underlying file.
     """
     old = fingerprint(backup)
     new = fingerprint(staged)
@@ -170,8 +203,10 @@ def rollback_moves(target, staged, backup, expected, original, fingerprint):
         if live == original and new == expected:
             return []
         raise DubError(f"缺少有效的原件或备份，已保留现场。{backup}", kind="cache")
+    if old is not None and live == old and new == expected and backup.samefile(target):
+        return [(backup, target)]
     moves = []
-    if new is None and live == expected:
+    if live == expected and (new is None or target.samefile(staged)):
         moves.append((target, staged))
     elif new is None or live is not None:
         raise DubError(f"恢复目标已变化，已保留现有文件与备份。{target}", kind="conflict")

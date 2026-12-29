@@ -27,6 +27,7 @@ from .common import (
     failure_kind,
     file_identity,
     flush_file,
+    move_new,
     sync_directory,
     ff,
     notify,
@@ -268,22 +269,7 @@ def snapshot(job, *, include_waveform=True):
 
 def publish_directory(staging, target):
     """A concurrent creator wins even if their new directory is still empty."""
-    import ctypes
-
-    try:
-        if os.name == "nt":
-            # Same volume, MOVEFILE_WRITE_THROUGH, without REPLACE_EXISTING.
-            move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
-            if not move(str(staging), str(target), 8):
-                raise ctypes.WinError(ctypes.get_last_error())
-        else:
-            # Linux rename() alone can overwrite an existing empty directory.
-            rename = ctypes.CDLL(None, use_errno=True).renameat2
-            if rename(-100, os.fsencode(staging), -100, os.fsencode(target), 1):  # RENAME_NOREPLACE
-                code = ctypes.get_errno()
-                raise OSError(code, os.strerror(code), str(target))
-    except FileExistsError as exc:
-        raise DubError("交付目录刚被占用，请更换名称。", kind="conflict") from exc
+    move_new(staging, target)
     try:
         sync_directory(target.parent)
     except OSError as exc:

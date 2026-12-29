@@ -7,7 +7,6 @@ the reusable content cache, but cannot replace a published track or working copy
 from __future__ import annotations
 
 from contextlib import contextmanager
-import os
 from pathlib import Path
 import sys
 import re
@@ -17,6 +16,7 @@ from .common import (
     DubError,
     Job,
     digest,
+    move_new,
     file_identity,
     read,
     sha,
@@ -215,9 +215,11 @@ def _resolve(folder, work, identity):
         if _fingerprint(folder / name) != expected:
             raise DubError(f"复用文件已改变，保留现场。{name}", kind="conflict")
     for source, target in moves:
-        if target.exists():
-            raise DubError(f"恢复期间目标已被占用。{target}", kind="conflict")
-        os.replace(source, target)
+        if target.exists() and source.samefile(target):
+            sync_directory(target.parent)
+            source.unlink()
+        else:
+            move_new(source, target)
     _sync_switch(folder, work)
     # A writer outside the project lock can also change a restored file.
     if moves and any(_fingerprint(folder / name) != originals.get(name) for name in files):
@@ -558,10 +560,8 @@ def _switch(job, staged, retained, stamp):
     for name in files:
         target = folder / name
         if name in originals:
-            os.replace(target, work / ("old-" + target.name))
-        if target.exists():
-            raise DubError(f"发布目标已被占用。{target}", kind="conflict")
-        os.replace(work / name, target)
+            move_new(target, work / ("old-" + target.name))
+        move_new(work / name, target)
     _sync_switch(folder, work)
     if any(
         _fingerprint(folder / name) != expected for name, expected in (files | retained).items()

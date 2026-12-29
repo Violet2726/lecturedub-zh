@@ -243,7 +243,7 @@ class Publication(unittest.TestCase):
                 self.assertEqual(snapshot(job.path), before)
 
     def test_last_moment_input_and_journal_changes_block_commit(self):
-        replace = os.replace
+        replace = project.move_new
         for which in (
             "source",
             "spoken.json",
@@ -265,7 +265,7 @@ class Publication(unittest.TestCase):
                         else:
                             (job.path / which).write_text("[]")
 
-                with patch("os.replace", change), self.assertRaises(DubError):
+                with patch.object(project, "move_new", change), self.assertRaises(DubError):
                     project.commit(job)
                 self.assertEqual(read(job.path / "job.json")["current"], "1")
                 if which == "rollback.json":
@@ -292,16 +292,66 @@ class Publication(unittest.TestCase):
             project.commit(job)
         self.assertEqual(read(job.path / "job.json")["current"], "1")
 
+    def test_competing_backup_after_plan_is_not_replaced(self):
+        job = self.project()
+        backup = job.work / "old-dubbed.mp4"
+        original = job.mp4.read_bytes()
+
+        def create_backup(path, *args, **kwargs):
+            write(path, *args, **kwargs)
+            if path.name == "rollback.json":
+                backup.write_bytes(b"independent copy")
+
+        with patch.object(project, "write", create_backup), self.assertRaises(DubError):
+            project.commit(job)
+        self.assertEqual(backup.read_bytes(), b"independent copy")
+        self.assertEqual(job.mp4.read_bytes(), original)
+        self.assertEqual(read(job.path / "job.json")["current"], "1")
+        before = snapshot(job.path)
+        with self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual(snapshot(job.path), before)
+
+    def test_recovery_handles_interrupted_noreplace_links_but_not_copies(self):
+        for old in (True, False):
+            with self.subTest(old_link=old):
+                job = self.project()
+                original = job.mp4.read_bytes()
+                move = project.move_new
+
+                def partial(source, target):
+                    if source == job.mp4 if old else target == job.mp4:
+                        os.link(source, target)
+                        raise SystemExit
+                    move(source, target)
+
+                with patch.object(project, "move_new", partial), self.assertRaises(SystemExit):
+                    project.commit(job)
+                duplicate = job.work / ("old-dubbed.mp4" if old else "dubbed.mp4")
+                self.assertTrue(duplicate.samefile(job.mp4))
+                duplicate.unlink()
+                duplicate.write_bytes(job.mp4.read_bytes())
+                before = snapshot(job.path)
+                with self.assertRaises(DubError):
+                    project.recover(job.path)
+                self.assertEqual(snapshot(job.path), before)
+                duplicate.unlink()
+                os.link(job.mp4, duplicate)
+                project.recover(job.path)
+                project.recover(job.path)
+                self.assertEqual(job.mp4.read_bytes(), original)
+                self.assertEqual(project.latest(job.path).run.name, "1")
+
     def test_reused_bytes_changed_during_switch_cannot_be_committed(self):
         job = self.project(reuse=True)
-        replace = os.replace
+        replace = project.move_new
 
         def change(source, target):
             replace(source, target)
             if Path(target) == job.path / "review.json":
                 job.mp4.write_bytes(b"unrelated movie")
 
-        with patch("os.replace", change), self.assertRaises(DubError):
+        with patch.object(project, "move_new", change), self.assertRaises(DubError):
             project.commit(job)
         self.assertEqual(read(job.path / "job.json")["current"], "1")
         before = snapshot(job.path)
@@ -311,14 +361,14 @@ class Publication(unittest.TestCase):
 
     def test_original_altered_during_rollback_preserves_the_candidate(self):
         job = self.switched()
-        replace = os.replace
+        replace = project.move_new
 
         def damaged(source, target):
             replace(source, target)
             if Path(source).name == "old-dubbed.mp4":
                 Path(target).write_bytes(b"unrelated")
 
-        with patch("os.replace", damaged), self.assertRaises(DubError):
+        with patch.object(project, "move_new", damaged), self.assertRaises(DubError):
             project.recover(job.path)
         self.assertEqual((job.work / "dubbed.mp4").read_bytes(), b"2-dubbed.mp4")
         self.assertTrue((job.work / "rollback.json").exists())
@@ -485,6 +535,7 @@ def interrupt():
         for name in ("mkdir", "fsync", "replace", "unlink", "rmdir"):
             trace(os, name)
         trace(shutil, "copyfile")
+        trace(project, "move_new")
 
     with project.locked(folder):
         if phase == "prepare":
