@@ -139,7 +139,8 @@ class ProjectIntegrity(unittest.TestCase):
             }
 
         previous = snapshot()
-        count = len(previous) + len(FILES) + 1
+        # One intent replacement precedes the moves and one commit follows them.
+        count = len(previous) + len(FILES) + 2
         replace, move = os.replace, project.move_new
         for cut in range(1, count + 1):
             with self.subTest(cut=cut):

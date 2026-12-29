@@ -61,6 +61,8 @@ def _save_identity(path, record):
 
 def _identity(folder):
     record = read(folder / "job.json", {})
+    if "switch" in record and (not record.get("attempt") or "state_digest" not in record):
+        raise DubError("项目切换记录不完整，未移动任何文件。", kind="cache")
     if "state_digest" in record and record.pop("state_digest") != digest(record):
         raise DubError("项目版本记录校验失败，未移动任何文件。", kind="cache")
     if (
@@ -177,8 +179,8 @@ def _resolve(folder, work, identity):
     committed = identity.get("current") == attempt
     backups = {p.name for p in work.glob("old-*")}
     if not plan.exists():
-        if backups:
-            raise DubError(f"缺少发布记录，请检查保留的备份。{work}", kind="cache")
+        if backups or "switch" in identity:
+            raise DubError(f"缺少发布记录，请检查保留的原件和候选文件。{work}", kind="cache")
         return
     record = read(plan, {})
     files, originals = record.get("files"), record.get("originals")
@@ -189,6 +191,7 @@ def _resolve(folder, work, identity):
         or retained.keys() & files.keys()
         or backups - {"old-" + Path(name).name for name in originals}
         or record.get("digest") != digest(attempt, files, originals, retained)
+        or ("switch" in identity and identity["switch"] != record.get("digest"))
     ):
         raise DubError(f"发布记录损坏或备份不符，已保留工作稿和备份。{work}", kind="cache")
     if identity.get("current"):
@@ -230,6 +233,11 @@ def _resolve(folder, work, identity):
         for name in originals:
             (work / ("old-" + Path(name).name)).unlink(missing_ok=True)
         sync_directory(work)
+    if "switch" in identity:
+        if _identity(folder) != identity or read(plan) != record:
+            raise DubError("恢复期间项目记录发生变化，已保留现场。", kind="conflict")
+        del identity["switch"]
+        _save_identity(folder / "job.json", identity)
     plan.unlink()
     sync_directory(work)
 
@@ -251,6 +259,8 @@ def recover(folder):
     run = _run(folder, attempt)
     work = _ordinary(run / "pending")
     if not work.exists():
+        if "switch" in identity:
+            raise DubError(f"切换尚未完成，暂存目录缺失，已停止操作。{work}", kind="cache")
         return
     _ordinary(work / ".cache")
     _resolve(folder, work, identity)
@@ -555,8 +565,12 @@ def _switch(job, staged, retained, stamp):
         digest=digest(job.run.name, files, originals, retained),
     )
     write(journal, plan, durable=True)
-    if read(journal) != plan:
-        raise DubError("无法核对回滚记录，未切换文件。", kind="cache")
+    if read(journal) != plan or _identity(folder) != identity:
+        raise DubError("无法核对项目与回滚记录，未切换文件。", kind="cache")
+    # The first edition has no backup names to reveal a lost journal. Bind
+    # the intent to the project until all moves and their recovery are done.
+    identity["switch"] = plan["digest"]
+    _save_identity(folder / "job.json", identity)
     for name in files:
         target = folder / name
         if name in originals:

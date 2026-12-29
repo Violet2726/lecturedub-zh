@@ -176,13 +176,77 @@ class Publication(unittest.TestCase):
         replace = os.replace
 
         def crash(source, target):
-            if Path(target) == job.path / "job.json":
+            if Path(target) == job.path / "job.json" and read(source)["current"] == job.run.name:
                 raise SystemExit
             replace(source, target)
 
         with patch("os.replace", crash), self.assertRaises(SystemExit):
             project.commit(job)
         return job
+
+    def test_first_switch_with_no_backups_still_requires_the_journal(self):
+        for cut in ("en.srt", "zh.srt", "review.html", "committed"):
+            with self.subTest(cut=cut):
+                folder = Path(self.enterContext(TemporaryDirectory(dir=self.root)))
+                job = edition(folder, 1)
+                move = project.move_new
+
+                def interrupt(source, target):
+                    move(source, target)
+                    if target == folder / cut:
+                        raise SystemExit
+
+                if cut == "committed":
+                    project.commit(job)
+                else:
+                    with (
+                        patch.object(project, "move_new", interrupt),
+                        self.assertRaises(SystemExit),
+                    ):
+                        project.commit(job)
+                self.assertFalse(list(job.work.glob("old-*")))
+                journal = job.work / "rollback.json"
+                plan = journal.read_bytes()
+                journal.unlink()
+                before = snapshot(folder)
+                with self.assertRaises(DubError):
+                    project.recover(folder)
+                self.assertEqual(snapshot(folder), before)
+                journal.write_bytes(plan)
+                for _ in range(2):
+                    project.recover(folder)
+                    active = cut == "committed"
+                    self.assertEqual(read(folder / "job.json")["current"], "1" if active else None)
+                    self.assertEqual(job.mp4.is_file(), active)
+                    self.assertEqual((folder / "zh.srt").is_file(), active)
+                    self.assertFalse(job.work.exists())
+
+    def test_lost_pending_directory_during_publication_requires_intervention(self):
+        job = self.switched()
+        job.work.rename(job.run / "detached")
+        before = snapshot(job.path)
+        with self.assertRaises(DubError), project.locked(job.path):
+            self.fail("opened a mixed project")
+        self.assertEqual(snapshot(job.path), before)
+        (job.run / "detached").rename(job.work)
+        project.recover(job.path)
+        self.assertEqual(job.mp4.read_bytes(), b"1-dubbed.mp4")
+
+    def test_internally_consistent_replacement_plan_still_needs_original_intent(self):
+        job = self.switched()
+        plan = job.work / "rollback.json"
+        changed = read(plan)
+        backup = job.work / "old-dubbed.mp4"
+        backup.write_bytes(b"an unrelated backup")
+        changed["originals"]["dubbed.mp4"] = sha(backup)
+        changed["digest"] = digest(
+            job.run.name, changed["files"], changed["originals"], changed["retained"]
+        )
+        write(plan, changed)
+        before = snapshot(job.path)
+        with self.assertRaises(DubError):
+            project.recover(job.path)
+        self.assertEqual(snapshot(job.path), before)
 
     def test_every_backup_verified_before_first_recovery_move(self):
         for name in project.FILES:
@@ -549,7 +613,7 @@ def interrupt():
             replace = os.replace
 
             def crash(source, target):
-                if Path(target) == folder / "job.json":
+                if Path(target) == folder / "job.json" and read(source)["current"] == job.run.name:
                     raise SystemExit
                 replace(source, target)
 
