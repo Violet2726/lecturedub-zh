@@ -140,8 +140,13 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         IProgress<EngineEvent>? progress, CancellationToken cancellation, TimeSpan idle, TimeSpan grace)
     {
         using var process = Process.Start(info)!;
+        // Accessing a redirected stream transfers disposal to us. Release
+        // the job first so an early protocol failure also unblocks the readers.
+        using var input = process.StandardInput;
+        using var output = process.StandardOutput;
+        using var error = process.StandardError;
         using var tree = ChildProcesses.Attach(process);
-        var diagnostics = Drain(process.StandardError);
+        var diagnostics = Drain(error);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var expire = timeout.Token.Register(tree.Dispose);
         // A last progress event must never extend the grace period for cancellation.
@@ -150,15 +155,15 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
         try
         {
             using (var sending = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellation))
-                await process.StandardInput.WriteLineAsync(packet.AsMemory(), sending.Token);
+                await input.WriteLineAsync(packet.AsMemory(), sending.Token);
             timeout.CancelAfter(idle);
             using var cancel = cancellation.Register(() =>
             {
                 forced.CancelAfter(grace);
-                try { process.StandardInput.Close(); } catch (IOException) { }
+                try { input.Close(); } catch (IOException) { }
             });
             var reply = new EngineReply<T>(progress);
-            await foreach (var line in Messages(process.StandardOutput, timeout.Token))
+            await foreach (var line in Messages(output, timeout.Token))
             {
                 reply.Accept(line);
                 timeout.CancelAfter(reply.Terminal ? TimeSpan.FromSeconds(30) : idle);
@@ -239,15 +244,17 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             }) info.ArgumentList.Add(arg);
             token.ThrowIfCancellationRequested();
             using var process = Process.Start(info)!;
+            using var output = process.StandardOutput;
+            using var error = process.StandardError;
             using var tree = ChildProcesses.Attach(process);
             using var cancel = token.Register(tree.Dispose);
-            var errors = Drain(process.StandardError);
+            var errors = Drain(error);
             using var data = new MemoryStream();
             // One 24-bit BMP with padded rows and its header.
             long limit = ((width * 3L + 3) & ~3L) * height + 4096;
             var chunk = new byte[65536];
             int count;
-            while ((count = await process.StandardOutput.BaseStream.ReadAsync(chunk, token)) > 0)
+            while ((count = await output.BaseStream.ReadAsync(chunk, token)) > 0)
             {
                 if (data.Length + count > limit) throw new IOException("预览图片超过请求的大小。");
                 data.Write(chunk, 0, count);

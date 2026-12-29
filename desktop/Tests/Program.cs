@@ -371,6 +371,11 @@ static partial class Program
     {
         if (mode == "descendant") { Thread.Sleep(12000); return 0; }
         if (Console.ReadLine() == null) return 1;
+        if (mode == "echo")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { protocol = Engine.Protocol, @event = "result", data = new { ok = true } }));
+            return 0;
+        }
         if (mode == "progress")
         {
             Console.Error.Write(new string('x', 512 * 1024));
@@ -395,6 +400,18 @@ static partial class Program
             Engine.Exchange<JsonElement>(PipeChild(mode, marker), "request", null, cancellation,
                 TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(300));
         Require((await Send("progress")).GetProperty("ok").GetBoolean(), "active long request and diagnostic backpressure");
+
+        // A caller that accesses StandardOutput owns the stream even after
+        // Process.Dispose. Repeated requests should not depend on a finalizer.
+        using var host = Process.GetCurrentProcess();
+        for (int i = 0; i < 3; i++) await Send("echo");
+        host.Refresh();
+        int before = host.HandleCount;
+        const int repeats = 16;
+        for (int i = 0; i < repeats; i++) await Send("echo");
+        host.Refresh();
+        Console.WriteLine($"pipe handles {before} -> {host.HandleCount} over {repeats} calls");
+        Require(host.HandleCount - before < repeats, "process pipes released on return");
         foreach (bool cancel in new[] { false, true })
         {
             File.Delete(marker);

@@ -207,9 +207,11 @@ internal sealed class EnvironmentDialog : Dialogs
                     info.ArgumentList.Add(arg);
                 using var proc = Process.Start(info)!;
                 installer = proc;
+                using var messages = proc.StandardOutput;
+                using var diagnostics = proc.StandardError;
                 using var tree = ChildProcesses.Attach(proc);
                 string detail = "";
-                var errors = Engine.Drain(proc.StandardError);
+                var errors = Engine.Drain(diagnostics);
                 stop.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
                 // A slow initial download has its own cancellation and transfer
                 // limits. Offline preparation must eventually release a stalled job.
@@ -217,7 +219,7 @@ internal sealed class EnvironmentDialog : Dialogs
                 using var expire = idle.Token.Register(tree.Dispose);
                 var limit = TimeSpan.FromMinutes(30);
                 if (!online) idle.CancelAfter(limit);
-                await foreach (var output in Engine.Messages(proc.StandardOutput, idle.Token, 64 * 1024))
+                await foreach (var output in Engine.Messages(messages, idle.Token, 64 * 1024))
                 {
                     string line = output.TrimEnd('\r');
                     if (line.Split(' ', 3) is ["核验资源", var step, _] &&
