@@ -28,6 +28,11 @@ static partial class Program
             TestWriteConflicts(new Workspace(Path.Combine(temp.Root, "changes")));
             TestProtocol().GetAwaiter().GetResult();
             TestSource(temp.Root).GetAwaiter().GetResult();
+            if (args is ["--check-install", var installed])
+            {
+                CheckInstalled(installed).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args is ["--check-player", var playerRoot])
             {
                 var folder = Path.GetFullPath(playerRoot);
@@ -71,6 +76,38 @@ static partial class Program
             return app.Run();
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    // Only for a clean Windows build host. Exercise the installed apphost and its
+    // real startup and shutdown path, never the workstation of an existing user.
+    private static async Task CheckInstalled(string folder)
+    {
+        string home = Workspace.Home;
+        if (Path.Exists(home)) throw new InvalidOperationException("A clean user profile is required.");
+        string executable = Path.Combine(Path.GetFullPath(folder), "LectureDub.exe");
+        using var process = Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false })!;
+        try
+        {
+            await Wait(() =>
+            {
+                process.Refresh();
+                return process.HasExited || process.MainWindowHandle != 0 &&
+                    Directory.Exists(Path.Combine(home, "Library")) &&
+                    Directory.Exists(Path.Combine(home, "Runtime", "work", "cache"));
+            }, "installed application initialized its own library and engine");
+            Require(!process.HasExited && process.MainWindowTitle == "LectureDub ZH" && process.WaitForInputIdle(5000),
+                "installed workstation has a responsive primary window");
+            Require(process.CloseMainWindow() && process.WaitForExit(15000) && process.ExitCode == 0,
+                "normal shutdown of the installed executable");
+            Require(Workspace.Read<Preferences>(Path.Combine(home, "preferences.json")) is { Last: null } &&
+                !Directory.EnumerateFiles(Path.Combine(home, "Library")).Any(), "first run wrote preferences without a project");
+            var health = await new Engine(new Workspace(home), folder).Request<Health>(new { op = "health" });
+            Require(health is { Verification: "quick", Missing.Length: > 0 }, "shipped engine responds without model downloads");
+        }
+        finally
+        {
+            if (!process.HasExited) process.Kill(true);
+        }
     }
 
     private sealed class TestFolder : IDisposable

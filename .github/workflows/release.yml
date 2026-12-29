@@ -53,13 +53,17 @@ jobs:
           if ($setup.ExitCode) { throw "Installer returned $($setup.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\LectureDub-ZH"
           $dll = Get-Item "$app\LectureDub.dll"
-          if ((Get-FileHash $dll.FullName).Hash -ne $meta.application_sha256 -or
+          if ((Get-FileHash "$app\LectureDub.exe").Hash -ne $meta.executable_sha256 -or
+              (Get-FileHash $dll.FullName).Hash -ne $meta.application_sha256 -or
               $dll.VersionInfo.ProductVersion.Split('+')[0] -ne $version) { throw "Unexpected desktop binary" }
           Push-Location "$app\engine"
           & "$app\python\python.exe" -s -B -X utf8 -c "import sys, lecturedub_zh.studio as s; assert s.__version__ == sys.argv[1]" $version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Pop-Location
-          & ".\desktop\Tests\bin\Release\net10.0-windows\win-x64\LectureDub.Tests.exe" --check-player "$app\libvlc\win-x64"
+          $checks = ".\desktop\Tests\bin\Release\net10.0-windows\win-x64\LectureDub.Tests.exe"
+          & $checks --check-player "$app\libvlc\win-x64"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $checks --check-install $app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64

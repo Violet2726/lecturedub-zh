@@ -314,6 +314,7 @@ def build(output, cache):
                 build_python=sys.version.split()[0],
                 tools={"mt.exe": manifest_tool, **{a["path"]: a["sha256"] for a in assets}},
                 application_sha256=sha(payload / "LectureDub.dll"),
+                executable_sha256=sha(payload / "LectureDub.exe"),
                 source_sha256=sources,
             ),
         )
