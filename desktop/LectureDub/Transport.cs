@@ -19,9 +19,11 @@ public partial class MainWindow
         LayoutRail();
         LayoutWave();
         HeaderActions.Visibility = ShowIf(!expanded && active != null);
+        ProjectFlag.Visibility = ShowIf(!expanded && ActualWidth >= 1120 && active?.IsBusy != true);
         ExitPreview.Visibility = ShowIf(expanded);
         LayoutPreview();
         // Keep the same native video window and the user's splitter positions.
+        Grid.SetColumn(ViewingPane, expanded ? 0 : 2);
         Grid.SetColumnSpan(ViewingPane, expanded ? 3 : 1);
         ExpandButton.Content = FindResource(expanded ? "Icon.Shrink" : "Icon.Expand");
         ExpandButton.ToolTip = expanded ? "返回校对   Esc" : "放大预览   F11";

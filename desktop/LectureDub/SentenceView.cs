@@ -16,7 +16,12 @@ internal sealed class SentenceView : FrameworkElement
     private readonly List<(TextLine Line, Point Origin, string Text, int Start)> lines = [];
     private double width, height;
     private bool stacked;
-    private double TextLeft => stacked ? 21 : 80;
+    private double TextLeft => stacked ? 20 : 84;
+    private double Pixel(double value)
+    {
+        double scale = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        return Math.Round(value * scale) / scale;
+    }
 
     public SentenceView()
     {
@@ -74,13 +79,16 @@ internal sealed class SentenceView : FrameworkElement
             width = available.Width;
             double size = TextElement.GetFontSize(this);
             // Stack the time and number above the text if fewer than 17 ideographs would fit.
-            stacked = width - 98 < 17 * size;
-            height = stacked ? 32 : 13;
-            Format(row.English, size - 2, Color("SourceInk"));
-            height += 5;
+            stacked = width - 105 < 17 * size;
+            height = stacked ? 32 : 12;
             Format(row.Chinese, size, Color("Text"));
-            // An empty translation still needs room for its timestamp and review status.
-            height = Math.Max(Math.Ceiling(height) + 13, stacked ? 48 : 64);
+            if (row.English.Length > 0)
+            {
+                height += 4;
+                Format(row.English, size - 2, Color("SourceInk"));
+            }
+            // Gutter metadata never changes a paragraph's height on approval.
+            height = Math.Max(Math.Ceiling(height) + 12, stacked ? 48 : 66);
         }
         // This item wraps to its viewport. Reporting a preferred width makes
         // VirtualizingStackPanel retain the widest recycled row after a resize.
@@ -96,7 +104,10 @@ internal sealed class SentenceView : FrameworkElement
         {
             using var previous = start == 0 ? null : lines[^1].Line.GetTextLineBreak();
             var line = App.Formatter.FormatLine(source, start, Math.Max(1, width - TextLeft - 18), paragraph, previous);
-            lines.Add((line, new Point(TextLeft, height), text, start));
+            // Layout rounding does not reach the coordinates supplied to TextLine.Draw.
+            // Align the run as a unit, keeping fractional glyph advances and hit boxes.
+            var origin = new Point(Pixel(TextLeft), Pixel(height + line.Baseline) - line.Baseline);
+            lines.Add((line, origin, text, start));
             height += line.Height;
             start += line.Length;
         }
@@ -146,28 +157,27 @@ internal sealed class SentenceView : FrameworkElement
     {
         if (DataContext is not ReviewRow row) return;
         string tint = Selector.GetIsSelected(this) ? "Accent" : "Muted";
-        var time = Text(row.Time, mono, 11.5, tint);
-        var number = Text(row.Number, mono, 12.5, tint);
-        double center = 44;
-        double labelY = 13 + Leading(TextElement.GetFontSize(this) - 2) + 8;
+        var time = Text(row.Time, mono, 12, tint);
+        var number = Text("#" + row.Number, mono, 12, tint);
         string badge = row.Badge;
+        void Draw(FormattedText value, double x, double y) =>
+            dc.DrawText(value, new Point(Pixel(x), Pixel(y + value.Baseline) - value.Baseline));
         if (stacked)
         {
-            dc.DrawText(number, new Point(21, 10));
-            dc.DrawText(time, new Point(21 + number.Width + 12, 11));
+            Draw(time, 20, 10);
+            Draw(number, 32 + time.Width, 10);
         }
         else
         {
-            dc.DrawText(number, new Point(center - number.Width / 2, badge.Length == 0 ? 16 : 10));
-            dc.DrawText(time, new Point(center - time.Width / 2, badge.Length == 0 ? labelY : 27));
+            Draw(time, 68 - time.Width, 14);
+            Draw(number, 68 - number.Width, badge.Length == 0 ? 36 : 30);
         }
         if (badge.Length > 0)
         {
             string key = row.Dirty ? "Info" : row.Reviewed ? "Success" :
                 row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
-            var label = Text(badge, App.Body, 11.5, key);
-            dc.DrawText(label, stacked ? new Point(21 + number.Width + time.Width + 25, 9) :
-                new Point(center - label.Width / 2, 42));
+            var label = Text(badge, App.Body, 12, key);
+            Draw(label, stacked ? 46 + number.Width + time.Width : 68 - label.Width, stacked ? 8 : 45);
         }
         // A hit can span a soft wrap. Locate it once, then ask each participating
         // line for the exact glyph bounds without changing kerning or line breaks.

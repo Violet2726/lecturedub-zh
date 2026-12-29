@@ -8,17 +8,17 @@
     <FontFamily x:Key="Symbol">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
     <!-- Video controls stay on a neutral dark surface in both appearances. -->
     <SolidColorBrush x:Key="ScreenBlack" Color="#090A0E"/>
-    <SolidColorBrush x:Key="Player" Color="#101116"/>
-    <SolidColorBrush x:Key="PlayerTray" Color="#22232B"/>
+    <SolidColorBrush x:Key="Player" Color="#111216"/>
+    <SolidColorBrush x:Key="PlayerTray" Color="#22242B"/>
     <SolidColorBrush x:Key="PlayerRaised" Color="#30313C"/>
-    <SolidColorBrush x:Key="PlayerActive" Color="#70698B"/>
+    <SolidColorBrush x:Key="PlayerActive" Color="#666E8D"/>
     <SolidColorBrush x:Key="PlayerText" Color="#F2F3FA"/>
     <SolidColorBrush x:Key="PlayerSub" Color="#C4C8D7"/>
-    <SolidColorBrush x:Key="PlayerAccent" Color="#C1B6FD"/>
+    <SolidColorBrush x:Key="PlayerAccent" Color="#C6BEFF"/>
     <SolidColorBrush x:Key="PlayerDisabled" Color="#8E90A0"/>
     <SolidColorBrush x:Key="PlayerTrack" Color="#606173"/>
-    <CornerRadius x:Key="ControlCorner">7</CornerRadius>
-    <CornerRadius x:Key="PanelCorner">9</CornerRadius>
+    <CornerRadius x:Key="ControlCorner">6</CornerRadius>
+    <CornerRadius x:Key="PanelCorner">7</CornerRadius>
     <Style x:Key="ActionFocus" TargetType="Control">
         <Setter Property="Template">
             <Setter.Value>
@@ -413,13 +413,13 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Grid Background="Transparent">
-                        <Border x:Name="Line" Margin="11,1,2,1" CornerRadius="{StaticResource ControlCorner}"/>
+                        <Border x:Name="Line" Margin="10,1,1,1" CornerRadius="{StaticResource ControlCorner}"/>
                         <ContentPresenter/>
-                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="11,10,0,10" CornerRadius="1.5"/>
-                        <Border x:Name="Focus" Margin="11,1,2,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1" IsHitTestVisible="False"/>
+                        <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="10,11,0,11" CornerRadius="1.5"/>
+                        <Border x:Name="Focus" Margin="10,1,1,1" CornerRadius="{StaticResource ControlCorner}" BorderThickness="1" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Line" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Line" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
                         <DataTrigger Binding="{Binding SearchHit}" Value="True">
                             <Setter TargetName="Bar" Property="Background" Value="{DynamicResource Amber}"/>
                         </DataTrigger>
@@ -525,8 +525,8 @@
             </Style></Setter.Value>
         </Setter>
         <Setter Property="ContentTemplate" Value="{StaticResource SolidIcon}"/>
-        <Setter Property="Width" Value="40"/>
-        <Setter Property="Height" Value="40"/>
+        <Setter Property="Width" Value="36"/>
+        <Setter Property="Height" Value="36"/>
         <Setter Property="Foreground" Value="{StaticResource Player}"/>
         <Setter Property="Template">
             <Setter.Value>

@@ -622,10 +622,17 @@ static partial class Program
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double startWidth = win.Transcript.ActualWidth, startHeight = win.EditorPanel.ActualHeight;
         Press(win.TranscriptSplit, Key.Left);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Transcript.ActualWidth < startWidth, "left arrow moves manuscript divider left");
+        Press(win.TranscriptSplit, Key.Right);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Press(win.TranscriptSplit, Key.Right);
         Press(win.EditorSplit, Key.Up);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         double widthSet = win.Transcript.ActualWidth, heightSet = win.EditorPanel.ActualHeight;
         Require(widthSet > startWidth && heightSet > startHeight, "splitters accept keyboard adjustment");
+        Require(Math.Abs(win.WavePanel.TranslatePoint(new Point(0, win.WavePanel.ActualHeight), win.EditorPanel).Y) <= 2,
+            "wave and editor stay adjacent after a splitter adjustment");
         Click(win.WaveToggle);
         win.Height = 520;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);

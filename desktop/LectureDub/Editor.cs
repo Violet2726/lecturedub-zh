@@ -196,7 +196,7 @@ public partial class MainWindow
     private void UpdateEvidence()
     {
         bool flagged = EvidenceText.Text.Length > 0;
-        bool compact = EditorPanel.ActualHeight < (EditorPanel.ActualWidth >= 614 ? 248 : 275);
+        bool compact = EditorPanel.ActualHeight < (EditorPanel.ActualWidth >= 614 ? 240 : 270);
         EvidenceBox.Visibility = ShowIf(TextTab.IsChecked == true && flagged && !compact);
         VoiceTab.Content = flagged && compact ? "复核 · 读稿" : "读稿与回听";
         VoiceTab.ToolTip = flagged ? EvidenceText.Text : "核对实际读法和回听结果";
@@ -219,6 +219,7 @@ public partial class MainWindow
         if (reading == value) return;
         reading = value;
         LabelPosition();
+        LayoutSearch();
         EditTabs.Visibility = TimeRow.Visibility = ShowIf(!reading);
         ReadingIcon.Content = FindResource(reading ? "Icon.Edit" : "Icon.Book");
         ReadingLabel.Text = reading ? "修订" : "阅读";
@@ -488,7 +489,7 @@ public partial class MainWindow
     private void LayoutReading()
     {
         double height = EditorPanel.ActualHeight, width = EditorPanel.ActualWidth;
-        bool shortPane = height < 249, narrow = width < 452;
+        bool shortPane = height < 240, narrow = width < 452;
         bool stack = width < 614;
         double side = narrow ? 11 : width < 565 ? 15 : 20;
         EditorPanel.Padding = reading ? new Thickness(side, 11, side, 11) :
@@ -499,19 +500,19 @@ public partial class MainWindow
         DurationText.Visibility = ShowIf(width >= (stack ? 405 : 646));
         // Reserve the same target when the completed state drops its shortcut.
         // Otherwise the adjacent reading action jumps as the user moves between cues.
-        MarkButton.MinWidth = width >= 640 ? 156 : width >= 418 ? 112 : 40;
+        MarkButton.MinWidth = width >= 618 ? 158 : width >= 418 ? 112 : 40;
         MarkText.Visibility = ShowIf(width >= 418);
-        MarkKey.Visibility = ShowIf(width >= 640 && current?.Reviewed != true);
-        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 640);
+        MarkKey.Visibility = ShowIf(width >= 618 && current?.Reviewed != true);
+        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 756);
         Context.Content = width >= 500 ? "连听上下句" : "连听";
         ReadingLabel.Visibility = ShowIf(width >= 548);
-        OriginalRow.Margin = new Thickness(12, shortPane ? 1 : 7, 8, 0);
-        OriginalRow.Padding = new Thickness(0, 0, 0, shortPane ? 1 : 6);
-        TextPanel.Margin = new Thickness(0, shortPane ? 3 : 10, 0, 0);
-        ReviewActions.Margin = reading ? default : new Thickness(0, shortPane ? 4 : 12, 0, 0);
+        OriginalRow.Margin = new Thickness(12, shortPane ? 2 : 6, 8, 0);
+        OriginalRow.Padding = new Thickness(0, 0, 0, shortPane ? 2 : 6);
+        TextPanel.Margin = new Thickness(0, shortPane ? 5 : 9, 0, 0);
+        ReviewActions.Margin = reading ? default : new Thickness(0, shortPane ? 6 : 10, 0, 0);
         // Keep two whole translation lines. Source and target share one writing
         // surface, but the source must not push the target or the action bar out.
-        double available = height - (shortPane ? 98 : 142) - (stack ? 30 : 0)
+        double available = height - (shortPane ? 105 : 136) - (stack ? 30 : 0)
             - 2 * SentenceView.Leading(Chinese.FontSize) - (EvidenceBox.Visibility == Visibility.Visible ? 31 : 0);
         int lines = Math.Clamp((int)(available / EnglishText.LineHeight), 1, 6);
         EnglishText.MaxHeight = EnglishText.LineHeight * lines;
@@ -537,7 +538,7 @@ public partial class MainWindow
         EditTab.Content = modified > 0 && Transcript.ActualWidth >= 532 ? $"已修改 {modified}" : "已修改";
         int reviewed = rows.Count(r => r.Reviewed);
         double part = rows.Count == 0 ? 0 : reviewed / (double)rows.Count;
-        ReviewedCount.Text = $"核对进度  {reviewed} / {rows.Count}";
+        ReviewedCount.Text = $"人工核对  {reviewed} / {rows.Count}";
         DoneTab.ToolTip = Counts.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
         // Dash lengths are in pen widths. The 15 DIP ring has a 2 DIP stroke.
         CheckedArc.StrokeDashArray = new() { Math.PI * 6.5 * part, 21 };
@@ -549,7 +550,7 @@ public partial class MainWindow
     {
         double room = Transcript.ActualWidth - (NextReview.Visibility == Visibility.Visible ? 92 : 0)
             - (FollowButton.Visibility == Visibility.Visible ? 136 : 0);
-        Counts.Visibility = ShowIf(room >= 516);
+        Counts.Visibility = ShowIf(room >= 526);
     }
 
     private void LayoutSearch()
@@ -559,15 +560,19 @@ public partial class MainWindow
         bool searching = Find.Text.Length > 0;
         bool compact = width < 594 && searching;
         FindPlaceholder.Text = width >= 540 ? "查找双语稿或 #序号" : "查找";
-        NextLabel.Visibility = ShowIf(width >= 558);
+        NextLabel.Visibility = ShowIf(width >= 598);
         FollowLabel.Visibility = ShowIf(width >= 586);
-        double gap = tight ? 0 : width < 540 ? 3 : 8;
+        double gap = tight ? 0 : width < 540 ? 4 : 10;
         AllTab.Padding = ReviewTab.Padding = EditTab.Padding = DoneTab.Padding = new Thickness(tight ? 4 : 7, 3, tight ? 4 : 7, 3);
         AllTab.Margin = ReviewTab.Margin = EditTab.Margin = new Thickness(0, 0, gap, 0);
         TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
         ReviewSizeButton.Visibility = ShowIf(!compact);
         FindBox.Margin = new Thickness(compact ? 0 : tight ? 9 : 18, 0, 0, 0);
-        TranscriptHeader.Padding = tight ? new Thickness(13, 10, 10, 0) : new Thickness(22, 16, 16, 0);
+        FindBox.HorizontalAlignment = width < 640 ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        FindBox.Width = width < 640 ? double.NaN : Math.Min(402, width - 255);
+        FilterBar.Margin = new Thickness(-6, reading ? 1 : tight ? 4 : 8, 0, 0);
+        FilterBar.Height = reading ? 34 : 38;
+        TranscriptHeader.Padding = new Thickness(tight ? 13 : 21, reading ? 5 : tight ? 10 : 16, tight ? 10 : 16, 0);
         LayoutCount();
     }
 
@@ -854,7 +859,7 @@ public partial class MainWindow
         project.Error = project.ErrorKind = null;
         Warn(null);
         Bind(doc);
-        Status.Text = $"已保存 {count} 处修改。点击更新成片，未修改的录音将自动复用。";
+        Status.Text = $"工作稿已保存 {count} 处修改。更新成片后可导出。";
         return true;
     }
 

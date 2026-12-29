@@ -325,7 +325,7 @@ public partial class MainWindow : Window
             "保存校订并更新配音后可试听" : "生成配音预览或成片后可试听";
         EmptyAction.IsEnabled = rows.Count > 0 || !busy && !active.IsBusy && !checkingEngine;
         ProjectStatus.Text = pending ? "校订中" : active.Status;
-        ProjectFlag.Visibility = ShowIf(ActualWidth >= 1150 && !active.IsBusy);
+        ProjectFlag.Visibility = ShowIf(!expanded && ActualWidth >= 1120 && !active.IsBusy);
         ExportButton.ToolTip = CanExport ? "校验并导出成片与字幕   Ctrl+E" : active.NeedsRecovery ?
             "恢复工作稿后才能导出" : pending || active.State == "edited" ?
             "保存校订并更新成片后即可导出" : "生成成片后即可导出";
@@ -686,9 +686,9 @@ public partial class MainWindow : Window
     private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 
     private bool overlayOpen;
-    // A docked library should leave room for the transcript gutter, about
-    // 22 ideographs, and the previous/next buttons in the standard split.
-    private bool Narrow => ActualWidth - 290 < Math.Max(540 / .55, (98 + 22 * preferences.ReadingSize) / .45);
+    // Reserve a readable column and a viable monitor before docking the library.
+    private bool Narrow => ActualWidth - LibraryWidth < Math.Max(960, (108 + 22 * preferences.ReadingSize) / .515);
+    private double LibraryWidth => ActualWidth >= 1530 ? 270 : 246;
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
     {
@@ -710,7 +710,7 @@ public partial class MainWindow : Window
         if (RailPanel == null) return;
         if (!Narrow) overlayOpen = false;
         bool show = !expanded && (Narrow ? overlayOpen : preferences.Library ?? (ActualWidth >= 1370 && projects.Count > 1));
-        double width = ActualWidth >= 1530 ? 286 : 258;
+        double width = LibraryWidth;
         RailPanel.Visibility = ShowIf(show);
         if (!show && TaskFind.Text.Length > 0) TaskFind.Clear();
         RailWidth.Width = new GridLength(show && !Narrow ? width : 0);
@@ -719,9 +719,7 @@ public partial class MainWindow : Window
         if (overlayOpen) LayoutOverlay();
         else
         {
-            EditorPanel.IsEnabled = true;
             RailPanel.Margin = default;
-            RailPanel.HorizontalAlignment = HorizontalAlignment.Left;
             RailPanel.Width = width;
         }
         BrandName.Visibility = ShowIf(ActualWidth >= 1030 || projects.Count == 0);
@@ -733,12 +731,9 @@ public partial class MainWindow : Window
     private void LayoutOverlay()
     {
         if (!overlayOpen) return;
-        // A WPF drawer must never cross the native video HWND.
-        RailPanel.HorizontalAlignment = HorizontalAlignment.Right;
+        // The library can cover the text surface but not the native video HWND.
         RailPanel.Width = Transcript.ActualWidth > 0 ? Transcript.ActualWidth : 320;
-        bool stacked = Grid.GetColumn(EditorPanel) == 0;
-        EditorPanel.IsEnabled = stacked;
-        RailPanel.Margin = new Thickness(0, 0, 0, stacked ? Transcript.Margin.Bottom : 0);
+        RailPanel.Margin = new Thickness(0, 0, 0, Transcript.Margin.Bottom);
     }
 
     private void DismissLibrary()
@@ -758,7 +753,7 @@ public partial class MainWindow : Window
     // known number of text lines, so its preferred height is in logical pixels.
     private void RestoreWidth()
     {
-        double part = preferences.TranscriptShare is > 0 and < 1 ? preferences.TranscriptShare.Value : .45;
+        double part = preferences.TranscriptShare is > 0 and < 1 ? preferences.TranscriptShare.Value : .515;
         TranscriptWidth.Width = new GridLength(part, GridUnitType.Star);
         PreviewWidth.Width = new GridLength(1 - part, GridUnitType.Star);
     }
@@ -799,38 +794,35 @@ public partial class MainWindow : Window
         double room = ProjectArea.ActualHeight - (Banner.IsVisible ? Banner.ActualHeight : 0);
         if (room <= 0) return;
         bool fits = !expanded && rows.Count > 0 && room >= 440;
-        // Short windows need the full reading column. Keep the controls under
-        // the monitor and a compact cue track at the foot of the transcript.
-        bool stacked = !expanded && rows.Count > 0 && room < 548;
-        bool visible = fits && (preferences.Timeline ?? !stacked);
-        PreviewHeight.MinHeight = Math.Clamp(room - 220, 132, 264);
+        bool stacked = room < 652;
+        bool visible = fits && (preferences.Timeline ?? room >= 526);
+        double wave = !visible ? 0 : stacked ? 136 : Math.Clamp(room * .185, 144, 196);
+        double below = stacked ? 0 : wave;
+        PreviewHeight.MinHeight = Math.Clamp(room - below - 224, 132, 264) + below;
         InspectorHeight.MaxHeight = Math.Max(176, room - PreviewHeight.MinHeight - 1);
-        InspectorHeight.MinHeight = Math.Min(208, InspectorHeight.MaxHeight);
-        double standard = Math.Clamp(room * .33, 214, 306);
-        InspectorHeight.Height = new GridLength(Math.Clamp(preferences.EditorHeight ?? standard,
-            InspectorHeight.MinHeight, InspectorHeight.MaxHeight));
+        InspectorHeight.MinHeight = Math.Min(210, InspectorHeight.MaxHeight);
+        double standard = Math.Clamp(room * .28, 216, 292);
+        double edit = Math.Clamp(preferences.EditorHeight ?? standard, InspectorHeight.MinHeight, InspectorHeight.MaxHeight);
+        InspectorHeight.Height = new GridLength(edit);
         WaveToggle.IsEnabled = fits;
         WaveToggle.ToolTip = !fits ? "增大窗口高度即可显示时间轴" : visible ? "收起时间轴   Ctrl+T" : "显示时间轴   Ctrl+T";
         WaveToggle.SetResourceReference(ForegroundProperty, !fits ? "Disabled" : visible ? "Accent" : "Muted");
-        WavePanel.Visibility = ShowIf(visible);
-        Grid.SetColumn(EditorPanel, stacked ? 0 : 2);
-        const double strip = 58;
+        const double strip = 56;
         bool folded = reading && !expanded && rows.Count > 0;
         EditorPanel.VerticalAlignment = folded ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         EditorPanel.Height = folded ? strip : double.NaN;
         EditorPanel.BorderThickness = new Thickness(0, folded ? 1 : 0, 0, 0);
-        bool monitorSplit = stacked ? !folded : visible;
-        Grid.SetRowSpan(ViewingPane, monitorSplit ? 1 : 3);
-        ViewingPane.Margin = new Thickness(0, 0, 0, stacked && folded ? strip : 0);
-        Grid.SetRowSpan(Transcript, stacked || folded || rows.Count == 0 ? 3 : 1);
-        EditorSplit.Visibility = ShowIf(!expanded && rows.Count > 0 && (!folded || visible && !stacked));
-        Grid.SetColumn(EditorSplit, stacked || visible ? 0 : 2);
-        Grid.SetColumnSpan(EditorSplit, !stacked && visible && !folded ? 3 : 1);
-        Grid.SetColumn(WavePanel, stacked ? 2 : 0);
-        WavePanel.VerticalAlignment = stacked ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
-        WavePanel.Height = stacked ? 134 : double.NaN;
-        double foot = stacked && visible ? WavePanel.Height : !stacked && folded ? strip : 0;
-        Transcript.Margin = new Thickness(0, 0, 0, foot);
+        EditorSplit.Visibility = ShowIf(!expanded && rows.Count > 0 && !folded);
+        Grid.SetRowSpan(ViewingPane, expanded || rows.Count == 0 || folded && below == 0 ? 3 : 1);
+        ViewingPane.Margin = new Thickness(0, 0, 0, folded && below == 0 ? strip : below);
+        // Keep a single waveform and a single decoder. In a short window the
+        // waveform uses the foot of the manuscript so the picture stays legible.
+        WavePanel.Visibility = ShowIf(visible);
+        Grid.SetColumn(WavePanel, stacked ? 0 : 2);
+        Grid.SetRowSpan(WavePanel, stacked || folded ? 3 : 1);
+        WavePanel.Height = below > 0 && folded ? wave + edit + 1 - strip : wave;
+        WavePanel.Margin = new Thickness(0, 0, 0, below > 0 && folded ? strip : 0);
+        Transcript.Margin = new Thickness(0, 0, 0, stacked ? wave : 0);
         LayoutOverlay();
     }
 
@@ -843,7 +835,7 @@ public partial class MainWindow : Window
         ImportLabel.Visibility = ShowIf(ActualWidth >= 1130);
         LibraryLabel.Visibility = ShowIf(ActualWidth >= 950);
         SaveLabel.Visibility = ShowIf(ActualWidth >= 1350);
-        ProjectFlag.Visibility = ShowIf(ActualWidth >= 1150 && active?.IsBusy != true);
+        ProjectFlag.Visibility = ShowIf(!expanded && ActualWidth >= 1120 && active?.IsBusy != true);
         MediaDetails.Visibility = ShowIf(ActualWidth >= 1260);
         DeviceLabel.Visibility = ShowIf(ActualWidth >= 1200);
         DetailsLabel.Visibility = ShowIf(!tight);
@@ -856,12 +848,12 @@ public partial class MainWindow : Window
         double width = ViewingPane.ActualWidth;
         double height = ViewingPane.ActualHeight;
         bool hours = active?.Media.Duration >= 3600000;
-        double inset = expanded ? 0 : width < 490 || height < 290 ? 8 : width < 640 || height < 410 ? 14 : 20;
+        double inset = expanded ? 0 : width < 490 || height < 290 ? 8 : width < 730 || height < 460 ? 12 : 16;
         VideoPanel.Padding = new Thickness(inset, inset, inset, 0);
-        double bar = height < 310 ? 58 : height < 440 ? 70 : 84;
+        double bar = height < 310 ? 58 : height < 480 ? 66 : 72;
         TransportHeight.Height = new GridLength(bar);
-        SeekBar.Margin = new Thickness(0, bar == 58 ? 0 : 7, 0, 0);
-        TransportBar.Margin = new Thickness(0, bar == 58 ? 13 : 21, 0, bar == 84 ? 9 : 3);
+        SeekBar.Margin = new Thickness(0, bar == 72 ? 4 : 0, 0, 0);
+        TransportBar.Margin = new Thickness(0, bar == 72 ? 17 : 13, 0, bar == 58 ? 1 : 4);
         double available = width - inset * 2;
         bool tight = available < 490;
         double segment = available < 408 ? 2 : tight ? 6 : 10;
@@ -880,7 +872,7 @@ public partial class MainWindow : Window
         double width = WavePanel.ActualWidth;
         bool shortTrack = WavePanel.ActualHeight < 186;
         double side = width < 485 ? 10 : width < 620 ? 14 : 20;
-        WavePanel.Padding = new Thickness(side, shortTrack ? 0 : 10, side, shortTrack ? 0 : 12);
+        WavePanel.Padding = new Thickness(side, shortTrack ? 0 : 6, side, shortTrack ? 4 : 8);
         Track.Margin = new Thickness(0, shortTrack ? 0 : 8, 0, 0);
         FocusCueLabel.Visibility = ShowIf(width >= 484);
         WaveLegend.Visibility = ShowIf(width >= 585);
