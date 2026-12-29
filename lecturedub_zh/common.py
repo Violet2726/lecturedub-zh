@@ -9,12 +9,13 @@ import io
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 CODE = Path(__file__).resolve().parents[1]
@@ -332,16 +333,91 @@ class _Output(io.RawIOBase):
 
 
 @contextmanager
+def owned_process(args, *, interrupt_grace=0, **options):
+    """Wait without releasing the leader's identity until its children are stopped."""
+    with ExitStack() as stack:
+        if os.name == "nt":
+            import _winapi
+            import ctypes as ct
+
+            kernel = ct.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateJobObjectW.restype = ct.c_void_p
+            handle = kernel.CreateJobObjectW(None, None)
+            if not handle:
+                raise ct.WinError(ct.get_last_error())
+            stack.callback(_winapi.CloseHandle, handle)
+            group = ct.c_void_p(handle)
+        elif worker_run is not None and threading.current_thread() is threading.main_thread():
+            # A disappearing controller sends SIGTERM to its worker. Unwind
+            # the media scope before releasing the inherited project locks.
+            previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
+            stack.callback(signal.signal, signal.SIGTERM, previous)
+        proc = stack.enter_context(
+            subprocess.Popen(args, start_new_session=os.name != "nt", **options)
+        )
+        if os.name == "nt":
+            # Borrow the handle returned by CreateProcess, never reopen a recycled PID.
+            if not kernel.AssignProcessToJobObject(group, ct.c_void_p(int(proc._handle))):
+                error = ct.get_last_error()
+                proc.kill()
+                raise ct.WinError(error)
+
+            def stop_tree():
+                if not kernel.TerminateJobObject(group, 1):
+                    proc.kill()
+
+            def exited(ms=None):
+                limit = _winapi.INFINITE if ms is None else ms
+                return _winapi.WaitForSingleObject(proc._handle, limit) == _winapi.WAIT_OBJECT_0
+        else:
+            import select
+
+            def stop_tree():
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+            # poll()/wait() on Popen would reap the PID, allowing group-ID reuse.
+            # A pidfd is readable at exit without reaping, including abnormal exit.
+            try:
+                fd = os.pidfd_open(proc.pid)
+                stack.callback(os.close, fd)
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+            except BaseException:
+                stop_tree()
+                raise
+
+            def exited(ms=None):
+                return bool(poller.poll(ms))
+
+        try:
+            yield proc, exited, stop_tree
+        finally:
+            try:
+                if os.name != "nt" and interrupt_grace and not exited(0):
+                    os.killpg(proc.pid, signal.SIGINT)
+                    exited(round(1000 * interrupt_grace))
+            except ProcessLookupError:
+                pass
+            finally:
+                # A launcher may exit cleanly before its descendants close files and pipes.
+                stop_tree()
+                proc.wait()
+
+
+@contextmanager
 def _stream(args, *, data=None, cwd=None, timeout=MEDIA_IDLE):
     """Own a media process, drain both pipes, and expire only an idle producer."""
     name = Path(args[0]).name
-    with subprocess.Popen(
+    with owned_process(
         [str(arg) for arg in args],
         cwd=cwd,
         stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-    ) as proc:
+    ) as (proc, exited, stop_tree):
         output = _Output(proc.stdout)
         errors = bytearray()
         stop = threading.Event()
@@ -373,9 +449,8 @@ def _stream(args, *, data=None, cwd=None, timeout=MEDIA_IDLE):
             while not stop.is_set():
                 remaining = output.active + timeout - time.monotonic()
                 if remaining <= 0:
-                    if proc.poll() is None:
-                        expired = True
-                        proc.kill()
+                    expired = True
+                    stop_tree()
                     return
                 stop.wait(remaining)
 
@@ -386,7 +461,7 @@ def _stream(args, *, data=None, cwd=None, timeout=MEDIA_IDLE):
             except BrokenPipeError:
                 pass  # FFmpeg may finish early. Its exit status and stderr are authoritative.
 
-        tasks = [diagnostics, watch]
+        tasks = [watch, diagnostics]
         if data is not None:
             tasks.append(send)
         threads = []
@@ -400,19 +475,23 @@ def _stream(args, *, data=None, cwd=None, timeout=MEDIA_IDLE):
                 # Force late decode errors to surface even after the final requested cue.
                 while stream.read(1 << 20):
                     pass
-            proc.wait()
+            # Keep the idle deadline armed for stderr and stdin too. Do not
+            # reap the group leader while an inherited pipe is outstanding.
+            for thread in threads[1:]:
+                thread.join()
+            exited()
+        except BaseException:
+            stop_tree()
+            raise
         finally:
             stop.set()
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
             for thread in threads:
                 thread.join()
-        if expired:
-            raise CommandError(f"{name} 连续 {timeout:g} 秒无有效进度，已停止。", kind="timeout")
-        if proc.returncode:
-            detail = errors.decode("utf-8", "replace")[-2000:]
-            raise CommandError(f"{name} 退出码 {proc.returncode}\n{detail}")
+    if expired:
+        raise CommandError(f"{name} 连续 {timeout:g} 秒无有效进度，已停止。", kind="timeout")
+    if proc.returncode:
+        detail = errors.decode("utf-8", "replace")[-2000:]
+        raise CommandError(f"{name} 退出码 {proc.returncode}\n{detail}")
 
 
 # Keep the copy decision consistent with the final track check. A longer

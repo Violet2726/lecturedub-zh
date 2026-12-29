@@ -32,6 +32,58 @@ class MediaProcesses(unittest.TestCase):
                 self.assertEqual(failure.exception.kind, "timeout")
                 self.assertLess(time.monotonic() - start, 3)
 
+    def test_idle_deadline_covers_descendants_that_keep_inherited_pipes_open(self):
+        # The launcher exits with code zero. Its child still holds an output
+        # descriptor. Waiting only on the launcher cannot unblock a pipe read.
+        for stream in ("stdout", "stderr"):
+            with self.subTest(inherited=stream):
+                child = (
+                    "import sys,subprocess as sp;"
+                    "sp.Popen([sys.executable,'-c','import time;time.sleep(4)'],"
+                    + ("stderr" if stream == "stdout" else "stdout")
+                    + "=sp.DEVNULL)"
+                )
+                start = time.monotonic()
+                with self.assertRaises(CommandError) as failure:
+                    command(python(child), timeout=0.75)
+                self.assertEqual(failure.exception.kind, "timeout")
+                self.assertLess(time.monotonic() - start, 3)
+
+    @unittest.skipIf(os.name == "nt", "POSIX parent-death signal")
+    def test_terminated_worker_releases_the_media_process_lock(self):
+        import fcntl
+        import selectors
+        from tempfile import TemporaryDirectory
+
+        tmp = Path(self.enterContext(TemporaryDirectory()))
+        marker = tmp / "child.lock"
+        # The worker normally receives SIGTERM when its controller dies. Its
+        # decoder must not outlive the project lock, even in a separate group.
+        script = """
+from lecturedub_zh import common
+from pathlib import Path
+import sys
+common.worker_run=Path(sys.argv[1]).parent
+child="import fcntl,sys,time; f=open(sys.argv[1],'w'); fcntl.flock(f,fcntl.LOCK_EX); print('locked',flush=True); time.sleep(4)"
+try:
+    with common._stream([sys.executable,'-c',child,sys.argv[1]]) as pipe:
+        print(pipe.readline().decode().strip(),flush=True)
+        pipe.read()
+except KeyboardInterrupt:
+    pass
+"""
+        with subprocess.Popen([*python(script), marker], stdout=subprocess.PIPE) as worker:
+            try:
+                with selectors.DefaultSelector() as events:
+                    events.register(worker.stdout, selectors.EVENT_READ)
+                    self.assertTrue(events.select(timeout=5))
+                    self.assertEqual(worker.stdout.readline(), b"locked\n")
+            finally:
+                worker.terminate()
+                worker.wait(timeout=3)
+        with marker.open("rb") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_stdout_and_advancing_media_clock_renew_only_the_idle_deadline(self):
         for line in ("print(i)", "print(f'out_time_us={i}',file=sys.stderr)"):
             with self.subTest(line=line):
@@ -109,6 +161,7 @@ class WorkerProcesses(unittest.TestCase):
         from lecturedub_zh import cli
 
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.worker_root = root
         (root / "work").mkdir()
         module = root / "lecturedub_zh"
         module.mkdir()
@@ -138,6 +191,69 @@ class WorkerProcesses(unittest.TestCase):
             self.child("signal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(4)")
         self.assertEqual(expired.exception.kind, "timeout")
         self.assertLess(time.monotonic() - start, 3.5)
+
+    def test_worker_exit_releases_native_child_resources(self):
+        from lecturedub_zh.offline import exclusive
+
+        helper = """
+import os,signal,time
+signal.signal(signal.SIGINT,signal.SIG_IGN)
+with open('resource.lock','a+b') as f:
+    if os.name=='nt':
+        import msvcrt
+        msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+    else:
+        import fcntl
+        fcntl.flock(f,fcntl.LOCK_EX)
+    with open('opened','w') as marker:marker.write(str(os.getpid()))
+    time.sleep(5)
+"""
+        program = (
+            "import subprocess\nsignal.signal(signal.SIGINT,signal.SIG_IGN)\n"
+            f"subprocess.Popen([sys.executable,'-c',{helper!r}])\n"
+            "while not Path('opened').exists():time.sleep(.01)\n"
+        )
+        for stop in ("deadline", "crash"):
+            with self.subTest(stop=stop):
+                if stop == "deadline":
+                    with self.assertRaises(common.DubError) as expired:
+                        self.child(program + "time.sleep(5)")
+                    self.assertEqual(expired.exception.kind, "timeout")
+                else:
+                    result = self.child(program + "os._exit(19)")
+                    self.assertEqual(result["returncode"], 19)
+                pid = int((self.worker_root / "opened").read_text())
+                # A signal is asynchronous. Observe kernel exit, not a fixed sleep,
+                # then demand a real lock acquisition before the five-second hold.
+                if os.name == "nt":
+                    import _winapi
+
+                    try:
+                        handle = _winapi.OpenProcess(0x00100000, False, pid)
+                    except OSError as exc:
+                        if exc.winerror != 87:  # ERROR_INVALID_PARAMETER: no such PID
+                            raise
+                    else:
+                        try:
+                            self.assertEqual(
+                                _winapi.WaitForSingleObject(handle, 500), _winapi.WAIT_OBJECT_0
+                            )
+                        finally:
+                            _winapi.CloseHandle(handle)
+                else:
+                    import select
+
+                    try:
+                        fd = os.pidfd_open(pid)
+                    except ProcessLookupError:
+                        pass
+                    else:
+                        try:
+                            self.assertTrue(select.select([fd], [], [], 0.5)[0])
+                        finally:
+                            os.close(fd)
+                with exclusive(self.worker_root / "resource.lock"):
+                    pass
 
     def test_active_long_worker_and_abnormal_exit(self):
         result = self.child(

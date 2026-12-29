@@ -409,13 +409,17 @@ with locked(folder):
 
         gpu = Mock()
         gpu.used.return_value = None
-        proc = Mock(returncode=0, pid=12)
-        proc.poll.return_value = 0
+        gpu.utilization.return_value = None
+        gpu.temperature.return_value = None
+        module = self.root / "lecturedub_zh"
+        module.mkdir()
+        (module / "__init__.py").touch()
+        (module / "worker.py").write_text("raise SystemExit(0)")
         self.job.lock_fds = ()
         (self.root / "work").mkdir()
         with (
             patch.object(cli, "ROOT", self.root),
-            patch.object(cli.subprocess, "Popen", return_value=proc),
+            patch.object(cli, "CODE", self.root),
         ):
             with self.assertRaises(DubError) as failed:
                 cli.child("translate", self.job, gpu)

@@ -24,6 +24,7 @@ from .common import (
     failure_kind,
     file_identity,
     notify,
+    owned_process,
     reading_fingerprint,
     read,
     sha,
@@ -216,7 +217,7 @@ def child(stage, job, gpu, device=None):
     receipt.unlink(missing_ok=True)
     stamp = job.run.stat().st_mtime_ns
     last_activity = next_check = time.monotonic()
-    proc = subprocess.Popen(
+    with owned_process(
         [
             sys.executable,
             "-s",
@@ -234,11 +235,10 @@ def child(stage, job, gpu, device=None):
         cwd=CODE,
         env=env,
         stdin=subprocess.DEVNULL,
-        start_new_session=os.name != "nt",
+        interrupt_grace=STOP_GRACE,
         pass_fds=job.lock_fds if os.name != "nt" else (),
-    )
-    try:
-        while proc.poll() is None:
+    ) as (proc, exited, _):
+        while not exited(0):
             now = time.monotonic()
             if now >= next_check:
                 current = job.run.stat().st_mtime_ns
@@ -262,28 +262,8 @@ def child(stage, job, gpu, device=None):
             if value is not None:
                 peak = value if peak is None else max(peak, value)
                 samples += 1
-            try:
-                proc.wait(timeout=0.1)
-            except subprocess.TimeoutExpired:
-                pass
-    except BaseException:
-        if proc.poll() is None and os.name == "nt":
-            proc.kill()
-            proc.wait()
-        elif proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGINT)
-                proc.wait(timeout=STOP_GRACE)
-            except (ProcessLookupError, subprocess.TimeoutExpired):
-                pass
-            finally:
-                # A native child can ignore SIGINT even if its worker already exited.
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait()
-        raise
+            if exited(100):
+                break
     cpu1 = os.times()
     cpu_s = cpu1.children_user + cpu1.children_system - cpu0.children_user - cpu0.children_system
     result = read(receipt, {})
