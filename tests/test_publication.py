@@ -90,6 +90,8 @@ def edition(folder, number, *, reuse=False, stop=None):
         )
     metrics = dict(status="paused" if stop else "complete", run=job.run.name, stages=stages)
     write(job.run / "metrics.json", metrics)
+    job.controller_metrics = metrics
+    job.handoff = digest(project.control_files(job))
     return job
 
 
@@ -100,7 +102,8 @@ class Publication(unittest.TestCase):
     def project(self, *, reuse=False, stop=None):
         folder = Path(self.enterContext(TemporaryDirectory(dir=self.root)))
         with project.locked(folder, create=True):
-            project.commit(edition(folder, 1, stop=stop))
+            first = edition(folder, 1, stop=stop)
+            project.commit(first, first.controller_metrics)
         with project.locked(folder):
             return edition(folder, 2, reuse=reuse, stop=stop)
 
@@ -188,7 +191,7 @@ class Publication(unittest.TestCase):
 
                 with patch.object(common, "sha", write_during_read):
                     try:
-                        project.commit(job)
+                        project.commit(job, job.controller_metrics)
                     except DubError:
                         self.assertTrue(changed)
                 self.assertEqual(read(job.path / "job.json")["current"], "1" if changed else "2")
@@ -216,7 +219,37 @@ class Publication(unittest.TestCase):
         old = job.mp4.read_bytes()
         (job.work / "dubbed.mp4").unlink()
         with self.assertRaises(DubError):
-            project.commit(job)
+            project.commit(job, job.controller_metrics)
+        self.assertEqual(read(job.path / "job.json")["current"], "1")
+        self.assertEqual(job.mp4.read_bytes(), old)
+
+    def test_commit_checks_staged_media_against_approved_file_set(self):
+        from lecturedub_zh import studio
+
+        job = self.project()
+        original = job.mp4.read_bytes()
+        movie = job.work / "dubbed.mp4"
+        # Replace both the media and its matching local cache record. The
+        # completed worker still approved the original bytes.
+        movie.write_bytes(b"another version")
+        write(job.work / ".cache/mux.json", dict(file=record(movie)))
+        with self.assertRaisesRegex(DubError, "mux 阶段成果"):
+            project.commit(job, job.controller_metrics)
+        doc = studio.dispatch(dict(op="open", output=str(job.path)))
+        self.assertEqual(doc["edition"], "1")
+        self.assertEqual(doc["stage"], "mux")
+        self.assertEqual(job.mp4.read_bytes(), original)
+
+    def test_controller_evidence_is_not_optional_at_commit(self):
+        job = self.project()
+        old = job.mp4.read_bytes()
+        with self.assertRaises(DubError):
+            project.commit(job, None)
+        with self.assertRaises(DubError):
+            project.commit(job, {**job.controller_metrics, "stages": []})
+        write(job.run / "selected.json", [{"index": 1}])
+        with self.assertRaises(DubError):
+            project.commit(job, job.controller_metrics)
         self.assertEqual(read(job.path / "job.json")["current"], "1")
         self.assertEqual(job.mp4.read_bytes(), old)
 
@@ -231,18 +264,18 @@ class Publication(unittest.TestCase):
                     else:
                         path.write_bytes(b"!" * path.stat().st_size)
                     with self.assertRaises(DubError):
-                        project.commit(job)
+                        project.commit(job, job.controller_metrics)
                     self.assertEqual(read(job.path / "job.json")["current"], "1")
         for name in ("asr", "translate", "align", "mux", "metrics", "config", "review"):
             with self.subTest(receipt=name):
                 job = self.project()
                 (job.run / (name + ".json")).write_bytes(b"{")
                 with self.assertRaises(DubError):
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
 
     def test_reuse_requires_real_content_and_cannot_substitute_for_staging(self):
         job = self.project(reuse=True)
-        project.commit(job)
+        project.commit(job, job.controller_metrics)
         with project.locked(job.path):
             self.assertEqual(project.latest(job.path).run.name, "2")
         for name in ("dubbed.mp4", ".cache/mandarin.wav"):
@@ -253,14 +286,14 @@ class Publication(unittest.TestCase):
                 path.write_bytes(b"!" * stat.st_size)
                 os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
                 with self.assertRaises(DubError):
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
             with self.subTest(substitute=name):
                 job = self.project()
                 tag = ".cache/mux.json" if name == "dubbed.mp4" else ".cache/alignment.json"
                 for n in (name, tag):
                     (job.work / n).unlink()
                 with self.assertRaises(DubError):
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
 
     def switched(self, stop=None):
         job = self.project(stop=stop)
@@ -272,7 +305,7 @@ class Publication(unittest.TestCase):
             replace(source, target)
 
         with patch("os.replace", crash), self.assertRaises(SystemExit):
-            project.commit(job)
+            project.commit(job, job.controller_metrics)
         return job
 
     def test_first_switch_with_no_backups_still_requires_the_journal(self):
@@ -288,13 +321,13 @@ class Publication(unittest.TestCase):
                         raise SystemExit
 
                 if cut == "committed":
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
                 else:
                     with (
                         patch.object(project, "move_new", interrupt),
                         self.assertRaises(SystemExit),
                     ):
-                        project.commit(job)
+                        project.commit(job, job.controller_metrics)
                 self.assertFalse(list(job.work.glob("old-*")))
                 journal = job.work / "rollback.json"
                 plan = journal.read_bytes()
@@ -377,7 +410,7 @@ class Publication(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 job = self.project()
-                project.commit(job)
+                project.commit(job, job.controller_metrics)
                 (job.path / name).write_bytes(b"damaged after commit")
                 before = snapshot(job.path)
                 with self.assertRaises(DubError):
@@ -421,7 +454,7 @@ class Publication(unittest.TestCase):
                             (job.path / which).write_text("[]")
 
                 with patch.object(project, "move_new", change), self.assertRaises(DubError):
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
                 self.assertEqual(read(job.path / "job.json")["current"], "1")
                 if which == "rollback.json":
                     before = snapshot(job.path)
@@ -444,7 +477,7 @@ class Publication(unittest.TestCase):
             return value
 
         with patch("lecturedub_zh.common.sha", replace), self.assertRaises(DubError):
-            project.commit(job)
+            project.commit(job, job.controller_metrics)
         self.assertEqual(read(job.path / "job.json")["current"], "1")
 
     def test_competing_backup_after_plan_is_not_replaced(self):
@@ -458,7 +491,7 @@ class Publication(unittest.TestCase):
                 backup.write_bytes(b"independent copy")
 
         with patch.object(project, "write", create_backup), self.assertRaises(DubError):
-            project.commit(job)
+            project.commit(job, job.controller_metrics)
         self.assertEqual(backup.read_bytes(), b"independent copy")
         self.assertEqual(job.mp4.read_bytes(), original)
         self.assertEqual(read(job.path / "job.json")["current"], "1")
@@ -481,7 +514,7 @@ class Publication(unittest.TestCase):
                     move(source, target)
 
                 with patch.object(project, "move_new", partial), self.assertRaises(SystemExit):
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
                 duplicate = job.work / ("old-dubbed.mp4" if old else "dubbed.mp4")
                 self.assertTrue(duplicate.samefile(job.mp4))
                 duplicate.unlink()
@@ -507,7 +540,7 @@ class Publication(unittest.TestCase):
                 job.mp4.write_bytes(b"unrelated movie")
 
         with patch.object(project, "move_new", change), self.assertRaises(DubError):
-            project.commit(job)
+            project.commit(job, job.controller_metrics)
         self.assertEqual(read(job.path / "job.json")["current"], "1")
         before = snapshot(job.path)
         with self.assertRaises(DubError):
@@ -548,7 +581,7 @@ class Publication(unittest.TestCase):
 
     def test_failed_summary_is_repaired_without_reversing_the_commit(self):
         job = self.project()
-        project.commit(job)
+        project.commit(job, job.controller_metrics)
 
         def full(path, *args, **kwargs):
             if path.name == "last-run.json":
@@ -671,7 +704,8 @@ def interrupt():
     folder, phase, cut = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
     folder.mkdir()
     with project.locked(folder, create=True):
-        project.commit(edition(folder, 1))
+        first = edition(folder, 1)
+        project.commit(first, first.controller_metrics)
 
     def trace(owner, operation):
         original = getattr(owner, operation)
@@ -710,11 +744,11 @@ def interrupt():
 
             with patch("os.replace", crash):
                 try:
-                    project.commit(job)
+                    project.commit(job, job.controller_metrics)
                 except SystemExit:
                     pass
         else:
-            project.commit(job)
+            project.commit(job, job.controller_metrics)
         if phase in ("rollback", "cleanup"):
             observe()
             project.recover(folder)

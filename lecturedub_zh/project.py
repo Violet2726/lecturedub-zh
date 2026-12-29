@@ -549,13 +549,11 @@ def _approved(job, metrics):
     return staged, retained
 
 
-def commit(job, metrics=None):
+def commit(job, metrics):
     """Only a verified controller result can authorize a switch."""
     stamp = proof(job.run)
     saved = read(job.run / "metrics.json", {})
-    if metrics is not None and (
-        digest(saved) != digest(metrics) or digest(control_files(job)) != job.handoff
-    ):
+    if digest(saved) != digest(metrics) or digest(control_files(job)) != job.handoff:
         raise DubError("本轮运行记录已改变。", kind="conflict")
     staged, retained = _approved(job, saved)
     _switch(job, staged, retained, stamp)

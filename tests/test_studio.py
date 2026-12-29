@@ -205,40 +205,6 @@ class Studio(unittest.TestCase):
         self.assertFalse(Path(args["destination"]).exists())
         self.assertEqual(self.do("open")["stage"], "edited")
 
-    def test_commit_checks_staged_media_against_approved_file_set(self):
-        from lecturedub_zh.project import begin, commit, locked
-
-        original = self.job.mp4.read_bytes()
-        with locked(self.job.path):
-            self.job.cfg["no_separate"] = False
-            write(self.job.path / "job.json", self.job.cfg)
-            job = begin(
-                {
-                    **self.job.cfg,
-                    "run": str(self.job.path / "runs/20261202"),
-                    "stop_after": None,
-                    "subtitles": "existing",
-                }
-            )
-            write(job.run / "metrics.json", dict(status="complete"))
-            write(job.run / "review.json", _draft(job))
-            movie = job.work / "dubbed.mp4"
-            movie.write_bytes(b"approved version")
-            mux = job.work / ".cache/mux.json"
-            write(mux, dict(file=record(movie)))
-            publish_review(job, "mux")
-            approved = read(job.work / "review.json")
-            write(
-                job.run / "mux.json",
-                dict(files=approved["files"], review_digest=approved["digest"]),
-            )
-            movie.write_bytes(b"another version")
-            write(mux, dict(file=record(movie)))
-            with self.assertRaises(DubError):
-                commit(job)
-        self.assertEqual(self.do("open")["edition"], self.job.run.name)
-        self.assertEqual(self.job.mp4.read_bytes(), original)
-
     def test_self_consistent_files_from_another_run_do_not_authorize_export(self):
         job = self.job
         manifest = read(job.path / "review.json")
