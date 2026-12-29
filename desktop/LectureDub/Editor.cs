@@ -187,9 +187,11 @@ public partial class MainWindow
         }
         EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length > 0);
         UpdateEvidence();
-        ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定读稿" : "配音读稿";
+        ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定读稿" :
+            document?.Stage is "translate" or "edited" ? "拟读文本" : "配音读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
-        Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ?? "暂无回听转写";
+        Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ??
+            (document?.Stage is "translate" or "edited" ? "生成配音后可对照机器回听" : "本句无回听转写");
         Heard.ToolTip = "由配音音频自动识别，仅供核查读法，不代表翻译正确。";
     }
 
@@ -366,7 +368,7 @@ public partial class MainWindow
                 "running" => "正在生成" + goal,
                 "stopping" => "正在保存进度",
                 "failed" => "生成未完成",
-                "interrupted" => "已保留生成进度",
+                "interrupted" => "生成已停止",
                 _ when busy => "正在打开任务",
                 _ when active?.Options.Chinese != null => "中文定稿已选好",
                 _ => "准备好翻译这段视频了"
@@ -540,8 +542,12 @@ public partial class MainWindow
         EditTab.Content = modified > 0 && Transcript.ActualWidth >= 532 ? $"已修改 {modified}" : "已修改";
         int reviewed = rows.Count(r => r.Reviewed);
         double part = rows.Count == 0 ? 0 : reviewed / (double)rows.Count;
+        bool withAudio = document?.Stage is "align" or "mux" && !Dirty;
         ReviewedCount.Text = $"人工核对  {reviewed} / {rows.Count}";
-        DoneTab.ToolTip = Counts.ToolTip = $"{reviewed} / {rows.Count} 句已核对";
+        DoneTab.ToolTip = $"本版有 {reviewed} 句已核对。文字、读法或录音改变后需重新核对。";
+        Counts.ToolTip = reviewed == rows.Count ? "本版已全部核对" :
+            $"下一句未核对   Shift+F4\n{(withAudio ? "核对结果与本版录音关联。" : "生成新录音后需重新核对。")}";
+        Counts.IsEnabled = reviewed < rows.Count;
         // Dash lengths are in pen widths. The 15 DIP ring has a 2 DIP stroke.
         CheckedArc.StrokeDashArray = new() { Math.PI * 6.5 * part, 21 };
         CheckedArc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, part == 1 ? "Success" : "ActiveLine");
@@ -657,11 +663,18 @@ public partial class MainWindow
 
     private void Previous(object sender, RoutedEventArgs e) => Step(-1);
     private void Next(object sender, RoutedEventArgs e) => Step(1);
-    private void NextIssue(object sender, RoutedEventArgs e)
+    private void NextIssue(object sender, RoutedEventArgs e) => NextReviewTarget(true);
+    private void NextUnchecked(object sender, RoutedEventArgs e) => NextReviewTarget(false);
+
+    private void NextReviewTarget(bool flagged)
     {
-        var row = rows.FirstOrDefault(r => r.NeedsReview && r.Index > (current?.Index ?? 0))
-            ?? rows.FirstOrDefault(r => r.NeedsReview);
-        if (row == null) { Status.Text = "当前没有待复核提示，仍可自行抽查。"; return; }
+        bool Match(ReviewRow row) => !row.Reviewed && (!flagged || row.Flagged);
+        var row = rows.FirstOrDefault(r => r.Index > (current?.Index ?? 0) && Match(r)) ?? rows.FirstOrDefault(Match);
+        if (row == null)
+        {
+            Status.Text = flagged ? "当前没有待复核提示，仍可自行抽查。" : "当前版本的句子均已人工核对。";
+            return;
+        }
         if (view?.Contains(row) != true) AllTab.IsChecked = true;
         SelectRow(row);
     }
@@ -926,7 +939,10 @@ public partial class MainWindow
                 RefreshCounts();
                 Track.InvalidateVisual();
             }
-            if (mark && view?.Cast<ReviewRow>().FirstOrDefault(r => r.Index > row.Index) is { } next)
+            // In the reviewed filter Ctrl+Enter is navigation. Elsewhere
+            // already approved cues must not interrupt a continuous pass.
+            if (mark && view?.Cast<ReviewRow>().FirstOrDefault(r =>
+                r.Index > row.Index && (filter == "marked" || !r.Reviewed)) is { } next)
                 SelectRow(next);
             if (filter is "marked" or "review") RefreshFilter();
             Status.Text = mark ? $"已核对第 {row.Index} 句" : $"已撤销第 {row.Index} 句的核对标记";

@@ -530,10 +530,10 @@ public partial class MainWindow
         }
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Up) Step(-1);
         else if (Keyboard.Modifiers == ModifierKeys.Alt && key == Key.Down) Step(1);
-        else if (key == Key.F4 && Keyboard.Modifiers == ModifierKeys.None)
+        else if (key == Key.F4 && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift && rows.Count > 0)
         {
             SetExpanded(false);
-            NextIssue(sender, e);
+            NextReviewTarget(Keyboard.Modifiers == ModifierKeys.None);
         }
         else if (key == Key.F8 && Keyboard.Modifiers == ModifierKeys.None && current != null)
         {

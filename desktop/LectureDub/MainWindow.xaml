@@ -300,15 +300,20 @@
                                                 <TextBlock x:Name="FollowLabel" Text="回到播放位置" FontSize="13" Margin="6,0,0,0"/>
                                             </StackPanel>
                                         </Button>
-                                        <StackPanel x:Name="Counts" Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0,7,4" DockPanel.Dock="Right">
-                                            <Grid Width="15" Height="15" Margin="0,0,8,0">
-                                                <Ellipse Stroke="{DynamicResource Edge}" StrokeThickness="2"/>
-                                                <Ellipse x:Name="CheckedArc" StrokeThickness="2" RenderTransformOrigin="0.5,0.5">
-                                                    <Ellipse.RenderTransform><RotateTransform Angle="-90"/></Ellipse.RenderTransform>
-                                                </Ellipse>
-                                            </Grid>
-                                            <TextBlock x:Name="ReviewedCount" Style="{StaticResource Small}" FontSize="12.5"/>
-                                        </StackPanel>
+                                        <Button x:Name="Counts" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="5,0,3,4"
+                                            DockPanel.Dock="Right" Padding="6,2" Click="NextUnchecked" ToolTipService.ShowOnDisabled="True"
+                                            AutomationProperties.AcceleratorKey="Shift+F4" AutomationProperties.Name="{Binding Text, ElementName=ReviewedCount}"
+                                            AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Grid Width="15" Height="15" Margin="0,0,8,0">
+                                                    <Ellipse Stroke="{DynamicResource Edge}" StrokeThickness="2"/>
+                                                    <Ellipse x:Name="CheckedArc" StrokeThickness="2" RenderTransformOrigin="0.5,0.5">
+                                                        <Ellipse.RenderTransform><RotateTransform Angle="-90"/></Ellipse.RenderTransform>
+                                                    </Ellipse>
+                                                </Grid>
+                                                <TextBlock x:Name="ReviewedCount" Style="{StaticResource Small}" FontSize="12.5"/>
+                                            </StackPanel>
+                                        </Button>
                                         <StackPanel Orientation="Horizontal">
                                             <RadioButton x:Name="AllTab" Content="全部" Style="{StaticResource Choice}" GroupName="filter" IsChecked="True" Checked="FilterChanged" Tag="all"/>
                                             <RadioButton x:Name="ReviewTab" ToolTip="机器提示，需人工判断。没有提示也可继续逐句校对。" Content="待复核" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="review"/>

@@ -267,6 +267,14 @@ static partial class Program
         win.AllTab.IsChecked = true;
         win.Lines.SelectedIndex = 1;
         await win.ReviewLine();
+        win.Lines.SelectedIndex = 0;
+        await win.ReviewLine();
+        Require(win.Lines.SelectedIndex == 2 && p.Checked.Count == 2,
+            "continue skips previously reviewed cues without changing them");
+        win.DoneTab.IsChecked = true;
+        Click(win.Counts);
+        Require(win.AllTab.IsChecked == true && win.Lines.SelectedIndex == 2 && p.Checked.Count == 2,
+            "jump to outstanding work without approving or changing the search");
         win.DoneTab.IsChecked = true;
         win.Lines.SelectedIndex = 0;
         win.Track.FocusSelection();
