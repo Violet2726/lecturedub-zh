@@ -408,7 +408,8 @@ internal sealed class Timeline : FrameworkElement
         var risk = Ink("Amber");
         double digit = Text("0", labelInk).Width;
         var pending = Ink("Info");
-        var brand = Ink("Brand");
+        var selectedClip = Ink("Selection");
+        var selectionEdge = new Pen(Ink("ActiveLine"), 1);
         dc.DrawRoundedRectangle(Ink("Raised"), null, new Rect(0, h - 8, w, 5), 3, 3);
         dc.DrawRoundedRectangle(Ink("InputEdge"), null, new Rect(w * left / length, h - 9, Math.Max(4, w * visible / length), 7), 3, 3);
         foreach (var row in rows)
@@ -422,8 +423,9 @@ internal sealed class Timeline : FrameworkElement
             double x = Math.Max(0, X(start)), right = Math.Min(w, X(end));
             if (right <= x) continue;
             double width = Math.Max(1, right - x - 3);
-            var background = row == selected ? brand : band <= 5 && mark != null ? mark : clip;
-            dc.DrawRoundedRectangle(background, null, new Rect(x, bottom - band, width, band), 4, 4);
+            var background = row == selected ? selectedClip : band <= 5 && mark != null ? mark : clip;
+            dc.DrawRoundedRectangle(background, row == selected ? selectionEdge : null,
+                new Rect(x, bottom - band, width, band), 3, 3);
             if (band <= 5) continue;
             double inset = 7;
             if (mark != null && row != selected && width > 15)
@@ -434,7 +436,7 @@ internal sealed class Timeline : FrameworkElement
             if (width < inset + digit * row.Number.Length + 6) continue;
             bool compact = width < 110 || string.IsNullOrWhiteSpace(row.Chinese);
             var label = Text(compact ? row.Number : $"{row.Number}   {row.Chinese}",
-                row == selected ? Ink("OnBrand") : cueText, compact);
+                row == selected ? Ink("Accent") : cueText, compact);
             if (!compact)
             {
                 label.SetFontTypeface(clockFace, 0, row.Number.Length);

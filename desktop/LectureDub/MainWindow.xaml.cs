@@ -94,7 +94,7 @@ public partial class MainWindow : Window
     private void LayoutWelcome()
     {
         bool narrow = Welcome.ActualWidth < 840 || SystemParameters.HighContrast;
-        WelcomeArt.Visibility = ShowIf(!narrow);
+        ExampleArt.Visibility = ShowIf(!narrow);
         Grid.SetColumnSpan(WelcomeText, narrow ? 2 : 1);
         WelcomeText.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
     }
@@ -171,7 +171,7 @@ public partial class MainWindow : Window
             WelcomeAction.Text = Ready ? "选择视频" : "准备引擎";
             WelcomeIcon.Content = FindResource(Ready ? "Icon.Plus" : "Icon.Settings");
             WelcomeButton.ToolTip = Ready ? "选择一个或多个视频   Ctrl+O" : "配置本机模型与推理环境";
-            WelcomeFoot.Text = Ready ? "支持 MP4、MKV、MOV、WebM 等格式" : "首次安装建议预留 30 GB 可用空间";
+            WelcomeFoot.Text = Ready ? "MP4、MKV、MOV、WebM 等" : "建议预留 30 GB 空间";
             if (active == null || verified != null || !Ready)
                 Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "请在引擎设置中准备或修复本地资源。";
         }
@@ -184,6 +184,11 @@ public partial class MainWindow : Window
             WelcomeTitle.Text = "工作站需要修复";
             WelcomeInfo.Text = "请检查本地引擎或重新安装应用。原片和工作稿保留在任务目录。";
             WelcomeAction.Text = "检查引擎";
+            WelcomeFoot.Text = "请核对安装版本";
+            ImportKey.Visibility = Visibility.Collapsed;
+            WelcomeIcon.Content = FindResource("Icon.Settings");
+            WelcomeButton.ToolTip = EngineButton.ToolTip = "查看本地引擎与存储";
+            DeviceLabel.Text = "";
             throw;
         }
         finally

@@ -36,7 +36,7 @@ static partial class Program
         // The self-contained WPF runtime must actually draw graded, neutral
         // edges. A future change to Ideal + Aliased must not ship bilevel text.
         App.ApplyFont(false);
-        foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
         {
             var sample = new ContentControl
             {
@@ -67,7 +67,7 @@ static partial class Program
             ScrollViewer.GetCanContentScroll(list) && VirtualizingPanel.GetIsVirtualizing(list),
             "disabled list uses the theme background with content scrolling");
         var mono = App.Face("Mono");
-        foreach (double dpi in new[] { 1, 1.25, 1.5, 2 })
+        foreach (double dpi in new[] { 1, 1.25, 1.5, 1.75, 2 })
             Require(Math.Abs(Layout("11:11.111", mono, dpi).Width - Layout("08:28.467", mono, dpi).Width) < .01,
                 $"fixed transport clock at {dpi * 100}%");
         static double Luminance(Brush brush)

@@ -12,7 +12,7 @@ internal sealed class EnvironmentDialog : Dialogs
     private readonly Engine engine;
     private readonly Workspace workspace;
     private readonly TextBlock summary, message;
-    private readonly Button showMissing;
+    private readonly Button showMissing, offline;
     private readonly TextBox missing;
     private readonly ProgressBar progress = new() { IsIndeterminate = true, Margin = new Thickness(0, 12, 0, 10), Visibility = Visibility.Collapsed };
     private readonly StackPanel tools = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(-8, 8, 0, 0) };
@@ -61,8 +61,6 @@ internal sealed class EnvironmentDialog : Dialogs
         };
         Body.Children.Add(showMissing);
         Body.Children.Add(missing);
-        ShowHealth(status);
-        if (!available) message.Text = "正在生成，任务结束后可校验或修复引擎。";
         Section("引擎资源");
         Add(status is { Missing.Length: 0 }
             ? "完整校验会读取本机文件。若校验未通过，可重新导入离线资源。"
@@ -83,14 +81,16 @@ internal sealed class EnvironmentDialog : Dialogs
         storagePath.ToolTip = workspace.Runtime;
         if (status is not { Missing.Length: 0 })
             Add("首次安装建议预留 30 GB。仅点击联网准备并确认后才会下载。", "Muted", 12);
-        var offline = ActionButton("导入离线资源", status is { Missing.Length: 0 } ? null : "Primary");
+        offline = ActionButton("导入离线资源");
         var online = ActionButton("联网准备");
-        var verify = ActionButton("完整校验", status is { Missing.Length: 0 } ? "Primary" : null);
+        var verify = ActionButton("完整校验");
         tools.Children.Add(offline);
         tools.Children.Add(verify);
         tools.Children.Add(online);
         Body.Children.Add(tools);
         tools.IsEnabled = available;
+        ShowHealth(status);
+        if (!available) message.Text = "正在生成，任务结束后可校验或修复引擎。";
         Section("任务存储");
         var root = FileField("新任务目录", null, storage);
         Add("新位置只影响后续导入。现有任务、原片和人工稿件保持原位。", "Muted", 12);
@@ -152,13 +152,16 @@ internal sealed class EnvironmentDialog : Dialogs
         missing.Visibility = Visibility.Collapsed;
         showMissing.Visibility = health is { Missing.Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         showMissing.Content = "查看缺失项";
+        bool ready = health is { Missing.Length: 0 };
+        offline.SetResourceReference(StyleProperty, ready ? typeof(Button) : "Primary");
+        Accept.SetResourceReference(StyleProperty, ready ? "Primary" : typeof(Button));
         if (health == null) { message.Text = "尚未检测到引擎"; return; }
         string gpu = health.Device;
         if (health.FreeMib is long free) gpu += $"    ·    空闲 {free:N0} MiB";
         summary.Text = $"LectureDub {health.Version}    ·    {gpu}";
-        bool ready = health.Missing.Length == 0;
         message.Foreground = (Brush)FindResource(!ready ? "Amber" : health.Verification == "quick" ? "Text" : "Success");
-        message.Text = !ready ? $"有 {health.Missing.Length} 项资源缺失或需要修复" : health.Verification switch
+        message.Text = !ready ? health.Models.Length == 0 ? "请先准备本地引擎资源" :
+            $"有 {health.Missing.Length} 项资源缺失或需要修复" : health.Verification switch
         {
             "tree" => "完整校验通过    ·    模型、字体和运行库目录均已核对",
             "files" => "已核对模型、字体和原生组件    ·    未登记完整目录摘要",

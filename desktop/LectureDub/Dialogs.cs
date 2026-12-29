@@ -36,7 +36,7 @@ internal class Dialogs : Window
             UseAeroCaptionButtons = false
         });
         var frame = new DockPanel();
-        var heading = new DockPanel { Margin = new Thickness(24, 0, 16, 0), Height = 66 };
+        var heading = new DockPanel { Margin = new Thickness(24, 0, 16, 0), Height = 62 };
         var close = new Button
         {
             Style = (Style)FindResource("ActionIcon"), ToolTip = "关闭    Esc", Content = FindResource("Icon.Close"),
@@ -47,8 +47,8 @@ internal class Dialogs : Window
         DockPanel.SetDock(close, Dock.Right);
         heading.Children.Add(close);
         string tint = icon == "Warn" ? "Amber" : icon == "Check" ? "Success" : "Accent";
-        heading.Children.Add(Symbol(icon, 22, tint));
-        var label = Text(title, "Text", 18, true);
+        heading.Children.Add(Symbol(icon, 20, tint));
+        var label = Text(title, "Text", 17, true);
         label.VerticalAlignment = VerticalAlignment.Center;
         label.Margin = new Thickness(11, 0, 0, 0);
         heading.Children.Add(label);
@@ -75,10 +75,11 @@ internal class Dialogs : Window
             TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new Thickness(9, 0, 0, 0)
         };
+        AutomationProperties.SetName(alertText, "操作提示");
         AutomationProperties.SetLiveSetting(alertText, AutomationLiveSetting.Assertive);
         alert = new Border
         {
-            Visibility = Visibility.Collapsed, Background = Ink("Caution"), CornerRadius = new CornerRadius(7),
+            Visibility = Visibility.Collapsed, Background = Ink("Caution"), CornerRadius = (CornerRadius)FindResource("PanelCorner"),
             Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(24, 0, 24, 14),
             Child = new DockPanel { Children = { Symbol("Warn", 16, "Amber"), alertText } }
         };
@@ -164,7 +165,7 @@ internal class Dialogs : Window
         Foreground = Ink(color),
         TextWrapping = TextWrapping.Wrap,
         FontSize = size,
-        LineHeight = size * 1.55,
+        LineHeight = SentenceView.Leading(size),
         FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
         Margin = new Thickness(0, 3, 0, 5)
     };
@@ -179,7 +180,7 @@ internal class Dialogs : Window
     protected void PanelFor(UIElement content) => Body.Children.Add(new Border
     {
         Background = Ink("Field"),
-        CornerRadius = new CornerRadius(8),
+        CornerRadius = (CornerRadius)FindResource("PanelCorner"),
         Child = content,
         Padding = new Thickness(14, 10, 14, 10)
     });
@@ -220,14 +221,15 @@ internal class Dialogs : Window
         Body.Children.Add(new Border
         {
             BorderBrush = Ink("Divider"), BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(0, 0, 0, 18), Child = source
+            Padding = new Thickness(0, 0, 0, 14), Child = source
         });
     }
 
     protected void Section(string label)
     {
-        var t = Add(label, "Text", 14, true);
-        t.Margin = new Thickness(0, 18, 0, 7);
+        var t = Add(label, "Text", 14);
+        t.FontWeight = FontWeights.Medium;
+        t.Margin = new Thickness(0, 17, 0, 6);
     }
 
     protected Button ActionButton(string text, string? style = null)
@@ -465,10 +467,19 @@ internal class Dialogs : Window
         var d = new Dialogs("导出成片", "校验并导出", 626, "Export") { Owner = owner };
         d.MediaSummary([project.Input], project.Media, "成片就绪");
         int reviewed = rows.Count(r => r.Reviewed), flags = rows.Count(r => r.NeedsReview);
-        string note = flags > 0 ? $"还有 {flags} 处提示待复核，仍可导出。" :
-            reviewed == rows.Count ? "全部句子已核对。" : "可直接导出，也可以返回继续校对。";
-        d.Add($"已核对 {reviewed} / {rows.Count} 句    ·    {note}", flags > 0 ? "Amber" : "Sub", 13)
-            .Margin = new Thickness(0, 12, 0, 0);
+        var review = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+        var pending = d.Text($"机器提示待复核  {flags} 句", flags > 0 ? "Amber" : "Muted", 13);
+        DockPanel.SetDock(pending, Dock.Right);
+        review.Children.Add(pending);
+        review.Children.Add(d.Text($"人工核对  {reviewed} / {rows.Count} 句", "Text", 13));
+        d.Body.Children.Add(review);
+        var progress = new ProgressBar { Maximum = rows.Count, Value = reviewed,
+            Foreground = d.Ink(reviewed == rows.Count ? "Success" : "ActiveLine"), Height = 3,
+            Margin = new Thickness(0, 2, 0, 6) };
+        AutomationProperties.SetName(progress, "本版人工核对进度");
+        d.Body.Children.Add(progress);
+        d.Add(reviewed == rows.Count ? "已核对本版全部句子。导出时将校验成片和副本。" :
+            "可导出当前版本。文件校验只检查完整性，译文和听感仍需人工判断。", "Muted", 12);
         d.Section("交付内容");
         var contents = new StackPanel();
         void Artifact(string icon, string label, string files)
@@ -479,7 +490,8 @@ internal class Dialogs : Window
             caption.VerticalAlignment = VerticalAlignment.Center;
             line.Children.Add(d.Symbol(icon, 16, "Muted"));
             line.Children.Add(caption);
-            var paths = d.Text(files, "Sub", 13);
+            var paths = d.Text(files, "Sub", 12.5);
+            paths.FontFamily = (FontFamily)d.FindResource("Mono");
             paths.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(paths, Dock.Right);
             line.Children.Add(paths);
@@ -518,7 +530,7 @@ internal class Dialogs : Window
         file.TextChanged += (_, _) => UpdateTarget();
         folder.TextChanged += (_, _) => UpdateTarget();
         UpdateTarget();
-        d.Add("将新建文件夹并校验副本。请在授权范围内分发，注明 AI 配音。", "Muted", 12);
+        d.Add("将新建文件夹，不覆盖已有文件。请在授权范围内分发并注明 AI 配音。", "Muted", 12);
         string? target = null;
         d.Accept.Click += (_, _) =>
         {
@@ -540,7 +552,7 @@ internal class Dialogs : Window
     internal static bool Delivered(Window owner, string folder)
     {
         var d = new Dialogs("成片已导出", "打开文件夹", icon: "Check") { Owner = owner };
-        d.Add("所有导出文件均已通过 SHA-256 校验。", "Success", 15, true);
+        d.Add("成片和字幕已保存，交付副本的 SHA-256 校验通过。", "Success", 14, true);
         d.PanelFor(d.Location("交付目录", folder));
         d.Back.Content = "完成";
         d.Accept.Click += (_, _) => d.DialogResult = true;

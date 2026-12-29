@@ -434,6 +434,11 @@ static partial class Program
             "cancelled export leaves no published or staging folder");
         _ = win.Dispatcher.InvokeAsync(() => Click(win.ExportButton));
         var deliver = await Panel("导出成片");
+        var reviewCount = Controls<ProgressBar>(deliver).Single();
+        Require(reviewCount.Maximum == original.Lines.Length && reviewCount.Value == 0 &&
+            Controls<TextBlock>(deliver).Any(t => t.Text.Contains("机器提示待复核")) &&
+            Controls<TextBlock>(deliver).Any(t => t.Text.Contains("人工判断")),
+            "technical eligibility is separate from machine findings and human review");
         Field(deliver, "保存到").Text = store.Root;
         Field(deliver, "新建交付文件夹名称").Text = "验收成片";
         Controls<CheckBox>(deliver).Single().IsChecked = true;

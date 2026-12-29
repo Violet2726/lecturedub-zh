@@ -507,11 +507,11 @@ public partial class MainWindow
         MarkButton.MinWidth = width >= 618 ? 158 : width >= 418 ? 112 : 40;
         MarkText.Visibility = ShowIf(width >= 418);
         MarkKey.Visibility = ShowIf(width >= 618 && current?.Reviewed != true);
-        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 756);
+        SourceKey.Visibility = DubKey.Visibility = ShowIf(width >= 684);
         Context.Content = width >= 500 ? "连听上下句" : "连听";
         ReadingLabel.Visibility = ShowIf(width >= 548);
-        OriginalRow.Margin = new Thickness(12, shortPane ? 2 : 6, 8, 0);
-        OriginalRow.Padding = new Thickness(0, 0, 0, shortPane ? 2 : 6);
+        OriginalRow.Margin = new Thickness(12, 0, 8, shortPane ? 2 : 6);
+        OriginalRow.Padding = new Thickness(0, shortPane ? 2 : 6, 0, 0);
         TextPanel.Margin = new Thickness(0, shortPane ? 5 : 9, 0, 0);
         ReviewActions.Margin = reading ? default : new Thickness(0, shortPane ? 6 : 10, 0, 0);
         // Keep two whole translation lines. Source and target share one writing

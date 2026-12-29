@@ -51,7 +51,7 @@ internal sealed class ProjectDialog : Dialogs
             var choices = new UniformGrid { Columns = 4 };
             Body.Children.Add(new Border
             {
-                Background = (Brush)FindResource("Field"), CornerRadius = new CornerRadius(8),
+                Background = (Brush)FindResource("Field"), CornerRadius = (CornerRadius)FindResource("PanelCorner"),
                 Padding = new Thickness(4), Child = choices
             });
             var hint = Add("", "Muted", 13);
@@ -111,7 +111,7 @@ internal sealed class ProjectDialog : Dialogs
             };
         }
 
-        Section("字幕");
+        Section("字幕与原声");
         const string subtitles = "UTF-8 字幕|*.srt;*.vtt";
         Func<string?> english = () => initial.English, chinese = () => initial.Chinese;
         if (many) Add("逐个自动选择音轨。需手动选轨时，单独导入或选“仅导入”后逐个设置。自动匹配同名 .en.srt、.en.vtt 或单条内嵌英文字幕，缺少时识别语音。", "Muted", 13);
@@ -132,8 +132,8 @@ internal sealed class ProjectDialog : Dialogs
             }
             else Add("直接在双语稿中修订已导入的字幕。更换整份字幕请另建任务。", "Muted", 12);
         }
-        var existing = Check("保留画面中已有的字幕，不再叠加双语字幕", initial.Subtitles == "existing");
-        var keep = Check("另存一条可切换的原声音轨", initial.KeepOriginal);
+        var existing = Check("保留原片画面，不叠加双语字幕", initial.Subtitles == "existing");
+        var keep = Check("在成片中保留可切换的原声音轨", initial.KeepOriginal);
         revealMore = MoreOptions("更多设置", "音色、术语与背景音", previous != null);
         var voice = Input("参考音色", "音频|*.wav;*.flac;*.m4a;*.mp3;*.aac;*.ogg", initial.Reference, "自动从原片选择清晰的人声");
         var terms = Input("术语表", "JSON 术语表|*.json", initial.Glossary, "可选，指定术语译法与读音");
