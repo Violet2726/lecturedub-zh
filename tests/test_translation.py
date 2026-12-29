@@ -221,6 +221,26 @@ class SemanticReuse(unittest.TestCase):
         self.assertIn(b.text, alone[2].text)
         self.assertEqual(self.run_track([a, b, outside])[0], 0)
 
+    def test_context_format_is_a_real_dependency_only_for_conditioned_groups(self):
+        from unittest.mock import patch
+        from lecturedub_zh import translate
+        from lecturedub_zh.subtitles import srt
+
+        cues = [
+            Cue(0, 1700, "A condition."),
+            Cue(1900, 3500, "It holds."),
+            Cue(7000, 9200, "Next topic."),
+        ]
+        count, initial = self.run_track(cues)
+        self.assertEqual(count, 3)
+        self.job.zh.write_text(srt([initial[0], Cue(1900, 3500, "已人工核对。"), initial[2]]))
+        with patch.object(translate, "CONTEXT_PROMPT", "A different request. {history} {source}"):
+            count, updated = self.run_track(cues)
+            self.assertEqual(count, 1)
+            self.assertEqual(updated[1].text, "已人工核对。")
+            self.assertEqual(self.run_track(cues)[0], 0)
+        self.assertEqual(self.run_track(cues)[1][1].text, "已人工核对。")
+
     def test_non_pronominal_word_senses_depend_on_a_nearby_example(self):
         first = Cue(0, 1900, "Here is the spreadsheet.")
         second = Cue(1900, 3900, "The cell is selected.")
@@ -389,6 +409,8 @@ class SourceScoring(unittest.TestCase):
         body = model.generate.call_args.args[0]
         self.assertEqual(body.count("Run the algorithm."), 1)
         self.assertTrue(body.endswith("It still works."))
+        self.assertTrue(body.startswith("【背景信息】\nRun the algorithm."))
+        self.assertIn("【待翻译文本】\nIt still works.", body)
         self.assertNotIn("<s1>", body)
 
     def test_repair_compares_complete_hypotheses_after_word_reordering(self):

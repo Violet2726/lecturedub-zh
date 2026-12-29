@@ -28,6 +28,8 @@ from .semantics import audit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
 VERSION = "hy-mt3-03e24699-q8-utterance-v14"
+# Keep the delimiters from the pinned Chinese model card in the request identity.
+CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -694,10 +696,8 @@ def _group_candidate(model, cues, terms=None, *, context=()):
         # Previous clauses condition the current translation only. Generating
         # their translations again wastes decoding and can move content.
         history = " ".join(_source_text(c.text) for c in context)
-        prompt = (
-            _prefix(terms)
-            + f"〖背景信息〗\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n〖待翻译文本〗\n"
-            + _source_text(cues[0].text)
+        prompt = _prefix(terms) + CONTEXT_PROMPT.format(
+            history=history, source=_source_text(cues[0].text)
         )
         output = compact(model.generate(prompt, 400))
         return [output] if output else None
@@ -873,7 +873,7 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None):
             pace,
             [(c.text, c.length) for c in members],
             terms,
-            [c.text for c in context],
+            [CONTEXT_PROMPT, *(c.text for c in context)] if context else [],
         )
         tag = folder / (key + ".json")
         info = read(tag, {})
@@ -1024,7 +1024,7 @@ def translate(job: Job):
     device = job.cfg.get("mt_device", "auto")
     reference = read(job.run / "reference.json", {}).get("reference") or {}
     pace = _reference_pace(reference)
-    key = digest(VERSION, device, sources, glossary, pace)
+    key = digest(VERSION, device, sources, glossary, pace, CONTEXT_PROMPT)
     if target and old.get("key") == key:
         return dict(
             summary=f"复用可编辑中文字幕 {len(target)} 条",
