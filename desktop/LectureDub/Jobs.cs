@@ -308,7 +308,7 @@ public partial class MainWindow
             if (!unreadableSettings) workspace.Settings = changed;
             preferences = changed;
         }
-        if (panel.CheckedResources || health == null) await RefreshHealth(panel.Verified);
+        if (panel.Verified != null || panel.InstallationAttempted || health == null) await RefreshHealth(panel.Verified);
         if (Ready && active == null && projects.Count > 0) await SelectProject(projects[0]);
     });
 }

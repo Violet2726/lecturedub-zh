@@ -152,5 +152,5 @@ internal sealed record Delivery(string Version, string Edition, string Revision,
     }
 }
 
-internal sealed record EngineEvent(int Protocol, string Event, string? Stage, string? Device, string? Label, string? Summary,
+internal sealed record EngineEvent(JsonElement Protocol, string Event, string? Stage, string? Device, string? Label, string? Summary,
     int Current, int Total, double? PeakMib, string? Kind, string? Message, JsonElement Data);

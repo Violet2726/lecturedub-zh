@@ -191,8 +191,8 @@ static partial class Program
             !(alternate with { AudioOrdinal = 2 }).Valid && !(alternate with { AudioOrdinal = -1 }).Valid &&
             !(alternate with { AudioLanguage = "EN" }).Valid, "selected audio is in range and labeled");
         var channel = new EngineReply<MediaInfo>();
-        const string tracks = """
-            {"protocol":1,"event":"result","data":{"duration":6000,"width":640,"height":360,"codec":"av1",
+        string tracks = $$$"""
+            {"protocol":"{{{Engine.Protocol}}}","event":"result","data":{"duration":6000,"width":640,"height":360,"codec":"av1",
              "source_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
              "audio_streams":2,"audio_ordinal":0,"audio_language":"eng",
              "audio_tracks":[{"language":"eng","title":"A","default":true,"recommended":true},
@@ -339,10 +339,10 @@ static partial class Program
             Console.Error.Write(new string('x', 512 * 1024));
             for (int i = 0; i < 9; i++)
             {
-                Console.WriteLine("""{"protocol":1,"event":"activity"}""");
+                Console.WriteLine($$$"""{"protocol":"{{{Engine.Protocol}}}","event":"activity"}""");
                 Thread.Sleep(300);
             }
-            Console.WriteLine("""{"protocol":1,"event":"result","data":{"ok":true}}""");
+            Console.WriteLine($$$"""{"protocol":"{{{Engine.Protocol}}}","event":"result","data":{"ok":true}}""");
             return 0;
         }
         using var child = Process.Start(PipeChild("descendant", marker))!;
@@ -382,7 +382,7 @@ static partial class Program
 
     private static async Task TestProtocol()
     {
-        const string result = """{"protocol":1,"event":"result","data":{"files":["dubbed.mp4"]}}""";
+        string result = $$$"""{"protocol":"{{{Engine.Protocol}}}","event":"result","data":{"files":["dubbed.mp4"]}}""";
         static void Invalid(Action action)
         {
             try { action(); }
@@ -390,20 +390,31 @@ static partial class Program
             throw new InvalidOperationException("Accepted an inconsistent reply");
         }
         var reply = new EngineReply<JsonElement>();
-        reply.Accept("""{"protocol":1,"event":"activity"}""");
+        reply.Accept($$$"""{"protocol":"{{{Engine.Protocol}}}","event":"activity"}""");
         reply.Accept(result);
         Require(reply.Finish(0, "", default).GetProperty("files")[0].GetString() == "dubbed.mp4",
             "typed versioned terminal response");
         Invalid(() => reply.Accept(result));
         Invalid(() => reply.Finish(3, "failed", default));
         Invalid(() => new EngineReply<Health>().Accept(result));
+        Invalid(() => new EngineReply<Health>().Accept(
+            $$$"""{"protocol":"{{{Engine.Protocol}}}","event":"result","data":{"version":"0.0.0","device":"GPU","models":[],"missing":[],"offline":"local","verification":"quick"}}"""));
+        var probe = new { protocol = Engine.Protocol, @event = "result", data = new {
+            version = typeof(Engine).Assembly.GetName().Version!.ToString(3), device = "GPU",
+            models = Array.Empty<string>(), missing = Array.Empty<string>(), offline = "local", verification = "quick" } };
+        new EngineReply<Health>().Accept(JsonSerializer.Serialize(probe));
+        Invalid(() => new EngineReply<Health>().Accept(JsonSerializer.Serialize(probe with {
+            data = probe.data with { verification = "invented" } })));
+        Invalid(() => new EngineReply<Health>().Accept(JsonSerializer.Serialize(probe with {
+            data = probe.data with { missing = new string[] { null! } } })));
         Invalid(() => new EngineReply<Document>().Accept(result));
         Invalid(() => new EngineReply<MediaInfo>().Accept(result));
         Invalid(() => new EngineReply<MediaInfo>().Accept(
-            """{"protocol":1,"event":"result","data":{"duration":200,"width":640,"height":360,"codec":"h264"}}"""));
+            $$$"""{"protocol":"{{{Engine.Protocol}}}","event":"result","data":{"duration":200,"width":640,"height":360,"codec":"h264"}}"""));
         Invalid(() => new EngineReply<JsonElement>().Finish(0, "", default));
-        Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":2,"event":"started"}"""));
-        Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":1,"event":"progress","current":11,"total":10}"""));
+        Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":"0.0.0","event":"started"}"""));
+        Invalid(() => new EngineReply<JsonElement>().Accept("""{"protocol":1,"event":"started"}"""));
+        Invalid(() => new EngineReply<JsonElement>().Accept($$$"""{"protocol":"{{{Engine.Protocol}}}","event":"progress","current":11,"total":10}"""));
         var lines = new List<string>();
         var large = new string('圆', 32769);
         using var input = new StringReader($"{large}\n{result}\n");
@@ -582,7 +593,8 @@ static partial class Program
         var timer = Stopwatch.StartNew();
         Click(verify);
         await Wait(() => verify.IsEnabled, "full model and runtime verification returned", 240);
-        Require(environment.Verified is { Missing.Length: 0 }, "full model and runtime integrity");
+        Require(health.Verification == "quick" && environment.Verified is { Missing.Length: 0, Verification: "files" or "tree" },
+            "quick discovery and completed resource verification are distinct");
         Console.WriteLine($"verified_resources_ms  {timer.ElapsedMilliseconds}");
         environment.Close();
         win.Close();

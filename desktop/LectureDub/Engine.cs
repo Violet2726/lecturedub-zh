@@ -16,7 +16,13 @@ internal sealed class EngineException(string kind, string message) : Exception(m
 }
 
 internal sealed record Health(string Version, string Device, long? FreeMib, string[] Missing,
-    string[] Models, string Offline);
+    string[] Models, string Offline, string Verification)
+{
+    public bool Valid => Version == Engine.Protocol && !string.IsNullOrWhiteSpace(Device) && FreeMib is not < 0 &&
+        !string.IsNullOrWhiteSpace(Offline) && Verification is "quick" or "files" or "tree" &&
+        Missing != null && !Missing.Any(string.IsNullOrWhiteSpace) &&
+        Models != null && !Models.Any(string.IsNullOrWhiteSpace);
+}
 
 // A controller may stream progress, then produce exactly one terminal event.
 internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
@@ -31,7 +37,7 @@ internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
         if (Terminal)
             throw new EngineException("protocol", "引擎在结束后仍有输出。");
         var ev = JsonSerializer.Deserialize<EngineEvent>(line, Format.Json);
-        if (ev?.Protocol != Engine.Protocol)
+        if (ev?.Protocol.ValueKind != JsonValueKind.String || !ev.Protocol.ValueEquals(Engine.Protocol))
             throw new EngineException("protocol", "工作站与引擎通信版本不一致，请重新安装同一版本。");
         switch (ev.Event)
         {
@@ -39,8 +45,7 @@ internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
                 result = ev.Data.Deserialize<T>(Format.Json);
                 if (result == null || result is Document doc && !doc.IsValid() ||
                     result is MediaInfo { Valid: false } or MediaInfo { SourceSha256: null } ||
-                    result is Health h &&
-                    (h.Missing == null || h.Models == null || h.Device == null || string.IsNullOrEmpty(h.Version)))
+                    result is Health { Valid: false })
                     throw new EngineException("protocol", "引擎返回的数据不完整，已停止载入。");
                 received = true;
                 break;
@@ -73,7 +78,7 @@ internal sealed class EngineReply<T>(IProgress<EngineEvent>? progress = null)
 
 internal sealed class Engine(Workspace workspace, string? installation = null)
 {
-    internal const int Protocol = 1;
+    internal static readonly string Protocol = typeof(Engine).Assembly.GetName().Version!.ToString(3);
     private readonly string home = installation ?? AppContext.BaseDirectory;
     public string Code => Path.Combine(home, "engine");
     public string Python => Path.Combine(home, "python", "python.exe");
@@ -121,11 +126,14 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             if (Encoding.UTF8.GetByteCount(packet) + 2 > 16 * 1024 * 1024)
                 throw new EngineException("protocol", "本次工作稿请求超过 16 MiB，未发送。");
             var operation = body.GetProperty("op").GetString();
-            bool extended = operation is "run" or "deliver" ||
-                operation == "health" && body.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
+            bool deep = operation == "health" && body.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
+            bool extended = operation is "run" or "deliver" || deep;
             var idle = TimeSpan.FromMinutes(extended ? 35 : 5);
-            return await Exchange<T>(StartInfo("lecturedub_zh.studio"), packet, progress, cancellation,
+            var result = await Exchange<T>(StartInfo("lecturedub_zh.studio"), packet, progress, cancellation,
                 idle, TimeSpan.FromSeconds(15));
+            if (result is Health health && deep == (health.Verification == "quick"))
+                throw new EngineException("protocol", "资源检查范围与请求不符，请重试。");
+            return result;
         }, cancellation);
 
     internal static async Task<T> Exchange<T>(ProcessStartInfo info, string packet,

@@ -385,6 +385,7 @@ def health(verify):
     finally:
         gpu.close()
     missing, models = [], []
+    verification = "files" if verify else "quick"
     assets = [a for a in read(CODE / "assets.lock.json") if a["group"] in {"models", "fonts"}]
     for i, entry in enumerate(assets, 1):
         name = entry["path"]
@@ -433,6 +434,7 @@ def health(verify):
         problems = native_issues(ROOT, files, verify=verify)
         missing.extend(problems)
         if verify and trees and not problems:
+            verification = "tree"
             verified = {ROOT / name: value[1] for name, value in files.items()}
             for name, expected in trees.items():
                 if tree_hash(ROOT / name, verified) != expected:
@@ -456,6 +458,7 @@ def health(verify):
         free_mib=free,
         missing=missing,
         models=models,
+        verification=verification,
         offline=OFFLINE,
     )
 
@@ -549,11 +552,7 @@ def decode_request(raw):
         packet = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
         raise DubError("引擎请求不是有效的 UTF-8 JSON。", kind="protocol") from exc
-    require(
-        isinstance(packet, dict)
-        and type(packet.get("protocol")) is int
-        and packet["protocol"] == PROTOCOL
-    )
+    require(isinstance(packet, dict) and packet.get("protocol") == PROTOCOL)
     r = packet.get("request")
     require(isinstance(r, dict))
     op = r.get("op")

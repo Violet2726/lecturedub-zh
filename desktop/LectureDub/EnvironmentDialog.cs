@@ -22,7 +22,7 @@ internal sealed class EnvironmentDialog : Dialogs
     private bool cancelled;
     private CancellationTokenSource? verification;
     public string Storage { get; private set; }
-    public bool CheckedResources { get; private set; }
+    public bool InstallationAttempted { get; private set; }
     public Health? Verified { get; private set; }
 
     public EnvironmentDialog(Engine engine, Workspace workspace, Health? status, string storage, bool available)
@@ -31,7 +31,7 @@ internal sealed class EnvironmentDialog : Dialogs
         this.engine = engine;
         this.workspace = workspace;
         Storage = storage;
-        summary = Text("", "Text", 14, true);
+        summary = Text("", "Sub", 13);
         message = Text("", "Sub", 15, true);
         message.MaxHeight = 72;
         System.Windows.Automation.AutomationProperties.SetLiveSetting(message, System.Windows.Automation.AutomationLiveSetting.Polite);
@@ -64,7 +64,9 @@ internal sealed class EnvironmentDialog : Dialogs
         ShowHealth(status);
         if (!available) message.Text = "正在生成，任务结束后可校验或修复引擎。";
         Section("引擎资源");
-        Add("离线导入时，选择包含 models、windows、wheelhouse 和 .tools 的文件夹。", "Sub", 13);
+        Add(status is { Missing.Length: 0 }
+            ? "完整校验会读取本机文件。若校验未通过，可重新导入离线资源。"
+            : "请选择含 models、windows、wheelhouse 和 .tools 的离线资源目录。", "Sub", 13);
         string location = workspace.Runtime;
         string free = "";
         try
@@ -83,10 +85,10 @@ internal sealed class EnvironmentDialog : Dialogs
             Add("首次安装建议预留 30 GB。仅点击联网准备并确认后才会下载。", "Muted", 12);
         var offline = ActionButton("导入离线资源", status is { Missing.Length: 0 } ? null : "Primary");
         var online = ActionButton("联网准备");
-        var verify = ActionButton("完整校验");
+        var verify = ActionButton("完整校验", status is { Missing.Length: 0 } ? "Primary" : null);
         tools.Children.Add(offline);
-        tools.Children.Add(online);
         tools.Children.Add(verify);
+        tools.Children.Add(online);
         Body.Children.Add(tools);
         tools.IsEnabled = available;
         Section("任务存储");
@@ -155,9 +157,13 @@ internal sealed class EnvironmentDialog : Dialogs
         if (health.FreeMib is long free) gpu += $"    ·    空闲 {free:N0} MiB";
         summary.Text = $"LectureDub {health.Version}    ·    {gpu}";
         bool ready = health.Missing.Length == 0;
-        message.Foreground = (Brush)FindResource(ready ? "Success" : "Amber");
-        message.Text = ready ? "模型与运行库已就绪    ·    可离线生成" :
-            $"还需准备 {health.Missing.Length} 项资源";
+        message.Foreground = (Brush)FindResource(!ready ? "Amber" : health.Verification == "quick" ? "Text" : "Success");
+        message.Text = !ready ? $"有 {health.Missing.Length} 项资源缺失或需要修复" : health.Verification switch
+        {
+            "tree" => "完整校验通过    ·    模型、字体和运行库目录均已核对",
+            "files" => "已核对模型、字体和原生组件    ·    未登记完整目录摘要",
+            _ => "本地资源已检测到    ·    快速检查"
+        };
         missing.Text = string.Join(Environment.NewLine, health.Missing);
     }
 
@@ -165,8 +171,13 @@ internal sealed class EnvironmentDialog : Dialogs
     {
         if (processing) return;
         processing = true;
-        CheckedResources = true;
-        Verified = null;
+        // Cancelling a repeat check does not overturn the last completed
+        // assessment. Starting an installation can change the files themselves.
+        if (source != null)
+        {
+            InstallationAttempted = true;
+            Verified = null;
+        }
         cancelled = false;
         stop.IsEnabled = true;
         showMissing.IsEnabled = false;
@@ -249,7 +260,6 @@ internal sealed class EnvironmentDialog : Dialogs
             var result = await engine.Request<Health>(new { op = "health", verify = true }, updates, cancel.Token);
             Verified = result;
             ShowHealth(result);
-            if (result.Missing.Length == 0) message.Text = "已核对模型和关键运行库，资源完整。";
         }
         catch (Exception ex) when (cancelled && ex is EngineException or IOException)
         {

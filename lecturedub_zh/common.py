@@ -18,6 +18,8 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from . import __version__
+
 CODE = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("LECTUREDUB_ZH_HOME", CODE)).resolve()
 MODELS = ROOT / "models"
@@ -851,7 +853,9 @@ def samples(audio, start, end):
     return audio.read(end - start, dtype="float32")
 
 
-PROTOCOL = 1
+# Desktop and engine ship as one unit. A partially applied upgrade must
+# fail before dispatch, even when a new request resembles the old format.
+PROTOCOL = __version__
 
 
 def notify(event, **data):

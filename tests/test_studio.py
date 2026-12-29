@@ -477,6 +477,8 @@ class Protocol(unittest.TestCase):
             b"[1,2]\n",
             b"{broken\n",
             b"\xff\n",
+            b'{"protocol":"0.0.0","request":{"op":"health"}}\n',
+            b'{"protocol":1,"request":{"op":"health"}}\n',
             b'{"protocol":false,"request":{"op":"health"}}\n',
             b'{"protocol":2,"request":{"op":"health"}}\n',
         ):
@@ -508,18 +510,23 @@ class Protocol(unittest.TestCase):
             dict(op="other"),
             dict(op=[]),
         ):
-            raw = json.dumps(dict(protocol=1, request=command)).encode() + b"\n"
+            raw = json.dumps(dict(protocol=studio.PROTOCOL, request=command)).encode() + b"\n"
             with self.subTest(command=command), self.assertRaises(DubError) as blocked:
                 studio.decode_request(raw)
             self.assertEqual(blocked.exception.kind, "protocol")
-        raw = b'{"protocol":1,"request":{"op":"health","verify":false}}\n'
+        raw = (
+            json.dumps(
+                dict(protocol=studio.PROTOCOL, request=dict(op="health", verify=False))
+            ).encode()
+            + b"\n"
+        )
         self.assertEqual(studio.decode_request(raw), dict(op="health", verify=False))
         with patch.object(studio, "REQUEST_LIMIT", len(raw) - 1), self.assertRaises(DubError):
             studio.decode_request(raw)
 
     def test_explicit_audio_selection_reaches_the_controller(self):
         request = dict(op="run", input="lecture.mp4", output="job", options=dict(audio_track=2))
-        raw = json.dumps(dict(protocol=1, request=request)).encode() + b"\n"
+        raw = json.dumps(dict(protocol=studio.PROTOCOL, request=request)).encode() + b"\n"
         with (
             patch.object(studio.cli, "execute", return_value="run") as execute,
             patch.object(studio, "dispatch", return_value={"edition": "run", "stage": "mux"}),
@@ -541,5 +548,7 @@ class Protocol(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         data = json.loads(result.stdout)
-        self.assertEqual((data["event"], data["kind"], data["protocol"]), ("error", "protocol", 1))
+        self.assertEqual(
+            (data["event"], data["kind"], data["protocol"]), ("error", "protocol", studio.PROTOCOL)
+        )
         self.assertNotIn(b"Traceback", result.stderr)

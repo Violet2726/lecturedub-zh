@@ -158,19 +158,22 @@ public partial class MainWindow : Window
             health = verified ?? await engine.Request<Health>(new { op = "health" });
             if (closing) return;
             EngineIndicator.Fill = BrushAt(Ready ? "Success" : "Amber");
-            EngineLabel.Text = Ready ? "本地引擎就绪" : "需要准备资源";
+            EngineLabel.Text = Ready ? "本地资源就绪" : "需要准备资源";
+            EngineButton.ToolTip = Ready && health.Verification == "quick"
+                ? "本地资源快速检查通过。点击可完整校验文件或调整存储位置。"
+                : "本地引擎、离线资源与任务存储";
             DeviceLabel.Text = health.Device.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
             DeviceLabel.ToolTip = health.Device;
-            WelcomeTitle.Text = Ready ? "新建配音任务" : "准备本地配音引擎";
+            WelcomeTitle.Text = Ready ? "导入英文课程" : "准备本地配音引擎";
             ImportKey.Visibility = ShowIf(Ready);
-            WelcomeInfo.Text = Ready ? "拖入英文视频，生成普通话配音和双语字幕。\n可以一次处理多节课程。" :
-                "首次使用可导入离线资源，也可以联网准备。\n完成后即可在本机翻译视频和生成配音。";
+            WelcomeInfo.Text = Ready ? "拖入一个或多个本地视频。可先校对双语稿，\n也可以直接生成普通话配音视频。" :
+                "导入已有的离线资源包，或选择联网准备。\n已有任务可以直接打开校对。";
             WelcomeAction.Text = Ready ? "选择视频" : "准备引擎";
             WelcomeIcon.Content = FindResource(Ready ? "Icon.Plus" : "Icon.Settings");
             WelcomeButton.ToolTip = Ready ? "选择一个或多个视频   Ctrl+O" : "配置本机模型与推理环境";
             WelcomeFoot.Text = Ready ? "支持 MP4、MKV、MOV、WebM 等格式" : "首次安装建议预留 30 GB 可用空间";
             if (active == null || verified != null || !Ready)
-                Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "缺少资源，请打开引擎设置。";
+                Status.Text = Ready ? (verified != null ? "本地资源校验通过" : "本地离线处理") : "请在引擎设置中准备或修复本地资源。";
         }
         catch
         {
