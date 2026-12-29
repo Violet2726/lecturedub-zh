@@ -13,7 +13,7 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
     public bool Flagged => Original.Notes.Length != 0;
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
-    public string Description => $"第{Index}句，{TimeRange}，{Badge}。{English} {Chinese}";
+    public string Description => $"第{Index}句，{TimeRange}{(Badge.Length > 0 ? "，" + Badge : "")}。{English} {Chinese}";
     public string? Query { get; private set; }
     public bool SearchHit => Query != null;
     public void SetHit(string? value)

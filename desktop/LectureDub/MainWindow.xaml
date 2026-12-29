@@ -165,6 +165,12 @@
                             Visibility="Collapsed" Click="ClearProjectQuery" FontSize="13" HorizontalAlignment="Right" Margin="0,0,3,0" ToolTip="清空任务搜索   Esc"/>
                     </Grid>
                     <ListBox x:Name="Projects" Grid.Row="3" SelectionChanged="ProjectSelected" AutomationProperties.Name="本地任务">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+                                <Setter Property="AutomationProperties.ItemStatus" Value="{Binding Status}"/>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid Margin="8,11" ToolTip="{Binding Input}">
@@ -201,7 +207,7 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                     <TextBlock Grid.Row="3" x:Name="NoProjects" Text="拖入素材，或打开已有任务" Style="{StaticResource Small}" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,18"/>
-                    <Button Grid.Row="4" x:Name="OpenJobFolder" Click="Reveal" Style="{StaticResource Flat}" Height="36" ToolTip="打开当前任务的文件夹">
+                    <Button Grid.Row="4" x:Name="OpenJobFolder" AutomationProperties.Name="打开当前任务文件夹" Click="Reveal" Style="{StaticResource Flat}" Height="36" ToolTip="打开当前任务的文件夹">
                         <StackPanel Orientation="Horizontal">
                             <ContentControl Content="{StaticResource Icon.Folder}" Style="{StaticResource Glyph}" Margin="0,0,8,0" FontSize="15"/>
                             <TextBlock Text="打开任务文件夹"/>
@@ -312,7 +318,7 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                                             <Button x:Name="LoopButton" Style="{StaticResource Transport}" Click="Loop" Content="{StaticResource Icon.Repeat}" ToolTip="循环当前句   L"/>
-                                            <Button x:Name="RateButton" Style="{StaticResource Quiet}" Foreground="{StaticResource PlayerText}" Width="42" Padding="1,0" Content="1.0×" FontSize="13" ToolTip="切换预览速度" Click="Rate"/>
+                                            <Button x:Name="RateButton" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}, StringFormat='预览速度 {0}'}" Style="{StaticResource Quiet}" Foreground="{StaticResource PlayerText}" Width="42" Padding="1,0" Content="1.0×" FontSize="13" ToolTip="切换预览速度" Click="Rate"/>
                                             <Button x:Name="MuteButton" Content="{StaticResource Icon.Mute}" Click="Mute" Style="{StaticResource Transport}" ToolTip="恢复音量" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
                                             <Slider x:Name="Sound" Width="60" Foreground="{StaticResource PlayerSub}" Background="{StaticResource PlayerTrack}" Minimum="0" Maximum="100" AutomationProperties.Name="预览音量" ValueChanged="VolumeChanged" IsSnapToTickEnabled="True"
                                                 ToolTip="音量 0%" VerticalAlignment="Center" IsMoveToPointEnabled="True" Margin="0,0,7,0"/>
@@ -328,14 +334,14 @@
                             <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition/></Grid.RowDefinitions>
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Click="FocusCue" Style="{StaticResource Flat}" FontSize="13" ToolTip="聚焦当前句并显示相邻语音   Z">
+                                    <Button Click="FocusCue" AutomationProperties.Name="聚焦本句" AutomationProperties.AcceleratorKey="Z" Style="{StaticResource Flat}" FontSize="13" ToolTip="聚焦当前句并显示相邻语音   Z">
                                         <StackPanel Orientation="Horizontal">
                                             <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Focus}" FontSize="16"/>
                                             <TextBlock x:Name="FocusCueLabel" Text="聚焦本句" Margin="6,0,0,0"/>
                                         </StackPanel>
                                     </Button>
                                     <Button Click="ZoomOut" Style="{StaticResource IconButton}" FontSize="16" ToolTip="缩小时间轴" Content="{StaticResource Icon.ZoomOut}"/>
-                                    <Button x:Name="FitButton" Click="Fit" Style="{StaticResource Flat}" Padding="0" Width="64" ToolTip="当前可见时长，点击查看全片" FontSize="12" Content="全片"/>
+                                    <Button x:Name="FitButton" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}, StringFormat='当前时长 {0}，显示全片'}" Click="Fit" Style="{StaticResource Flat}" Padding="0" Width="64" ToolTip="当前可见时长，点击查看全片" FontSize="12" Content="全片"/>
                                     <Button Click="ZoomIn" Style="{StaticResource IconButton}" FontSize="16" ToolTip="放大时间轴" Content="{StaticResource Icon.ZoomIn}"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
@@ -498,7 +504,7 @@
                                 </Grid.RowDefinitions>
                                 <StackPanel x:Name="EditTabs" HorizontalAlignment="Left" Orientation="Horizontal">
                                     <TextBlock x:Name="EditNumber" FontFamily="{StaticResource Mono}" FontSize="13" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <RadioButton x:Name="TextTab" GroupName="editor" Style="{StaticResource Tab}" IsChecked="True" Checked="EditTabChanged" ToolTip="编辑译文   F2">
+                                    <RadioButton x:Name="TextTab" AutomationProperties.Name="译文" GroupName="editor" Style="{StaticResource Tab}" IsChecked="True" Checked="EditTabChanged" ToolTip="编辑译文   F2">
                                         <StackPanel Orientation="Horizontal">
                                             <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Edit}" Margin="0,0,5,0" FontSize="14"/>
                                             <TextBlock Text="译文" VerticalAlignment="Center"/>
@@ -517,7 +523,7 @@
                                 </StackPanel>
                                 <Grid x:Name="TextPanel" Grid.Row="2" Margin="0,10,0,0">
                                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-                                    <Button x:Name="EvidenceBox" Visibility="Collapsed" Style="{StaticResource Quiet}" Background="{DynamicResource Caution}"
+                                    <Button x:Name="EvidenceBox" AutomationProperties.Name="{Binding Text, ElementName=EvidenceSummary}" Visibility="Collapsed" Style="{StaticResource Quiet}" Background="{DynamicResource Caution}"
                                         HorizontalContentAlignment="Stretch" Padding="9,4" Foreground="{DynamicResource Amber}" MinHeight="24" Margin="0,0,0,5"
                                         ToolTip="查看本句需要复核的依据" Click="ShowEvidence">
                                         <DockPanel>
@@ -624,7 +630,7 @@
                         <TextBlock x:Name="WelcomeInfo" Margin="0,13,0,26" Foreground="{DynamicResource Sub}" MaxWidth="400" HorizontalAlignment="Left"
                             FontSize="15" TextWrapping="Wrap" LineHeight="25" Text="正在检查运行环境和上次打开的任务…"/>
                         <StackPanel Orientation="Horizontal">
-                            <Button IsEnabled="False" x:Name="WelcomeButton" Style="{StaticResource Primary}" Click="WelcomeClick"
+                            <Button IsEnabled="False" x:Name="WelcomeButton" AutomationProperties.Name="{Binding Text, ElementName=WelcomeAction}" Style="{StaticResource Primary}" Click="WelcomeClick"
                                 Height="42" MinWidth="152" FontSize="14" Padding="16,0">
                                 <StackPanel Orientation="Horizontal">
                                     <ContentControl x:Name="WelcomeIcon" Content="{StaticResource Icon.Plus}" Style="{StaticResource Glyph}" FontSize="18"/>
@@ -632,7 +638,7 @@
                                     <TextBlock x:Name="ImportKey" Text="Ctrl+O" VerticalAlignment="Center" Margin="13,0,0,0" FontSize="12" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="WelcomeOpen" Click="Attach" Height="42" Margin="12,0,0,0" FontSize="14" ToolTip="选择包含 job.json 的已有工作目录">
+                            <Button x:Name="WelcomeOpen" AutomationProperties.Name="打开已有任务" Click="Attach" Height="42" Margin="12,0,0,0" FontSize="14" ToolTip="选择包含 job.json 的已有工作目录">
                                 <StackPanel Orientation="Horizontal">
                                     <ContentControl Content="{StaticResource Icon.Folder}" Style="{StaticResource Glyph}" Margin="0,0,8,0"/>
                                     <TextBlock Text="打开已有任务"/>
@@ -675,7 +681,7 @@
         </Border>
         <Border Grid.Row="3" Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="10,0">
             <DockPanel>
-                <Button x:Name="EngineButton" Click="EnvironmentMenu" Style="{StaticResource Quiet}" ToolTip="本地引擎、离线资源与任务存储">
+                <Button x:Name="EngineButton" AutomationProperties.Name="{Binding Text, ElementName=EngineLabel}" Click="EnvironmentMenu" Style="{StaticResource Quiet}" ToolTip="本地引擎、离线资源与任务存储">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="EngineIndicator" Width="7" Height="7" Fill="{DynamicResource Muted}" Margin="0,1,8,0"/>
                         <TextBlock x:Name="EngineLabel" Text="检查引擎" FontSize="12.5" VerticalAlignment="Center"/>
@@ -689,13 +695,13 @@
                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowMenu" Content="Aa" FontSize="15"
                     ContextMenu="{Binding ContextMenu, ElementName=ReviewSizeButton}" ToolTip="{Binding ToolTip, ElementName=ReviewSizeButton}"
                     AutomationProperties.Name="界面字体与校对字号" Visibility="{Binding Visibility, ElementName=Welcome}"/>
-                <Button x:Name="WaveToggle" Visibility="Collapsed" Style="{StaticResource Quiet}" Click="ToggleWave" DockPanel.Dock="Right" ToolTipService.ShowOnDisabled="True" Margin="4,0,6,0">
+                <Button x:Name="WaveToggle" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" Visibility="Collapsed" Style="{StaticResource Quiet}" Click="ToggleWave" DockPanel.Dock="Right" ToolTipService.ShowOnDisabled="True" Margin="4,0,6,0">
                     <StackPanel Orientation="Horizontal">
                         <ContentControl Content="{StaticResource Icon.Wave}" Style="{StaticResource Glyph}" FontSize="15"/>
                         <TextBlock Text="时间轴" Margin="6,0,0,0"/>
                     </StackPanel>
                 </Button>
-                <Button x:Name="DetailsButton" Click="ShowDetails" DockPanel.Dock="Right" Style="{StaticResource Quiet}" ToolTip="查看任务详情和各阶段用时" Visibility="Collapsed">
+                <Button x:Name="DetailsButton" AutomationProperties.Name="任务详情与耗时" Click="ShowDetails" DockPanel.Dock="Right" Style="{StaticResource Quiet}" ToolTip="查看任务详情和各阶段用时" Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="MediaDetails" Style="{StaticResource Small}" Margin="0,0,14,0" MaxWidth="240" TextTrimming="CharacterEllipsis"/>
                         <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.Info}" FontSize="15"/>

@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -29,6 +32,32 @@ internal sealed class Timeline : FrameworkElement
         Focusable = true;
         Cursor = Cursors.Hand;
         IsKeyboardFocusedChanged += (_, _) => PaintCursor();
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new TimelinePeer(this);
+
+    // The screen reader follows the same absolute millisecond clock as the seek bar.
+    private sealed class TimelinePeer(Timeline owner) : FrameworkElementAutomationPeer(owner), IRangeValueProvider
+    {
+        protected override string GetClassNameCore() => nameof(Timeline);
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
+        public override object? GetPattern(PatternInterface pattern) =>
+            pattern == PatternInterface.RangeValue ? this : base.GetPattern(pattern);
+
+        public bool IsReadOnly => owner.length == 0;
+        public double Minimum => 0;
+        public double Maximum => owner.length;
+        public double Value => owner.position;
+        public double SmallChange => 100;
+        public double LargeChange => 1000;
+        public void SetValue(double value)
+        {
+            if (!IsEnabled()) throw new ElementNotEnabledException();
+            if (IsReadOnly) throw new InvalidOperationException();
+            if (!double.IsFinite(value) || value < Minimum || value > Maximum)
+                throw new ArgumentOutOfRangeException(nameof(value));
+            owner.Seek?.Invoke((int)Math.Round(value));
+        }
     }
 
     protected override int VisualChildrenCount => 1;
@@ -101,7 +130,10 @@ internal sealed class Timeline : FrameworkElement
 
     public void Move(int ms)
     {
+        int previous = position;
         position = Math.Clamp(ms, 0, length);
+        if (position != previous && UIElementAutomationPeer.FromElement(this) is TimelinePeer peer)
+            peer.RaisePropertyChangedEvent(RangeValuePatternIdentifiers.ValueProperty, (double)previous, (double)position);
         if (position < left || position > left + visible)
             Window(visible, position - visible * .28);
         else PaintCursor();
@@ -231,7 +263,7 @@ internal sealed class Timeline : FrameworkElement
     {
         if (e.Key is Key.Left or Key.Right)
         {
-            Seek?.Invoke(Math.Clamp(position + (e.Key == Key.Left ? -1 : 1) *
+            Seek?.Invoke((int)Math.Clamp((long)position + (e.Key == Key.Left ? -1 : 1) *
                 (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 1000 : 100), 0, length));
             e.Handled = true;
         }

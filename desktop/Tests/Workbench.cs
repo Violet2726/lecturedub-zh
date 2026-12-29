@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation.Peers;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Input;
@@ -168,6 +169,21 @@ static partial class Program
             win.SnapsToDevicePixels && win.Chinese.FontWeight == FontWeights.Normal &&
             TextBlock.GetLineHeight(win.Chinese) == SentenceView.Leading(win.Chinese.FontSize),
             "static aligned text and consistent editor leading");
+        var unnamed = Controls<Control>(win).Where(c => c.IsVisible && c.IsEnabled &&
+            c is Button or RadioButton or CheckBox or Slider or TextBox &&
+            string.IsNullOrWhiteSpace(UIElementAutomationPeer.CreatePeerForElement(c)?.GetName()))
+            .Select(c => c.Name + " " + c.ToolTip).ToArray();
+        Require(unnamed.Length == 0, "accessible names for visible actions: " + string.Join(", ", unnamed));
+        Require(UIElementAutomationPeer.CreatePeerForElement(win.Track) is { } cursor &&
+            !string.IsNullOrWhiteSpace(cursor.GetName()) && cursor.GetPattern(PatternInterface.RangeValue) != null,
+            "timeline exposes an accessible position");
+        var range = (System.Windows.Automation.Provider.IRangeValueProvider)
+            UIElementAutomationPeer.CreatePeerForElement(win.Track)!.GetPattern(PatternInterface.RangeValue)!;
+        double savedPosition = range.Value;
+        range.SetValue(350);
+        Require(range.Maximum == media.Duration && range.SmallChange == 100 && win.SeekBar.Value == 350,
+            "accessible seek and preview use the same clock");
+        range.SetValue(savedPosition);
         Record("lines", total);
         Record("duration_ms", media.Duration);
         Record("working_set_mib", Environment.WorkingSet / 1048576);

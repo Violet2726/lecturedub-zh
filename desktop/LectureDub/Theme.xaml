@@ -336,7 +336,7 @@
                 <ControlTemplate TargetType="ScrollBar">
                     <Grid Background="Transparent" Margin="2,0">
                         <Track x:Name="PART_Track" IsDirectionReversed="True">
-                            <Track.DecreaseRepeatButton><RepeatButton Opacity="0" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
+                            <Track.DecreaseRepeatButton><RepeatButton Focusable="False" Opacity="0" Command="ScrollBar.PageUpCommand"/></Track.DecreaseRepeatButton>
                             <Track.Thumb>
                                 <Thumb MinHeight="18">
                                     <Thumb.Template><ControlTemplate TargetType="Thumb">
@@ -352,7 +352,7 @@
                                     </ControlTemplate></Thumb.Template>
                                 </Thumb>
                             </Track.Thumb>
-                            <Track.IncreaseRepeatButton><RepeatButton Opacity="0" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
+                            <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Opacity="0" Command="ScrollBar.PageDownCommand"/></Track.IncreaseRepeatButton>
                         </Track>
                     </Grid>
                 </ControlTemplate>
@@ -482,7 +482,7 @@
                     <Border x:Name="Outline" BorderThickness="1" CornerRadius="4" Padding="3,0" Background="Transparent">
                         <Track x:Name="PART_Track">
                             <Track.DecreaseRepeatButton>
-                                <RepeatButton Command="Slider.DecreaseLarge" Foreground="{TemplateBinding Foreground}">
+                                <RepeatButton Focusable="False" Command="Slider.DecreaseLarge" Foreground="{TemplateBinding Foreground}">
                                     <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
                                         <Border CornerRadius="2" Height="4" Background="{TemplateBinding Foreground}"/>
                                     </ControlTemplate></RepeatButton.Template>
@@ -496,7 +496,7 @@
                                 </Thumb>
                             </Track.Thumb>
                             <Track.IncreaseRepeatButton>
-                                <RepeatButton Command="Slider.IncreaseLarge" Background="{TemplateBinding Background}">
+                                <RepeatButton Focusable="False" Command="Slider.IncreaseLarge" Background="{TemplateBinding Background}">
                                     <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
                                         <Border CornerRadius="2" Height="4" Background="{TemplateBinding Background}"/>
                                     </ControlTemplate></RepeatButton.Template>

@@ -78,7 +78,15 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(doc.Warning)) Warn(doc.Warning);
             }
             int position = active?.Position ?? 0;
-            int i = ReviewRow.At(rows, position);
+            // A draft may contain unfinished text or overlapping but ordered cues.
+            // Keep it editable. Resolve ambiguity before using the playback clock.
+            int? unfinished = draft != null && doc != null ? ReviewRow.Invalid(rows, doc.Media.Duration) : null;
+            if (unfinished is int issue)
+            {
+                position = rows[issue].Value.Start;
+                Warn($"已恢复草稿。第 {issue + 1} 句的文字或时间需要修正，保存后才能更新成片。");
+            }
+            int i = unfinished ?? ReviewRow.At(rows, position);
             if (i < 0) i = rows.FindIndex(r => r.Value.Start >= position);
             // A save may remove the selected sentence from a review filter. Subsequent
             // actions (mark, edit reading, edit source) must still target that sentence.

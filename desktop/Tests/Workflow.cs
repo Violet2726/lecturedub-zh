@@ -431,6 +431,18 @@ static partial class Program
         // Only the transient catalog and drafts change. Leave the media itself untouched.
         var catalogEntry = (Project)win.Projects.SelectedItem;
         string badDraft = Path.Combine(store.Root, "Drafts", catalogEntry.Id + ".json");
+        // Recover unfinished work without applying overlapping edits to the saved edition.
+        var unfinished = original.Lines.Select(l => new Cue(l.Start, l.End, l.Chinese)).ToArray();
+        unfinished[0] = unfinished[0] with { End = unfinished[1].Start + 1, Text = "第一句仍待修订" };
+        store.StoreDraft(catalogEntry, new Draft(original.Revision, unfinished));
+        win.SeekBar.Value = original.Lines[^1].Start;
+        win.ReopenTask.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Wait(() => win.Projects.IsEnabled && win.SaveButton.IsEnabled, "unfinished draft reopened");
+        Require(win.Banner.IsVisible && win.Warning.Text.Contains("第 1 句") && win.Lines.SelectedIndex == 0 &&
+            win.Chinese.Text == unfinished[0].Text && !win.ExportButton.IsEnabled && !win.PlayDub.IsEnabled &&
+            store.GetDraft(catalogEntry)!.Cues.SequenceEqual(unfinished), "restore and locate the first unfinished draft edit");
+        Click(win.UndoLine);
+        await Wait(() => win.ExportButton.IsEnabled && !File.Exists(badDraft), "unfinished edit can be corrected");
         const string draftContent = "{\"cues\":null}";
         Directory.CreateDirectory(Path.GetDirectoryName(badDraft)!);
         File.WriteAllText(badDraft, draftContent);
