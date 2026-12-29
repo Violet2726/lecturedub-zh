@@ -31,7 +31,7 @@ from .common import (
 )
 from .captions import compose, prepare_files
 from .subtitles import Cue, read_srt
-from .synthesize import metadata, wav
+from .synthesize import metadata, recording, wav
 from .review import annotate
 
 FIT = "speech-wsola-48-pause-v2"
@@ -222,7 +222,7 @@ def _line(job, item, next_start):
     checksum = prev.pop("digest", None)
     if prev.get("key") == key and checksum == digest(prev) and valid(out, prev.get("audio")):
         return out, prev, False
-    raw, rate = sf.read(wav(job, item), dtype="float32")
+    raw, rate = sf.read(recording(wav(job, item), meta["audio"]), dtype="float32")
     if rate != SR or raw.ndim != 1:
         raise DubError("配音音频格式不匹配。")
     samples = round(budget * SR / 1000)
@@ -262,7 +262,7 @@ def _timeline(job, lines):
         writer.setparams((1, 2, SR, total, "NONE", "not compressed"))
         for start, path, expected in lines:
             silence(writer, start * (SR // 1000) - writer.tell())
-            with wave.open(str(checked_audio(path, expected)), "rb") as clip:
+            with wave.open(recording(path, expected), "rb") as clip:
                 writer.writeframesraw(clip.readframes(clip.getnframes()))
         silence(writer, total - writer.tell())
     return record(dest)

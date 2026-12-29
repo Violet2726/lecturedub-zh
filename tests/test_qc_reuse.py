@@ -44,7 +44,9 @@ class AutoAssessmentReuse(unittest.TestCase):
             with (
                 patch.object(quality, "metadata", side_effect=metadata),
                 patch.object(quality.speech, "model", return_value=object()),
-                patch.object(quality, "_wave", side_effect=lambda p: np.array([int(p.stem)])),
+                patch.object(
+                    quality, "_wave", side_effect=lambda take: np.array([int(take[0].stem)])
+                ),
                 patch.object(quality, "transcribe", side_effect=listen) as heard,
                 patch.object(quality, "progress"),
                 patch.object(quality.speech, "device", return_value="cpu") as backend,
@@ -142,6 +144,54 @@ class StableVoice(unittest.TestCase):
                     with self.subTest(fields=damaged.keys()):
                         write(first, damaged)
                         self.assertEqual(_run(job, rows)["generated_lines"], [1])
+
+    def test_pending_recording_replaced_during_model_load_cannot_seed_a_wrong_cache(self):
+        import numpy as np
+        import soundfile as sf
+        from lecturedub_zh.common import DubError, SR, record, write
+        from lecturedub_zh.synthesize import wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=2500)))
+            job.cache_dir("tts")
+            item = dict(key="first", spoken="第一句", index=1, take=0, start=0, end=1200)
+            path = wav(job, item)
+
+            def tone(hz):
+                sf.write(path, 0.15 * np.sin(np.arange(SR) * 2 * np.pi * hz / SR), SR)
+
+            tone(210)
+            good = path.read_bytes()
+            write(
+                path.with_suffix(".json"),
+                dict(
+                    key="first", spoken="第一句", take=0, ms=1000, limit=False, audio=record(path)
+                ),
+            )
+
+            def load_model():
+                tone(370)
+                self.assertEqual(len(good), path.stat().st_size)
+                return object()
+
+            with (
+                patch.object(quality.speech, "model", side_effect=load_model),
+                patch.object(quality, "transcribe", return_value="其他内容") as hear,
+                self.assertRaises(DubError) as failure,
+            ):
+                quality._assess(job, [item])
+            self.assertEqual(failure.exception.kind, "cache")
+            hear.assert_not_called()
+            self.assertEqual(list(job.cache_dir("listen").iterdir()), [])
+            path.write_bytes(good)
+            with (
+                patch.object(quality.speech, "model", return_value=object()),
+                patch.object(quality, "transcribe", return_value="第一句") as listen,
+            ):
+                self.assertEqual(quality._assess(job, [item]), 1)
+                self.assertEqual(quality._assess(job, [item]), 0)
+                listen.assert_called_once()
+                self.assertEqual(item["qc"]["transcript"], "第一句")
 
     def test_alignment_must_use_exactly_the_take_that_was_assessed(self):
         import numpy as np

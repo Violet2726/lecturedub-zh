@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import math
 import re
 import time
@@ -66,6 +68,18 @@ def wav(job, item):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item["key"]):
         raise DubError("无效的配音缓存键，请重新运行。", kind="cache")
     return job.cache / "tts" / (item["key"] + ".wav")
+
+
+def recording(path, expected):
+    """Decode the exact verified bytes of one take, never a whole lecture."""
+    if valid(path, expected, full=False):
+        with path.open("rb") as stream:
+            data = stream.read(expected["bytes"] + 1)
+        if len(data) == expected["bytes"] and hashlib.sha256(data).hexdigest() == expected.get(
+            "sha256"
+        ):
+            return io.BytesIO(data)
+    raise DubError(f"录音 {path.name} 在读取前已改变，请重新生成。", kind="cache")
 
 
 def metadata(job, item):

@@ -11,7 +11,7 @@ from .notation import number
 
 from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, read, write
 from . import speech_backend as speech
-from .synthesize import metadata, wav
+from .synthesize import metadata, recording, wav
 
 VERSION = "whisper-v2-17a1b1d4-zh-6"
 PROMPT = "以下是简体中文讲解。"
@@ -126,11 +126,11 @@ def transcribe(recognizer, audio):
     return "".join(chunk.text for chunk in chunks).strip()
 
 
-def _wave(path):
+def _wave(take):
     import soundfile as sf
     from scipy.signal import resample_poly
 
-    x, sr = sf.read(path, dtype="float32")
+    x, sr = sf.read(recording(*take), dtype="float32")
     return resample_poly(x, 16000, sr).astype("float32")
 
 
@@ -218,7 +218,7 @@ def _short_transcripts(recognizer, waves):
 
 
 def _listen_batch(recognizer, batch, stats, *, allow_short=True):
-    waves = [_wave(path) for path, _ in batch]
+    waves = [_wave(take) for take, _ in batch]
     candidates = [None] * len(batch)
     # Very short cues and symbolic readings are sensitive to the padding length
     # (e.g. Whisper can write spoken negation as the sign of an exponent).
@@ -275,7 +275,9 @@ def _assess(job, rows, stats=None):
             other = "cpu" if device == "cuda" else "cuda"
             result = _saved(folder, digest(VERSION, info["audio"], item["spoken"], other))
         if result is None:
-            pending[key] = (wav(job, item), item["spoken"])
+            # Model loading or an earlier batch can leave minutes between
+            # cache lookup and decoding. Carry the expected bytes to the reader.
+            pending[key] = ((wav(job, item), info["audio"]), item["spoken"])
         else:
             results[key] = result
     if pending:
