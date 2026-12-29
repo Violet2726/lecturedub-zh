@@ -383,7 +383,7 @@ def run(request):
 
 def health(verify):
     from .gpu import Gpu
-    from .offline import OFFLINE, native_files, native_issues
+    from .offline import OFFLINE, native_files, native_issues, installed_trees, tree_hash
     from .voxcpm import LIBRARY
 
     gpu = Gpu()
@@ -423,16 +423,27 @@ def health(verify):
         receipt = read(ROOT / "installed.json", {})
         files = native_files()
         recorded = receipt.get("files")
+        trees = installed_trees(receipt)
         if (
             receipt.get("requirements") != sha(CODE / "requirements.lock")
             or receipt.get("resources") != sha(CODE / "assets.lock.json")
             or not isinstance(recorded, dict)
             or not recorded
             or any(name not in files or files[name][1] != value for name, value in recorded.items())
+            or "installation" in receipt
+            and recorded.keys() != files.keys()
+            or ("digest" in receipt or "trees" in receipt)
+            and not trees
             or (ROOT / "work/installing.json").exists()
         ):
             missing.append("运行库安装记录")
-        missing.extend(native_issues(ROOT, files, verify=verify))
+        problems = native_issues(ROOT, files, verify=verify)
+        missing.extend(problems)
+        if verify and trees and not problems:
+            verified = {ROOT / name: value[1] for name, value in files.items()}
+            for name, expected in trees.items():
+                if tree_hash(ROOT / name, verified) != expected:
+                    missing.append(f"运行库目录 {name}")
 
         for package in (
             "ctranslate2",

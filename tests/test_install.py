@@ -202,6 +202,116 @@ class RuntimeSwitch(unittest.TestCase):
         self.assertEqual(saved[0].read_bytes(), b"old model")
         self.assertFalse((self.home / "work/installing.json").exists())
 
+    def pending(self, committed=False):
+        from lecturedub_zh.common import read, write
+
+        journal = self.home / "work/installing.json"
+
+        def publish(path, *args, **kwargs):
+            if path.name == "installed.json" and not committed:
+                raise SystemExit
+            write(path, *args, **kwargs)
+
+        def crash(home):
+            if journal.exists():
+                raise SystemExit
+
+        with (
+            patch.object(self.installer, "write", publish),
+            patch.object(self.installer, "recover", crash),
+            self.assertRaises(SystemExit),
+        ):
+            self.installer.install(self.kit, self.home)
+        return journal.parent / read(journal)["installation"]
+
+    def assert_untouched(self):
+        def snapshot():
+            return {
+                p.relative_to(self.home): p.read_bytes()
+                for p in self.home.rglob("*")
+                if p.is_file()
+            }
+
+        before = snapshot()
+        with self.assertRaises(DubError):
+            self.installer.recover(self.home)
+        self.assertEqual(snapshot(), before)
+
+    def test_previous_package_damage_blocks_the_whole_restore(self):
+        stage = self.pending()
+        (stage / "previous/packages/old").write_bytes(b"!" * 11)
+        self.assert_untouched()
+
+    def test_previous_model_damage_cannot_replace_a_good_candidate(self):
+        stage = self.pending()
+        (stage / "previous" / self.model).write_bytes(b"!" * 9)
+        self.assert_untouched()
+
+    def test_changed_tree_cannot_be_archived_as_the_new_runtime(self):
+        self.pending(committed=True)
+        (self.home / ".tools/new").write_bytes(b"!" * 11)
+        self.assert_untouched()
+
+    def test_partial_receipt_is_neither_the_prior_nor_the_new_install(self):
+        from lecturedub_zh.common import read, write
+
+        self.pending(committed=True)
+        receipt = self.home / "installed.json"
+        write(receipt, dict(installation=read(receipt)["installation"]))
+        self.assert_untouched()
+
+    def test_late_conflict_keeps_even_the_first_restorable_model_in_place(self):
+        self.pending()
+        (self.home / "packages" / ".lecturedub").write_text("changed")
+        self.assert_untouched()
+
+    def test_unknown_private_files_are_not_lost_by_upgrading_a_managed_tree(self):
+        self.installer.install(self.kit, self.home)
+        private = self.home / "packages" / "notes"
+        private.write_text("personal file")
+        self.installer.install(self.kit, self.home)
+        self.assertEqual([p.read_text() for p in self.home.rglob("notes")], ["personal file"])
+
+    def test_corrupt_model_after_copy_is_not_approved_by_rehashing_it(self):
+        def change(stage):
+            (stage / self.model).write_bytes(b"!" * 9)
+            return {"lib": "checksum"}
+
+        with (
+            patch.object(self.installer, "check_tree", side_effect=change),
+            self.assertRaises(DubError),
+        ):
+            self.installer.install(self.kit, self.home)
+        self.assert_old()
+
+    def test_replacing_undeclared_files_in_previous_models_aborts_cleanup(self):
+        stage = self.pending(committed=True)
+        path = stage / "previous/models/demo/extra"
+        path.write_bytes(b"user data")
+        self.assert_untouched()
+
+    def test_interruption_after_partial_backup_retirement_can_resume(self):
+        from lecturedub_zh.common import read
+
+        self.pending(committed=True)
+        rename = Path.rename
+
+        def stop(source, target):
+            rename(source, target)
+            raise SystemExit
+
+        with patch.object(Path, "rename", stop), self.assertRaises(SystemExit):
+            self.installer.recover(self.home)
+        self.installer.recover(self.home)
+        self.installer.recover(self.home)
+        self.assertEqual((self.home / self.model).read_bytes(), b"new model")
+        self.assertTrue(read(self.home / "installed.json").get("installation"))
+        self.assertEqual(
+            [p.read_bytes() for p in (self.home / "work").glob("previous-models-*/demo/model.dat")],
+            [b"old model"],
+        )
+        self.assertFalse((self.home / "work/installing.json").exists())
+
     def test_bad_recovery_record_cannot_select_an_unknown_directory(self):
         from lecturedub_zh.common import write
 

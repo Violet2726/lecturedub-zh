@@ -108,6 +108,11 @@ internal sealed class EnvironmentDialog : Dialogs
                 cancelled = true;
                 try { installer.Kill(true); }
                 catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    cancelled = false;
+                    ShowError("无法停止下载。" + ex.Message);
+                }
             }
         };
         Accept.Click += (_, _) =>
@@ -192,8 +197,15 @@ internal sealed class EnvironmentDialog : Dialogs
                 string detail = "";
                 var errors = Engine.Drain(proc.StandardError);
                 stop.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
-                while (await proc.StandardOutput.ReadLineAsync() is { } line)
+                // A slow initial download has its own cancellation and transfer
+                // limits. Offline preparation must eventually release a stalled job.
+                using var idle = new CancellationTokenSource();
+                using var expire = idle.Token.Register(tree.Dispose);
+                var limit = TimeSpan.FromMinutes(30);
+                if (!online) idle.CancelAfter(limit);
+                await foreach (var output in Engine.Messages(proc.StandardOutput, idle.Token, 64 * 1024))
                 {
+                    string line = output.TrimEnd('\r');
                     if (line.Split(' ', 3) is ["核验资源", var step, _] &&
                         step.Split('/') is [var i, var n] && int.TryParse(i, out int current) &&
                         int.TryParse(n, out int total) && total > 0)
@@ -208,9 +220,11 @@ internal sealed class EnvironmentDialog : Dialogs
                         detail = line;
                         message.Text = line.Length < 150 ? line : line[..150] + "…";
                     }
+                    if (!stop.IsVisible) idle.CancelAfter(limit);
                 }
-                await proc.WaitForExitAsync();
-                var error = await errors;
+                await proc.WaitForExitAsync(idle.Token);
+                var error = await errors.WaitAsync(idle.Token);
+                idle.Token.ThrowIfCancellationRequested();
                 installer = null;
                 if (cancelled) { message.Text = "下载已停止，可稍后继续。"; return; }
                 if (proc.ExitCode != 0)
@@ -236,6 +250,14 @@ internal sealed class EnvironmentDialog : Dialogs
             Verified = result;
             ShowHealth(result);
             if (result.Missing.Length == 0) message.Text = "已核对模型和关键运行库，资源完整。";
+        }
+        catch (Exception ex) when (cancelled && ex is EngineException or IOException)
+        {
+            message.Text = "下载已停止，可稍后继续。";
+        }
+        catch (OperationCanceledException) when (installer != null)
+        {
+            message.Text = "资源准备长时间无进度，已停止。再次导入离线包可检查恢复记录。";
         }
         catch (OperationCanceledException) { message.Text = "已取消校验，未确认资源完整性。"; }
         catch (Exception ex) { ShowError(ex.Message); message.Text = "准备未完成。请检查磁盘空间和资源目录。"; }

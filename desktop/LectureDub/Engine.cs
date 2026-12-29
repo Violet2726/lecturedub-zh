@@ -120,8 +120,10 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             var packet = JsonSerializer.Serialize(new { protocol = Protocol, request = body });
             if (Encoding.UTF8.GetByteCount(packet) + 2 > 16 * 1024 * 1024)
                 throw new EngineException("protocol", "本次工作稿请求超过 16 MiB，未发送。");
-            var idle = body.GetProperty("op").GetString() is "run" or "deliver"
-                ? TimeSpan.FromMinutes(35) : TimeSpan.FromMinutes(5);
+            var operation = body.GetProperty("op").GetString();
+            bool extended = operation is "run" or "deliver" ||
+                operation == "health" && body.TryGetProperty("verify", out var verify) && verify.ValueKind == JsonValueKind.True;
+            var idle = TimeSpan.FromMinutes(extended ? 35 : 5);
             return await Exchange<T>(StartInfo("lecturedub_zh.studio"), packet, progress, cancellation,
                 idle, TimeSpan.FromSeconds(15));
         }, cancellation);
@@ -170,9 +172,8 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
     }
 
     internal static async IAsyncEnumerable<string> Messages(TextReader reader,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token, int limit = 32 * 1024 * 1024)
     {
-        const int limit = 32 * 1024 * 1024;
         var tail = new StringBuilder();
         char[] buffer = new char[8192];
         int n;

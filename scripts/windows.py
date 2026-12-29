@@ -15,8 +15,19 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.assets import ASSETS, fetch, ok
-from lecturedub_zh.common import CODE, DubError, atomic, digest, read, sha, write
-from lecturedub_zh.offline import exclusive, native_files, native_issues
+from lecturedub_zh.common import (
+    CODE,
+    DubError,
+    atomic,
+    digest,
+    read,
+    rollback_moves,
+    sha,
+    sync_directory,
+    write,
+    write_text,
+)
+from lecturedub_zh.offline import exclusive, native_files, native_issues, tree_hash, installed_trees
 
 
 def entries():
@@ -171,27 +182,64 @@ def _inside(home, name):
     return path
 
 
+TREES = ("packages", ".tools")
+
+
+def _checkpoint(home, token, before, changes, originals, keep, after):
+    state = dict(
+        installation=token,
+        before=before,
+        changes=changes,
+        originals=originals,
+        keep=keep,
+        after=after,
+    )
+    write(home / "work/installing.json", dict(state, digest=digest(state)), durable=True)
+
+
+def _check_backups(root, originals):
+    # A managed package tree has its own digest. Model backups instead
+    # share parent directories, which may not contain unregistered files.
+    def check(folder, prefix):
+        for item in folder.iterdir():
+            name = prefix + item.name
+            if name in originals:
+                continue
+            if (
+                not any(key.startswith(name + "/") for key in originals)
+                or not _inside(root, name).is_dir()
+            ):
+                raise DubError(f"安装目录中存在未登记的备份。{item}", kind="conflict")
+            check(item, name + "/")
+
+    if root.exists():
+        check(root, "")
+
+
 def recover(home):
-    """Recover after a process exit or a blocked rollback without losing the old tree."""
+    """Validate the entire tree switch before touching any candidate or backup."""
     journal = _inside(home, "work/installing.json")
     if not journal.exists():
         return
-    plan = read(journal, {})
-    token, changes = plan.get("installation"), plan.get("changes")
-    originals = plan.get("originals")
-    models = {a["path"]: a for a in entries() if a["group"] == "models"}
+    state = read(journal, {})
+    checksum = state.pop("digest", None)
+    token, changes, originals = (state.get(k) for k in ("installation", "changes", "originals"))
+    keep = state.get("keep")
+    allowed = set(TREES) | {a["path"] for a in entries() if a["group"] == "models"}
     if (
-        not isinstance(token, str)
+        checksum != digest(state)
+        or not isinstance(token, str)
         or not re.fullmatch(r"prepare-[a-f0-9]{32}", token)
-        or not isinstance(changes, list)
-        or any(
-            not isinstance(name, str) or name not in (*models, "packages", ".tools")
-            for name in changes
+        or not isinstance(changes, dict)
+        or not isinstance(originals, dict)
+        or changes.keys() - allowed
+        or originals.keys() - changes.keys()
+        or not isinstance(keep, list)
+        or any(name not in originals for name in keep)
+        or not all(
+            isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h)
+            for h in (*changes.values(), *originals.values())
         )
-        or len(set(changes)) != len(changes)
-        or not isinstance(originals, list)
-        or any(name not in changes for name in originals)
-        or plan.get("digest") != digest(token, changes, originals)
     ):
         raise DubError(
             "安装恢复记录无效。原有目录已保留，请检查 work/installing.json。", kind="cache"
@@ -201,39 +249,50 @@ def recover(home):
     if not marker.is_file() or marker.read_text(encoding="ascii") != token:
         raise DubError("安装暂存目录身份不明，已停止恢复。", kind="conflict")
     previous = _inside(stage, "previous")
-    if not changes and previous.exists():
-        raise DubError(f"安装记录缺失，已保留备份。{previous}", kind="cache")
-    if read(_inside(home, "installed.json"), {}).get("installation") != token:
-        for name in reversed(changes):
-            new, target, old = (_inside(root, name) for root in (stage, home, previous))
-            if old.exists() and name not in originals:
-                raise DubError(f"检测到未登记的备份，已保留。{old}", kind="conflict")
-            if name in originals and not (old.exists() or new.exists() and target.exists()):
-                raise DubError(f"安装备份缺失，已保留现有版本。{old}", kind="cache")
-            if not new.exists():
-                intact = (
-                    ok(target, models[name])
-                    if name in models
-                    else (
-                        _inside(target, ".lecturedub").is_file()
-                        and (target / ".lecturedub").read_text(encoding="ascii") == token
-                    )
-                )
-                if not intact:
-                    raise DubError(
-                        f"运行库已发生其他变化，原有文件保留在 {previous}", kind="conflict"
-                    )
-                target.rename(new)
-            if old.exists():
-                if target.exists():
-                    raise DubError(f"目标目录已被占用，保留备份 {old}", kind="conflict")
-                old.rename(target)
-    elif (previous / "models").exists():
-        # A replaced model may have been privately modified. Keep its original bytes.
-        saved = home / "work" / ("previous-models-" + token)
-        _inside(previous, "models").rename(saved)
-        print(f"保留被替换的模型文件 {saved}", flush=True)
+    _check_backups(previous, originals)
+    receipt = _inside(home, "installed.json")
+    current = read(receipt, {})
+    committed = current.get("installation") == token and state.get("after") == digest(current)
+    if not committed and tree_hash(receipt) != state["before"]:
+        raise DubError("安装回执与新旧版本均不符，已保留现场。", kind="cache")
+
+    moves = []
+    if changes:
+        print("正在核对安装目录、备份和提交记录…", flush=True)
+    for name, expected in reversed(changes.items()):
+        new, target, old = (_inside(root, name) for root in (stage, home, previous))
+        original = originals.get(name)
+        if not committed:
+            moves.extend(rollback_moves(target, new, old, expected, original, tree_hash))
+            continue
+        if new.exists() or tree_hash(target) != expected:
+            raise DubError(f"安装后文件已改变，保留新旧版本。{target}", kind="conflict")
+        if name in keep:
+            # Model originals and non-reproducible trees live outside the
+            # disposable stage. A crash can happen on either side of each move.
+            group, _, tail = name.partition("/")
+            kind = "models" if group == "models" else "runtime"
+            saved = _inside(home, f"work/previous-{kind}-{token}/" + (tail or name))
+            if saved.exists() and not old.exists() and tree_hash(saved) == original:
+                continue
+            if saved.exists():
+                raise DubError(f"备份目录已被占用，已停止清理。{saved}", kind="conflict")
+            moves.append((old, saved))
+        if tree_hash(old) != original:
+            raise DubError(f"原版本备份不完整，已停止清理。{old}", kind="cache")
+
+    for source, target in moves:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            raise DubError(f"恢复目标已被占用。{target}", kind="conflict")
+        source.rename(target)
+    if not committed and moves:
+        if any(tree_hash(home / name) != originals.get(name) for name in changes):
+            raise DubError("恢复期间运行库已变化，保留现场。", kind="conflict")
+    if committed and keep:
+        print(f"已保留替换前的文件 {home / 'work'}  {token}", flush=True)
     journal.unlink()
+    sync_directory(journal.parent)
     shutil.rmtree(stage)
 
 
@@ -242,7 +301,7 @@ def install(package: Path, home: Path):
     recover(home)
     if not package.is_dir():
         raise DubError("未找到离线资源目录。")
-    for name in ("packages", ".tools"):
+    for name in TREES:
         path = _inside(home, name)
         marker = _inside(path, ".lecturedub")
         if path.exists() and (
@@ -250,7 +309,9 @@ def install(package: Path, home: Path):
             or not re.fullmatch(r"managed|prepare-[a-f0-9]{32}", marker.read_text(encoding="ascii"))
         ):
             raise DubError(f"发现非工作站管理的目录，不会覆盖 {path}")
-    _inside(home, "installed.json")
+    receipt = _inside(home, "installed.json")
+    before = tree_hash(receipt)
+    trees = installed_trees(read(receipt, {}))
     _inside(home, "models")
     assets = entries()
     for i, entry in enumerate(assets, 1):
@@ -259,29 +320,14 @@ def install(package: Path, home: Path):
     token = "prepare-" + uuid.uuid4().hex
     stage = home / "work" / token
     stage.mkdir()
-    (stage / ".lecturedub").write_text(token, encoding="ascii")
-    journal = home / "work/installing.json"
-
-    def checkpoint(changes):
-        originals = [name for name in changes if _inside(home, name).exists()]
-        write(
-            journal,
-            dict(
-                installation=token,
-                changes=changes,
-                originals=originals,
-                digest=digest(token, changes, originals),
-            ),
-            durable=True,
-        )
-
-    checkpoint([])
+    write_text(stage / ".lecturedub", token, durable=True)
+    _checkpoint(home, token, before, {}, {}, [], None)
     try:
         print("正在离线安装 Python 依赖和 GPU 加速库…", flush=True)
         install_packages(package, stage)
         print("正在展开音视频工具和翻译内核…", flush=True)
         install_tools(package, stage)
-        changes = ["packages", ".tools"]
+        changes = list(TREES)
         for entry in assets:
             name = entry["path"]
             if entry["group"] == "windows":
@@ -297,28 +343,58 @@ def install(package: Path, home: Path):
                     raise DubError(f"复制后校验失败 {name}")
         print("验证运行库完整性…", flush=True)
         hashes = check_tree(stage)
-        for name in ("packages", ".tools"):
-            (stage / name / ".lecturedub").write_text(token, encoding="ascii")
-        # The previous installation is never owned by TemporaryDirectory.
-        # If rollback itself fails, the journal and its backups survive for retry.
-        checkpoint(changes)
+        for name in TREES:
+            write_text(stage / name / ".lecturedub", token, durable=True)
+        # Use exactly the bytes verified against the native release manifest.
+        # The installed target is independently read back before the receipt switch.
+        verified = {
+            stage / name: checksum
+            for name, checksum in hashes.items()
+            if name.startswith(("packages/", ".tools/"))
+        }
+        fresh = {name: tree_hash(stage / name, verified) for name in changes}
+        if verified:
+            raise DubError("暂存运行库缺少已核对文件。", kind="conflict")
+        for entry in assets:
+            name = entry["path"]
+            if name in fresh and fresh[name] != entry["sha256"]:
+                raise DubError(f"暂存模型与发布清单不同。{name}", kind="conflict")
+        originals = {
+            name: h for name in changes if (h := tree_hash(_inside(home, name))) is not None
+        }
+        keep = [name for name, h in originals.items() if name not in TREES or trees.get(name) != h]
+        record = dict(
+            installation=token,
+            files=hashes,
+            requirements=sha(CODE / "requirements.lock"),
+            resources=sha(CODE / "assets.lock.json"),
+            trees={key: fresh[key] for key in TREES},
+        )
+        record["digest"] = digest(record)
+        if tree_hash(receipt) != before:
+            raise DubError("准备期间运行库回执已改变。", kind="conflict")
+        _checkpoint(home, token, before, fresh, originals, keep, digest(record))
+        print("正在切换并回读安装文件…", flush=True)
         for name in changes:
             target, old = _inside(home, name), stage / "previous" / name
             target.parent.mkdir(exist_ok=True, parents=True)
-            if target.exists():
+            if name in originals:
                 old.parent.mkdir(exist_ok=True, parents=True)
                 target.rename(old)
+            if target.exists():
+                raise DubError(f"安装期间目标已被占用。{target}", kind="conflict")
             (stage / name).rename(target)
-        write(
-            home / "installed.json",
-            dict(
-                installation=token,
-                files=hashes,
-                requirements=sha(CODE / "requirements.lock"),
-                resources=sha(CODE / "assets.lock.json"),
-            ),
-            durable=True,
-        )
+        if (
+            tree_hash(receipt) != before
+            or any(tree_hash(home / name) != fresh[name] for name in changes)
+            or any(
+                not ok(home / item["path"], item)
+                for item in assets
+                if item["group"] == "models" and item["path"] not in changes
+            )
+        ):
+            raise DubError("安装切换期间文件已改变。", kind="conflict")
+        write(receipt, record, durable=True)
     finally:
         recover(home)
     print("引擎已安装。", flush=True)

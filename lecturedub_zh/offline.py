@@ -9,6 +9,7 @@ import os
 import socket
 import sys
 import time
+from pathlib import Path
 
 from .common import (
     CODE,
@@ -22,6 +23,52 @@ from .common import (
     sha,
     valid,
 )
+
+
+def installed_trees(record):
+    body = dict(record)
+    checksum = body.pop("digest", None)
+    trees = body.get("trees")
+    if (
+        not isinstance(trees, dict)
+        or trees.keys() != {"packages", ".tools"}
+        or checksum != digest(body)
+    ):
+        return {}
+    return trees
+
+
+def tree_hash(path, verified=None):
+    """Include Python modules and any private additions, not only native binaries."""
+    from concurrent.futures import Future, ThreadPoolExecutor
+
+    def item(entry):
+        if entry.is_symlink() or entry.is_junction():
+            raise DubError(f"运行库中不能跟随链接。{entry}", kind="conflict")
+        if entry.is_file():
+            file = Path(entry)
+            if verified is not None and file in verified:
+                return verified.pop(file)
+            return sha(file) if entry is path else pool.submit(sha, file)
+        if not entry.is_dir():
+            raise DubError(f"运行库中存在无法核对的文件。{entry}", kind="conflict")
+        # DirEntry holds the attributes NTFS already returned with the name.
+        with os.scandir(entry) as listing:
+            children = sorted(listing, key=lambda p: p.name)
+        # Only files run in workers. Resolve each directory in canonical order,
+        # independent of scheduling, without recursive waits in the pool.
+        parts = [(p.name, item(p)) for p in children]
+        return digest(
+            [
+                (name, value.result() if isinstance(value, Future) else value)
+                for name, value in parts
+            ]
+        )
+
+    if not path.exists() and not path.is_symlink() and not path.is_junction():
+        return None
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+        return item(path)
 
 
 def native_digest(files):
