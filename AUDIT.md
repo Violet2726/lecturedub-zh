@@ -1,8 +1,8 @@
-# LectureDub ZH 0.15.0 工程与产品核验
+# LectureDub ZH 0.16.0 工程与产品核验
 
-范围为 [0b9fbaf](https://github.com/Violet2726/lecturedub-zh/tree/0b9fbaf154011d6c0c3d5d07aebffbb1d3c6c998) 的业务代码、测试、资源锁、Windows 安装与交付路径。审查起点为 [12a7010](https://github.com/Violet2726/lecturedub-zh/tree/12a7010239478173ee16348884da2cb061aa9230)。验收开始时主机安装的是 0.13.0。直接对照使用 0.14.0 的发行文件，0.15.0 的测试宿主加载从本机构建的安装包解出的程序集。公开发行版的确切提交和摘要见[发布页](https://github.com/Violet2726/lecturedub-zh/releases/tag/v0.15.0)及其构建清单。
+以 [0.15.0 正式版](https://github.com/Violet2726/lecturedub-zh/tree/v0.15.0)和安装目录逐件比对后的副本作为对照。核验对象覆盖 Windows 工作站、Python 引擎、项目目录、模型与依赖锁、构建和交付。发行输入以[构建清单](https://github.com/Violet2726/lecturedub-zh/releases/tag/v0.16.0)中的文件摘要为准。实验中的候选设置和正式执行路径分开记录。
 
-[操作与质量边界](README.md) · [设计与实现依据](DECISIONS.md) · [实测与复现](BENCHMARKS.md) · [安装说明](desktop/README.md) · [前一轮工程记录](https://github.com/Violet2726/lecturedub-zh/blob/12a7010239478173ee16348884da2cb061aa9230/AUDIT.md)
+[操作说明](desktop/README.md) · [设计依据](DECISIONS.md) · [实测、未采用方案和复现](BENCHMARKS.md) · [事务审查和既有故障矩阵](https://github.com/Violet2726/lecturedub-zh/blob/v0.15.0/AUDIT.md)
 
 ## 适用判断
 
@@ -49,40 +49,31 @@ flowchart TB
 
 ## 按风险核验
 
-P0 涉及唯一副本或错误授权，P1 涉及事实、恢复、播放和稳定性，P2 涉及操作效率或诊断。下表给出最小触发方式及能证明的范围。代码路径相对于 `lecturedub_zh` 和 `desktop/LectureDub`。
+P0 关注唯一副本及错误发布，P1 关注教学事实、恢复和操作可靠性，P2 关注可读性、操作成本与资源。以下按实际触发路径汇总。复现使用独立任务，不在个人项目上制造故障。
 
-| 级别与位置 | 触发条件与影响 | 处理方式与验证 |
+| 位置与风险 | 触发与后果 | 当前约束和证据 |
 | --- | --- | --- |
-| P0 · `project._keep_working_copies` | 外部移走已手改的字幕，再中止运行。暂存副本可能是唯一一份 | 先检查全部副本与保留位置，按来源保留，目标被占用时不覆盖。中途退出可重开。见 [发布测试](tests/test_publication.py) |
-| P0 · `project._switch` | 成片得到批准后，在最后一次回读片源期间修改刚换入的文件，旧实现可能先推进指针再报错 | 已核验的文件集和原件一起保护到切换点。Windows 以只读共享句柄阻止改写，POSIX 复核文件身份和变化时间。缺文件、等长替换、缺日志、回滚冲突和回滚再中断都单独测试 |
-| P0 · `project.commit` | 内部调用省略控制器结果可以只看磁盘记录。正常 CLI 已传入结果。旧测试还曾因缺阶段记录而提前通过 | 提交必须核对控制器记录和最后一次交接。测试同时替换 MP4 与缓存描述，要求明确命中 mux 成果不一致，再由工作站重开上一个有效版本 |
-| P0 · `studio.commit_edit`、`deliver` | 保存的最后一次刷新期间换稿，或验证长 WAV 时改写已经读过的 MP4 副本。旧版分别出现覆盖和回执与副本不同 | 再核对修订、临时稿和备份。交付逐件刷新、保护、回读，核对文件全集与版本。用独立进程重现，见[工作站测试](tests/test_studio.py)及[实测](BENCHMARKS.md) |
-| P0 · `project.begin`、`_resolve` | 将两份字幕、识别和翻译来源分别做等长损坏。被改动的副本曾被当成下一阶段的正确输入。清理时若上一份稿件的独立备份缺失，还可能丢掉回滚目录里的完整原件 | 沿用实际控制文件摘要核对首次交接。提交前保护原稿及已存在的备份。清理时独立备份必须匹配，缺失则无覆盖保留最后一份已核实的旧稿。冲突停止。见[故障矩阵](tests/test_publication.py) |
-| P1 · `common.write_backup`、`Workspace.CommitFile` | 真实单文件大小限制下可见 450 字节的截断备份。Windows 导出未完成的草稿时，末尾编码失败也会留下正式文件名 | 备份和归档先写临时文件并刷新。Python 回读核实内容，Windows 与任务记录共用提交路径。先确认旧稿副本，再允许替换原件。核实后可继续多次分组，独立冲突不能冒充早期副本。见[桌面测试](desktop/Tests/Program.cs) |
-| P1 · `review.published_report` | 移走已提交版本标记或合成凭据，无法证明留在目录里的文件仍有效 | 事务项目要求当前与完成记录及对应合成证据。历史项目保留必要读取能力，首次受理建立指针。恢复不会按文件日期推断带版本指针的项目是否成功 |
-| P1 · `studio.snapshot`、`translate._merge` | 旧原声音轨没有语言记录，或校订同时改变了时间和正文。不能证明旧片适用或能可靠重配 | 保留工作稿与旧成片，提示重新生成或明确指定中文定稿。复核字幕后，在旧任务副本上保住了 19 条双语稿、原时间和单独指定的读法。详见[升级实测](BENCHMARKS.md#任务和安装恢复) |
-| P1 · `synthesize.recording`、`quality`、`render` | 模型加载或排队时替换一条同长度录音，可能用 A 的键缓存 B 的转写 | 对同一份受长度限制的录音字节先核对再解码。听检、对齐、组装共用。早期元数据不能代替最后一次读，见[缓存测试](tests/test_qc_reuse.py) |
-| P1 · `common.owned_process`、`Engine` | 强杀上游，继续向文件输出的解码器没有断管信号。反复调用还会积累管道句柄 | Windows 嵌套作业对象在最后句柄关闭时终止成员，Linux 对受管媒体进程设置父死亡信号。关闭进程前显式释放管道。覆盖安静停滞、诊断淹没、正常退出后仍持管道与取消，见[真实子进程](tests/test_processes.py) |
-| P1 · `common._source_info`、`Playback` | 语言标签相同、默认轨不是讲解。仅靠标记选不准 | 单片导入可人工覆盖推荐，播放器、提取、识别、混音和保留原声均按选中轨处理。切换失败不写错轨。见[媒体](tests/test_media.py)与[工作流](desktop/Tests/Workflow.cs) |
-| P1 · `Transport`、`Playback` | 连续跳转时旧图被标成新帧。跨项目创建输出反复消耗原生资源 | 将目标时间与已解码画面分开，过期请求无权覆盖。复用至多两个已解绑媒体的输出，切换须交还旧文件。多格式长期资源增长仍需跟踪 |
-| P1 · `Jobs.ProcessQueue` | 在实际运行期间占用任务记录再按停止。磁盘仍写着运行中，普通停止提示盖住了保存失败。如果生成同时失败，用户有两件事需要处理 | 队列在结果载入或恢复后负责写入终态。主动停止只保留继续入口。任务库故障显示任务名与排查方法，恢复操作和引擎原因仍可见。测试分别占用单个记录、同时占用缓存与记录，再解锁重试。见[工作流](desktop/Tests/Workflow.cs) |
-| P1 · `Editor`、`Review` | 连续输入一直推迟草稿写入，崩溃后没有最近检查点。修改后还能搜到隐藏的旧读稿 | 定时器在短暂停顿或连续输入达到限度后保留写入，按已存内容恢复位置，只匹配可见证据。强杀前仍有未落盘尾部。见[实窗测试](desktop/Tests/Workbench.cs) |
-| P1 · `notation`、`semantics`、`translate` | 将 two thirds squared 只对分母求幂，用邻项 13 ms 满足 3 ms，把 400 million 与 400 万视为相同，或把年代当秒 | 保护分数底数与对数底数，区分单位边界、十进制量级及有年代依据的 s。仅作显式事实检查。见[最小对照](tests/test_semantics.py) |
-| P1 · `translate._translate_group` | 标签缺失后一律逐条翻译，CLIP 例句丢失前半句的宾语。通用数学词也会触发专用编程义项 | 拒收缺段或乱序输出，按需用有效独立译句定位完整译文，整组决策。歧义术语要求额外的编程证据。见[分组与失效](tests/test_translation.py) |
-| P1 · `language`、`quality` | “三时”会被听成“三十”。旧缓存存了判定，规则修正后仍可能沿用。修读与回听共用同一扩写路径还会掩盖差异 | 分开生成读稿和识别转写的规范化。缓存转写与音高，按当前规则复评，区分强制完整窗。保留错运算、错数字、错单位和漏否定反例。Unicode 分数字形与分数斜线按完整操作数朗读，比较单位时不单独提取分母。见[技术读音](tests/test_science.py) |
-| P2 · `Editor`、`Timeline`、`SentenceView` | 分数 DPI 下请求无法到达的滚动位置，试排可能折断标识符。聚焦波形后隐藏它会失去键盘目标 | 以设备像素计算可达边距，按真实字形验证合法换行。焦点转到收展按钮，波形暴露毫秒范围。见[工作台](desktop/Tests/Workbench.cs) |
-| P2 · 构建与安装 | 常规编译缓存可能把本机调试路径带入交付 DLL。只验证安装器退出码看不到错误版本或首启失败 | 隔离中间编译目录。用[发行工作流](.github/workflows/release.yml)还原包、安装、核对版本和播放器、启停实程序、原位修复和卸载，检查偏好保留 |
+| P0 · 事务切换与恢复 | 缺少已批准的暂存成片、替换等长媒体、破坏备份或恢复再次中断，可能留下自相矛盾的版本 | 按控制器交接与实际字节检查完整计划，无法证明时保留现场。进程在写入、切换、恢复和清理中退出后重复重开。见[发布](tests/test_publication.py)和[项目](tests/test_project.py) |
+| P0 · 编辑、交付和文件占用 | 待保存的原件在最后一次刷新时变化，或交付期间修改已经复制的文件 | 再核对工作稿、暂存件、旧稿副本、媒体与版本身份。取消或失败时不发布部分目录。见[工作站接口](tests/test_studio.py)与[桌面恢复](desktop/Tests/Workflow.cs) |
+| P1 · 译稿来源错配 | 用另一门课完整有效的来源文件替换当前任务记录。20 句自动翻译全部被误标为手改，读者无法判断哪些内容真的改过 | `studio.snapshot` 使用翻译回执核实所读字节，`translate.read_origin` 同时校验内部摘要。错误记录不参与手改分类和模型提示。有效成片独立回读。真实错配、缺失和还原均可复查 |
+| P1 · 语义证据失效 | 两个数都在，分配对象却互换。按序号复用还可能把旧疑点贴到新文本 | 对明确标签比较数量绑定。自动翻译中另对少数结构清晰的角色分配做双向比较。阳性信号只随相同英文和译文复用。组缓存损坏会重算，稿件来源损坏保留原稿。见[对照](tests/test_semantics.py)和[增量](tests/test_translation.py) |
+| P1 · 分句与背景 | 词时间把千位或区间拆开，按长度截断的长句还可能失去前半句的数学语境 | 数字内部切分有额外代价。句中截断后给续段提供受限背景。测试保留词、停顿、分组缓存和已编辑原稿的参考基线。见[分句](tests/test_core.py)、[来源](tests/test_sources.py) |
+| P1 · 音频与视频 | 换声道、用错时钟、剪掉句尾或读取不同版本的录音，仍可能生成能播放的文件 | 从讲解轨到保留原声核对身份。按录音摘要读同一份字节，对齐后检查普通话时间轴、输出音轨和字幕。见[真实媒体](tests/test_media.py)、[录音复用](tests/test_qc_reuse.py)、[双语显示](tests/test_bilingual.py) |
+| P1 · 引擎占用 | 两个桌面请求共用运行库。旧请求正在使用推理环境时，另一个任务可能直接以项目冲突失败 | 工作站在登记尝试前等待并可取消。命令行和项目编辑遇到占用及时返回。还测试安静停滞、诊断洪泛、父进程退出和管道未关闭。见[子进程](tests/test_processes.py) |
+| P1 · 机检与核对 | 人工核对后详情仍要求确认，或改稿后隐藏的旧读稿影响定位 | 临时修改不复用旧读稿。机检和人工进度分列，点击查看不改变标记。已核对的提示保留为记录，撤销后恢复待处理。见[实窗回归](desktop/Tests/Workbench.cs) |
+| P2 · 阅读、查找与静帧 | 矮窗阅读仍由文稿承担时间轴高度，或查找命中被隐藏的读稿。频繁定位为单帧反复扩容 | 在阅读模式把波形移回播放器侧。提交查找后展开对应证据。静帧按声明尺寸和像素预算分配，读满且确认无多余数据。截断与撤销均结束生产者。见[桌面测试](desktop/Tests/Program.cs) |
+| P1 · 安装与发布 | 在用程序、上次中断、未知文件或同名版本可能使安装状态不可信 | 校验来源与构建输入，核对程序、解释器和播放器。独立安装目录中模拟占用与中断，保留未知文件。见[安装测试](desktop/Tests/installer.py)和[发行流程](.github/workflows/release.yml) |
 
 ## 覆盖与外部依据
 
-本地逐文件矩阵登记了125 条仓库路径、角色、摘要、变更和证据类型，84 项进入安装器源码输入清单。调用索引由 Python AST、含生成文件的 C# Roslyn 语义分析和 XAML 处理程序匹配构成。11,505 个 Python 调用表达式、4,423 个 C# 调用位置、125 个 XAML 事件候选和 1,032 个资源操作候选包含测试代码。动态调用、操作系统与原生库内部路径无法由静态统计穷尽。明细和含课件的材料留在本机。发布版矩阵按发行提交更新文件摘要，安装输入可由构建清单逐项复核。
+本机证据按仓库跟踪路径登记职责、适用检查、相对基准的变更、文件摘要和安装输入匹配结果。Python 调用与导入由 AST 登记，C# 调用用 Roslyn 与生成文件一起解析。XAML 事件和文件资源操作表只用于定位复查。它们不能证明每行都已运行，也不覆盖所有反射、操作系统与原生实现。含用户路径、课程、原声和机器诊断的材料不进入公开包。
 
 | 质量视角 | 具体检查和实践 | 证据边界 |
 | --- | --- | --- |
 | 功能适合性 | 按[产品质量模型](https://www.iso.org/standard/78176.html)区分可用功能与使用结果。覆盖导入、识别或字幕、生成、核对、重做、保存、复用与导出。分轨同时检查推荐和人工覆盖 | 离线单人讲解，语言标记和声道内容不能相互证明 |
 | 性能效率 | 同一主机按新目录、热缓存、改时和改稿区分。WPF 记录滚动、跨段跳转、搜索、编辑和时间轴。跟踪阶段时间、进程树、整卡和文件增长 | 采样会漏峰值。系统页缓存、温控与驱动影响对照。没有无条件实时承诺 |
 | 兼容性 | [FFmpeg 流选择](https://ffmpeg.org/ffmpeg.html#Stream-selection)与 [FATE](https://ffmpeg.org/fate.html)启发分离封装、内容和时间断言。独立解码 VFR、轨道偏移、非零 PTS、旋转、非方形像素与英文原声 | 通过样本不能推出所有损坏文件与解码器均可用 |
-| 交互能力 | 真实 WPF、LibVLC、Windows Graphics Capture、键盘焦点、自动化属性、语义颜色与字体文件。确认停机仍可区分未保存和可交付 | 高对比度调色板为隔离模拟。无障碍工具由真人使用、物理显示器响应及混合 DPI 跨屏未验收 |
+| 交互能力 | 真实 WPF、LibVLC、Windows Graphics Capture、键盘焦点、自动化属性、语义颜色与字体文件。确认停机仍可区分未保存和可交付 | 常规主题的颜色断言不能替代系统高对比度验收。无障碍工具由真人使用、物理显示器响应及混合 DPI 跨屏未验收 |
 | 可靠性 | 参照 [SQLite 提交协议](https://www.sqlite.org/atomiccommit.html)、[pager 源码](https://github.com/sqlite/sqlite/blob/master/src/pager.c)、[Audacity 自动保存](https://github.com/audacity/audacity/blob/Audacity-3.7.5/libraries/lib-project-file-io/ProjectFileIO.cpp)和 [Kdenlive 项目恢复](https://github.com/KDE/kdenlive/blob/master/src/doc/kdenlivedoc.cpp)。单写者使用同卷暂存、持久日志与单一生效点。另建数据库不能自动接管外部媒体改名 | 真实进程中断包含恢复再次退出。文件刷新、目录可见性和物理掉电是不同边界。强制退出可留下独立临时目录 |
 | 信息安全 | 参照 [NIST SSDF](https://csrc.nist.gov/pubs/sp/800/218/final)审查本地路径、资源归属、最小工作流权限、安装回执、工程锁和可重复验证。公开构建不带测试课程、声音与用户配置 | Windows 阻止 Python 联网并不约束任意原生组件。日志、声纹和校对记录视为私有数据。未验证宿主机全局网络隔离 |
 | 可维护性 | 按 [Google 代码评审关注点](https://google.github.io/eng-practices/review/reviewer/looking-for.html)复审职责、复杂度、测试有效性与文档。区分控件输入、业务状态和媒体结果，复用既有阶段与资源，不并行维护两套生成引擎 | 窗口布局与编辑事件仍有较多相互依赖。变更依赖交互回归，不能只跑编译 |
@@ -91,9 +82,9 @@ P0 涉及唯一副本或错误授权，P1 涉及事实、恢复、播放和稳�
 
 参考 [OpenTimelineIO 的时间范围](https://github.com/AcademySoftwareFoundation/OpenTimelineIO/blob/main/src/opentime/timeRange.h)，编辑和配对使用半开区间。暂停寻帧将目标与已知画面分开。参考 [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)与 [Linux 父死亡信号](https://man7.org/linux/man-pages/man2/PR_SET_PDEATHSIG.2const.html)，分别检查父进程消失、重定向流仍打开和无有效进展。具体超时和资源持有期见[设计记录](DECISIONS.md)。
 
-[ML Test Score](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/)用于区分输入、模型行为、运行基础和监测。验证包含固定教师问题、故意改错的中英对、未向识别器泄露答案的回听、实际课程和最终混音。语料可能与预训练数据重合。相同模型的条件概率只用于相同原文的候选排序。自动回听和听取少量片段不能代替独立听众及课程教师。
+[ML Test Score](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/)用于区分输入、模型行为、运行基础和监测。验证包含固定课程例句、故意改错的中英对、未向识别器泄露答案的回听、实际课程和最终混音。语料可能与预训练数据重合。同一模型的条件概率用于同源候选排序和少量成对角色提示。对照题固定了正误答案，模型偏好、实际触发的提示和生成结果分别统计。自动回听和听取少量片段不能代替独立听众及课程教师。
 
-对照 [SLSA 构建要求](https://slsa.dev/spec/v1.2/build-requirements)分别检查工具链固定、工作流来源、打包前后文件一致性和[来源证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。[平台检查](https://github.com/Violet2726/lecturedub-zh/actions/runs/52594093907)与[安装构建](https://github.com/Violet2726/lecturedub-zh/actions/runs/52594193120)对应同一提交。这两次运行用于核验程序代码。发布流程对含文档的发行提交另建草稿，核对摘要和来源证明后发布。NuGet 使用发布页上的同一个包，推送后重新下载比对。GitHub 来源证明不等于 Windows Authenticode 签名，也不保证依赖安全。
+对照 [SLSA 构建要求](https://slsa.dev/spec/v1.2/build-requirements)分别检查工具链固定、工作流来源、打包前后文件一致性和[来源证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。按 [SLSA 验证流程](https://slsa.dev/spec/v1.2/verifying-artifacts)绑定仓库、工作流、来源分支、提交和文件摘要。[平台检查](.github/workflows/ci.yml)与[安装构建](.github/workflows/release.yml)的要求独立。公开发布前复核对应源码、许可和草稿文件，发布后从 NuGet 源重新还原比对。GitHub 来源证明不等于 Windows Authenticode 签名，也不保证依赖安全。
 
 ## 证据强度与后续风险
 
@@ -101,5 +92,5 @@ P0 涉及唯一副本或错误授权，P1 涉及事实、恢复、播放和稳�
 
 1. **交付与存储**。不配合项目锁的外部进程仍可能落在最终复查与改名之间。Windows 切换目录前要释放其内部文件的句柄。网络盘、同步盘、NTFS 真实配额和突然断电未覆盖。下一步在独立虚拟磁盘上做故障后重开与二次恢复，再考虑改变存储架构。
 2. **教学质量**。跨句条件、同音字、模型术语、名字与数字仍会误译或误报。尤其留意共同条件被拆成两条独立陈述。后续优先扩充经许可的不同讲者、专业人员听辨与问答盲评，分别记录漏报和误报。
-3. **播放与环境**。原生视频输出有图形设备与任务栏缩略图诊断。即使已显示画面，也要继续检查跨格式切换的句柄增长。一次长课打开报告时长或画幅不一致，后续 220 次源探测和 48 次桌面往返未复现。保留拒绝条件并在诊断中列出两组实值。增加睡眠恢复、多屏、其他显卡与读屏软件实测。
+3. **播放与环境**。原生视频输出有图形设备与任务栏缩略图诊断。即使已显示画面，也要继续检查跨格式切换的句柄增长。长课的偶发媒体信息不一致有既往记录，保留拒绝条件并在诊断中列出两组实值。增加睡眠恢复、多屏、其他显卡与读屏软件实测。
 4. **供应链**。保留组件对应源码和许可证。安装器尚无 Authenticode 签名，需持续跟踪依赖公告。当前结果不能据以推断可验证位级重建、全依赖无风险或满足特定 SLSA 等级。
