@@ -436,9 +436,12 @@ def interrupted(*_):
 
 
 def execute(args):
-    t0 = time.monotonic()
     signal.signal(signal.SIGTERM, interrupted)
-    with exclusive(ROOT / "work" / "dub.lock") as lock:
+    # Studio owns a cancellable queue. Wait for a shared runtime before
+    # reading project inputs or starting a run. Editing stays fail-fast.
+    wait = STAGE_IDLE if hasattr(args, "studio_options") else 0
+    with exclusive(ROOT / "work" / "dub.lock", engine_wait=wait) as lock:
+        t0 = time.monotonic()
         if (ROOT / "work/installing.json").exists():
             raise DubError(
                 "运行库切换尚未完成，请在引擎设置中重新导入离线资源。", kind="dependency"

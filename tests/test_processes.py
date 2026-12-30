@@ -228,6 +228,54 @@ class WorkerProcesses(unittest.TestCase):
         ):
             return cli.child("align", job, gpu)
 
+    def test_studio_waits_for_shared_engine_before_accepting_a_job(self):
+        import json
+        from tempfile import TemporaryDirectory
+
+        from lecturedub_zh.offline import exclusive
+
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        (root / "work").mkdir()
+        folder = root / "job"
+        request = {"op": "run", "input": str(root / "missing.mp4"), "output": str(folder)}
+        payload = json.dumps({"protocol": common.PROTOCOL, "request": request}) + "\n"
+        for cancel in (True, False):
+            with self.subTest(cancel=cancel):
+                log = root / f"events-{cancel}"
+                with log.open("wb") as events:
+                    with exclusive(root / "work/dub.lock"):
+                        proc = self.enterContext(
+                            subprocess.Popen(
+                                [sys.executable, "-B", "-u", "-m", "lecturedub_zh.studio"],
+                                cwd=common.CODE,
+                                env={**os.environ, "LECTUREDUB_ZH_HOME": str(root)},
+                                stdin=subprocess.PIPE,
+                                stdout=events,
+                                stderr=subprocess.PIPE,
+                            )
+                        )
+                        self.addCleanup(proc.kill)
+                        proc.stdin.write(payload.encode())
+                        proc.stdin.flush()
+                        until = time.monotonic() + 12
+                        while (
+                            proc.poll() is None
+                            and b"\n" not in log.read_bytes()
+                            and time.monotonic() < until
+                        ):
+                            time.sleep(0.03)
+                        self.assertFalse(folder.exists())
+                        if cancel:
+                            proc.stdin.close()
+                            proc.wait(timeout=10)
+                    proc.wait(timeout=10)
+                replies = [json.loads(s) for s in log.read_bytes().splitlines()]
+                self.assertEqual([r["event"] for r in replies], ["stage", "error"], replies)
+                self.assertEqual(replies[0]["stage"], "wait")
+                self.assertEqual(replies[-1]["kind"], "interrupted" if cancel else "input")
+                self.assertEqual(proc.returncode, 130 if cancel else 1)
+                self.assertFalse(folder.exists())
+
     def test_idle_worker_that_ignores_interrupt_is_reaped(self):
         start = time.monotonic()
         with self.assertRaises(common.DubError) as expired:

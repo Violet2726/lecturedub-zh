@@ -161,11 +161,12 @@ def checked_model(path):
 
 
 @contextmanager
-def exclusive(path):
+def exclusive(path, *, engine_wait=0):
     with path.open("a") as lock:
         # After forced termination NTFS byte locks can outlive the process.
         # Bound the grace period, never remove or replace a contended lock file.
-        deadline = time.monotonic() + (1.0 if os.name == "nt" else 0)
+        deadline = time.monotonic() + (engine_wait or (1.0 if os.name == "nt" else 0))
+        announced = False
         while True:
             try:
                 if os.name == "nt":
@@ -183,10 +184,16 @@ def exclusive(path):
                     raise
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise DubError(
-                        "同一项目正在运行其他操作，请待其结束后再试。", kind="busy"
-                    ) from exc
-                time.sleep(min(remaining, 0.05))
+                    reason = (
+                        "本地引擎仍被占用，请稍后继续生成。"
+                        if engine_wait
+                        else "另一项本地操作尚未结束，请稍后重试。"
+                    )
+                    raise DubError(reason, kind="busy") from exc
+                if engine_wait and not announced:
+                    notify("stage", stage="wait", label="等待其他任务释放本地引擎")
+                    announced = True
+                time.sleep(min(remaining, 0.25 if engine_wait else 0.05))
         try:
             yield lock
         finally:
