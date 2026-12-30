@@ -42,7 +42,8 @@ def _operators(value):
     value = value.replace("二次方", "平方").replace("三次方", "立方")
     return re.findall(
         r"不等于|[大小]于等于|[大小]于|等于|乘以|除以|分之|平方根|根号|平方|立方|"
-        rf"负(?={operand})|(?<={operand})[加减](?={operand})",
+        r"(?<=取)[正负](?![\u3400-\u9fff])|相反数|之[和差积商]|"
+        rf"负(?=左括号|{operand})|(?<={operand})[加减](?={operand})",
         value,
     )
 
@@ -87,16 +88,19 @@ def _critical(a, b, edits):
     # A homophonic ASR spelling provides no evidence of a different unit.
     if edits and _MEASURE.findall(a.replace(" ", "")) != _MEASURE.findall(b.replace(" ", "")):
         flags.append("回听单位有差异")
-    if _operators(a) != _operators(b):
+    # Recheck tones before dismissing an operator difference as a homophone.
+    if _operators(a) != _operators(b) and (
+        edits or _tokens(a, tones=True) != _tokens(b, tones=True)
+    ):
         flags.append("回听数学运算有差异")
     return flags
 
 
-def _tokens(text):
-    from pypinyin import lazy_pinyin
+def _tokens(text, *, tones=False):
+    from pypinyin import Style, lazy_pinyin
 
-    # Compare Mandarin pronunciation, ignoring punctuation, tones, homophones
-    # and spaces in English identifiers. The score is a diagnostic, not WER.
+    # Ignore punctuation and spaces in identifiers. The overall distance
+    # uses toneless syllables, with a stricter comparison for operations.
     text = text.lower()
     pieces = re.findall(r"[\u3400-\u9fff]+|[a-z]+", text)
     seq = []
@@ -104,7 +108,7 @@ def _tokens(text):
         if value.isascii():
             seq.extend("@" + c for c in value)
         else:
-            seq.extend(lazy_pinyin(value))
+            seq.extend(lazy_pinyin(value, style=Style.TONE3 if tones else Style.NORMAL))
     return seq
 
 

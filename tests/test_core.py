@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lecturedub_zh.common import ROOT, DubError, Job, atomic, record, valid, write
+from lecturedub_zh.common import CODE, ROOT, DubError, Job, atomic, record, valid, write
 from lecturedub_zh.subtitles import clean_english, Cue, compact, parse_srt, read_srt, sentences, srt
 from lecturedub_zh.recognize import time_ranges, _decode
 from lecturedub_zh.translate import _merge, _parse_group, _sentence_groups, terms_for, translate
@@ -286,7 +286,7 @@ subprocess.run([sys.executable, "-c", "import local_probe; assert local_probe.lo
                cwd=sys.argv[1], check=True)
 """
             subprocess.run(
-                [sys.executable, "-B", "-c", code, tmp], cwd=ROOT, env=env, check=True, timeout=20
+                [sys.executable, "-B", "-c", code, tmp], cwd=CODE, env=env, check=True, timeout=20
             )
             self.assertFalse((folder / "__pycache__").exists())
 
@@ -308,7 +308,7 @@ for kind in (socket.AF_INET, socket.AF_INET6):
             "from lecturedub_zh.offline import deny_ip;deny_ip();import sys,subprocess;"
             f"subprocess.check_call([sys.executable,'-s','-c',{child!r}])"
         )
-        subprocess.run([sys.executable, "-c", parent], cwd=ROOT, check=True, timeout=20)
+        subprocess.run([sys.executable, "-c", parent], cwd=CODE, check=True, timeout=20)
 
     def test_offline_inheritance(self):
         code = (
@@ -316,7 +316,7 @@ for kind in (socket.AF_INET, socket.AF_INET6):
             "subprocess.check_call([sys.executable, '-c', "
             "'from lecturedub_zh.offline import verify_offline; verify_offline()'])"
         )
-        subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-c", code], cwd=CODE, check=True)
 
 
 if __name__ == "__main__":

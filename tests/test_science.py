@@ -242,6 +242,11 @@ class Science(unittest.TestCase):
             ("y 的平方", "y 的立方"),
             ("取根号二", "取二"),
             ("取三的平方根", "取三的平方"),
+            ("指数是 x 平方与 y 平方之和", "指数是 x 平方与 y 平方之差"),
+            ("指数是负左括号，x 加 y，右括号", "指数是左括号，x 加 y，右括号"),
+            ("指数是 x 平方加 y 平方，整体取负", "指数是 x 平方加 y 平方，整体取正"),
+            ("取二者之积的相反数", "取二者之积的相同数"),
+            ("取二者之积", "取二者之商"),
         ):
             prefix = "完成这些计算以后我们就可以知道，在这个具体的例子里，"
             result = compare(prefix + expected, prefix + heard)
@@ -249,8 +254,26 @@ class Science(unittest.TestCase):
             self.assertTrue(result["suspect"])
             self.assertIn("回听数学运算有差异", result["critical"])
         self.assertIn("回听数学运算有差异", compare("取二的平方根", "取二")["critical"])
+        self.assertIn("回听数学运算有差异", compare("取二者之积的相反数", "取二者之积")["critical"])
+        self.assertIn(
+            "回听数学运算有差异", compare("乘以该得分的一。", "称以该得分的1。")["critical"]
+        )
+        self.assertFalse(compare("取负一。", "取-1。")["critical"])
+        self.assertFalse(
+            compare("设 t 等于负左括号，x 减 y，右括号。", "设T等于副左括号,X-Y右括号。")[
+                "critical"
+            ]
+        )
         self.assertFalse(compare("x 小于等于三", "x <= 3")["critical"])
         self.assertFalse(compare("复数域", "负数域")["critical"])
+        self.assertFalse(
+            compare("负左括号，x 加 y，右括号", "副左括号，x 加 y，右括号")["critical"]
+        )
+
+    def test_sign_instruction_is_separate_from_the_next_word(self):
+        source = "为了先给出一个简单的例子，我们在这里选取正态分布。"
+        self.assertFalse(compare(source, source.replace("选取", "选择"))["critical"])
+        self.assertFalse(compare("x 平方大于三。", "X平方大余三。")["critical"])
 
     def test_transcribed_equivalents_retain_numeric_and_operator_contrasts(self):
         prefix = "现在我们按照这个公式进行计算，并保留完整的结果，"

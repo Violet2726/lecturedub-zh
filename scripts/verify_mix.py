@@ -16,7 +16,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
-from lecturedub_zh.common import ROOT, DubError, failure_kind, write
+from lecturedub_zh.common import CODE, ROOT, DubError, failure_kind, write
 from lecturedub_zh.review import checked_report
 from lecturedub_zh.project import latest, locked
 from lecturedub_zh.offline import local_environment, deny_ip, verify_offline, exclusive
@@ -98,7 +98,7 @@ def main():
             speech_backend.set_env(env, dev)
             return subprocess.call(
                 [sys.executable, str(Path(__file__).resolve()), str(folder), "--worker"],
-                cwd=ROOT,
+                cwd=CODE,
                 pass_fds=() if os.name == "nt" else (lock.fileno(), gate.fileno()),
                 env=env,
             )

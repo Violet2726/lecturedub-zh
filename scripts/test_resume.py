@@ -13,7 +13,7 @@ import argparse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lecturedub_zh.common import ROOT, sha, read, write, write_text
+from lecturedub_zh.common import CODE, ROOT, sha, read, write, write_text
 from lecturedub_zh.subtitles import read_srt, Cue, srt
 
 
@@ -30,7 +30,7 @@ def main():
     scratch.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="resume-", dir=scratch))
     source = args.input.resolve()
-    command = [str(ROOT / "dub"), str(source), "-o", str(out)]
+    command = [str(CODE / "dub"), str(source), "-o", str(out)]
     if args.no_separate:
         command.append("--no-separate")
     log = out.parent / (out.name + ".log")
@@ -38,7 +38,7 @@ def main():
 
     def run(stop=False):
         with log.open("a") as f:
-            p = sp.Popen(command, cwd=ROOT, stdout=f, stderr=sp.STDOUT)
+            p = sp.Popen(command, cwd=CODE, stdout=f, stderr=sp.STDOUT)
             if stop:
                 while p.poll() is None:
                     if len(list((out / ".cache/tts").glob("*.json"))) >= 3:
