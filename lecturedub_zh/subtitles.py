@@ -177,6 +177,22 @@ def _partition(cues: list[Cue], *, supplied: bool):
         for i, w in enumerate(cues)
     ]
     pauses = [cues[i + 1].start - cues[i].end if i + 1 < n else 0 for i in range(n)]
+    # Preserve scalar tokens and connected bounds in an ASR word stream.
+    # A break before "and" is desirable between clauses but not inside an interval.
+    numeric_edges = set()
+    if not supplied:
+        for i, word in enumerate(tokens):
+            if i and tokens[i - 1][-1:].isdigit() and re.match(r"^[.,]\d", word):
+                numeric_edges.add(i)
+            if (
+                i + 3 < n
+                and (word.lower(), tokens[i + 2].lower()) in {("between", "and"), ("from", "to")}
+                and all(
+                    re.fullmatch(r"[-−]?\d+(?:[,.]\d+)*[.,;?!]?", v)
+                    for v in (tokens[i + 1], tokens[i + 3])
+                )
+            ):
+                numeric_edges.update((i + 1, i + 2, i + 3))
     cost = [0.0] + [float("inf")] * n
     prev = [-1] * (n + 1)
     for j in range(1, n + 1):
@@ -186,9 +202,10 @@ def _partition(cues: list[Cue], *, supplied: bool):
             edge = offsets[j]
             tail = tokens[edge - 1].rstrip("\"'”")
             next_word = tokens[edge].lower()
+            after_number = j - 1 in numeric_edges and tokens[edge][:1].isupper()
             if tail.endswith((",", ";", "-", ":")):
                 br = 2.2
-            elif next_word in {
+            elif after_number or next_word in {
                 "but",
                 "and",
                 "so",
@@ -218,6 +235,7 @@ def _partition(cues: list[Cue], *, supplied: bool):
                 "of",
                 "to",
                 "in",
+                "at",
                 "on",
                 "with",
                 "by",
@@ -262,6 +280,8 @@ def _partition(cues: list[Cue], *, supplied: bool):
                 and not tail.endswith((",", ";"))
             ):
                 br += 8
+            if j in numeric_edges:
+                br += 16
             br *= max(0.1, 1 - pauses[last] / 480)
         extra = 0.0
         for i in range(last, -1, -1):

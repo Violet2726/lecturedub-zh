@@ -456,7 +456,7 @@ def asr(job: Job):
         return _import(job, tag, old, supplied)
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
     raw = digest(VERSION, speech_id)
-    key = digest(raw, "pause-aware-segmentation-v2")
+    key = digest(raw, "pause-aware-segmentation-v3")
     stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
@@ -466,19 +466,22 @@ def asr(job: Job):
     else:
         checked_audio(job.asr_wav, speech_id)
         words, count = _recognize(job, raw, stats)
+    # The recognition baseline also anchors the reference voice and import
+    # conflicts. Repartitioning cannot change it underneath a retained script.
+    existing = job.en.exists()
+    original = old.get("original") if existing else None
     cues = sentences(words, job.duration)
-    data = srt(cues)
     write(
         tag,
         {
             "key": key,
             "words": words,
             "backend": speech.device() if count else old.get("backend"),
-            "original": [c.json() for c in cues],
+            "original": original or [c.json() for c in cues],
         },
     )
-    if not job.en.exists():
-        job.save_user_file(job.en, data)
+    if not existing:
+        job.save_user_file(job.en, srt(cues))
     else:
         cues = read_srt(job.en, job.duration)
     return dict(

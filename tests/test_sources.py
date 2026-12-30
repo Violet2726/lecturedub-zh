@@ -120,6 +120,27 @@ and y &gt; 0.
             with self.assertRaises(DubError):
                 supplied_tracks(p, meta, supplied, None)
 
+    def test_new_segmentation_must_not_rebase_an_existing_manuscript(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media={"duration": 5000}))
+            job.asr_wav.write_bytes(b"original PCM bytes")
+            write(job.cache / "separate.json", dict(speech16=record(job.asr_wav)))
+            previous = [Cue(0, 1600, "Use"), Cue(1600, 4400, "three samples.")]
+            write(job.asr, dict(key="other", original=[c.json() for c in previous], backend="cpu"))
+            edited = [previous[0], Cue(1600, 4400, "3 samples.")]
+            job.en.write_text(srt(edited), encoding="utf8")
+            words = [dict(text="Use three samples.", start=0, end=4305)]
+            with patch("lecturedub_zh.recognize._recognize", return_value=(words, 0)):
+                asr(job)
+                self.assertEqual(read_srt(job.en, 5000), edited)
+                self.assertEqual(read(job.asr)["original"], [c.json() for c in previous])
+                job.en.unlink()
+                asr(job)
+                self.assertEqual(read_srt(job.en, 5000), [Cue(0, 4400, "Use three samples.")])
+                self.assertEqual(
+                    read(job.asr)["original"], [Cue(0, 4400, "Use three samples.").json()]
+                )
+
     def test_edit_and_frozen_reference(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

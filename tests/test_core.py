@@ -98,6 +98,27 @@ class Subtitles(unittest.TestCase):
         self.assertTrue(all(x.length < 9450 for x in rows))
         self.assertTrue(any(b.start - a.end > 1500 for a, b in zip(rows, rows[1:])))
 
+    def test_keep_numeric_atoms_and_ranges_together_across_pressure_for_a_break(self):
+        for fragment, atom in (
+            ("3 ,000", "3,000"),
+            ("7 .025", "7.025"),
+            ("2 ,500 ,000", "2,500,000"),
+            ("between 0 and 1", "between 0 and 1"),
+            ("from 3 to 5", "from 3 to 5"),
+            ("between 10 and 90", "between 10 and 90"),
+        ):
+            text = f"Let us look in more detail at the examples with values {fragment} before we consider all the other cases that are possible here."
+            words = [
+                dict(text=v, start=450 * i, end=450 * i + 415) for i, v in enumerate(text.split())
+            ]
+            raw = [w.copy() for w in words]
+            with self.subTest(fragment=fragment):
+                parts = sentences(words, 14000)
+                self.assertTrue(any(atom in c.text for c in parts))
+                self.assertEqual(" ".join(c.text for c in parts), text.replace(fragment, atom))
+                self.assertTrue(all(a.end <= b.start for a, b in zip(parts, parts[1:])))
+                self.assertEqual(raw, words)
+
     def test_windows(self):
         import numpy as np
 

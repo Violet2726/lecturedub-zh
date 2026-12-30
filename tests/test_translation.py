@@ -203,7 +203,10 @@ class SemanticReuse(unittest.TestCase):
             patch("lecturedub_zh.translate._group_candidate", side_effect=grouped)
         )
         self.enterContext(
-            patch("lecturedub_zh.translate._fluent_group", side_effect=lambda m, c, t, a, rate: a)
+            patch(
+                "lecturedub_zh.translate._fluent_group",
+                side_effect=lambda m, c, t, a, rate, *, context: a,
+            )
         )
         self.single = self.enterContext(patch("lecturedub_zh.translate._infer", side_effect=single))
 
@@ -276,6 +279,45 @@ class SemanticReuse(unittest.TestCase):
         self.assertEqual(self.run_track([source]), (0, [supplied]))
         self.assertFalse(_draft(self.job)["lines"][0]["translation_checks"])
         self.engine.assert_not_called()
+
+    def test_incomplete_utterance_carries_the_preceding_fragment_into_the_next_group(self):
+        def sample(subject):
+            return [
+                Cue(i * 1350, (i + 1) * 1350, v)
+                for i, v in enumerate(
+                    [
+                        "Look at",
+                        "this plot",
+                        "showing",
+                        "the shape of",
+                        subject,
+                        "and observe",
+                        "its spread.",
+                        "A new complete",
+                        "sentence.",
+                    ]
+                )
+            ]
+
+        def short_group(engine, cues, terms, *, context=()):
+            topic = context[-1].text if context else ""
+            answer = "观测正态分布。" if "Gaussian" in topic else "观测分布。"
+            return [answer] * len(cues)
+
+        self.group.side_effect = short_group
+        first = sample("a Gaussian,")
+        count, rows = self.run_track(first)
+        self.assertEqual(count, len(first))
+        self.assertEqual(self.group.call_args_list[1].kwargs["context"], first[3:5])
+        self.assertEqual(self.group.call_args_list[2].kwargs["context"], [])
+        self.assertEqual(rows[5].text, "观测正态分布。")
+        self.assertEqual(rows[7].text, "观测分布。")
+        count, changed = self.run_track(sample("a uniform distribution,"))
+        self.assertEqual(count, 7)
+        self.assertEqual(self.group.call_args.kwargs["context"][-1].text, "a uniform distribution,")
+        self.assertEqual(changed[6].text, "观测分布。")
+        self.assertEqual(changed[7:], rows[7:])
+        self.assertEqual(self.run_track(first)[0], 0)
 
     def test_context_exact_duration_and_moving_the_whole_group(self):
         a, b = Cue(0, 1500, "Tools."), Cue(1500, 3500, "They work.")
@@ -477,6 +519,38 @@ class SourceScoring(unittest.TestCase):
         out = _infer(model, "x is greater than 3.", {}, "x 小于 3。", 3)
         self.assertEqual(out.text, "x 大于 3。")
         model.source_loss.assert_not_called()
+
+    def test_bounded_context_never_becomes_a_tagged_target_or_a_repeated_literal(self):
+        from lecturedub_zh.translate import _translate_group
+
+        model = MagicMock()
+        previous = [Cue(0, 3000, "We have a probability density,")]
+        cues = [
+            Cue(3000, 5400, "and a constant in front,"),
+            Cue(5400, 7900, "so it integrates to one."),
+        ]
+        model.generate.side_effect = [
+            "<s1>前面有个常数，</s1><s2>这样积分为一。</s2>",
+            "前面有个常数，这样积分为一。",
+        ]
+        self.assertEqual(
+            _translate_group(model, cues, [{}, {}], previous, 5.7),
+            ("前面有个常数，", "这样积分为一。"),
+        )
+        self.assertEqual(model.generate.call_count, 2)
+        for call in model.generate.call_args_list:
+            history, target = call.args[0].split("【待翻译文本】", 1)
+            self.assertIn(previous[0].text, history)
+            self.assertNotIn(previous[0].text, target)
+            for c in cues:
+                self.assertEqual(target.count(c.text), 1)
+        model.reset_mock()
+        model.generate.side_effect = ["所以计算一下。"]
+        mixed = [Cue(3000, 5000, "2 + 2"), Cue(5000, 6650, "so calculate it.")]
+        out = _translate_group(model, mixed, [{}, {}], previous, 5.7)
+        self.assertIn("2", out[0])
+        self.assertEqual(out[1], "所以计算一下。")
+        self.assertEqual(model.generate.call_count, 1)
 
     def test_context_conditions_only_the_current_sentence(self):
         from lecturedub_zh.translate import _group_candidate

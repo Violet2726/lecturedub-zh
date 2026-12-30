@@ -33,9 +33,9 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v19"
+VERSION = "hy-mt3-03e24699-q8-utterance-v20"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
-CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
+CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?:[-'’][a-zA-Z]+)*")
 
@@ -700,6 +700,13 @@ def _infer(model, src, terms, grouped, target_time, *, pace=5.7, context=()):
     return _choose(model, src, [(choice,) for choice in choices])[0]
 
 
+def _ends_sentence(cues, i):
+    return re.search(r"[.?!][\"’”']?$", cues[i].text) and not (
+        i + 1 < len(cues)
+        and re.match(r"^(?:is|are|of|was|were|and|but|or|to|so|which|that)\b", cues[i + 1].text)
+    )
+
+
 def _sentence_groups(cues):
     """Translate incomplete clauses together, stopping before a long gap."""
     group = []
@@ -712,11 +719,7 @@ def _sentence_groups(cues):
             yield group
             group = []
         group.append(i)
-        if re.search(r"[.?!][\"’”']?$", cue.text):
-            if i + 1 < len(cues) and re.match(
-                r"^(?:is|are|of|was|were|and|but|or|to|so|which|that)\b", cues[i + 1].text
-            ):
-                continue
+        if _ends_sentence(cues, i):
             yield group
             group = []
     if group:
@@ -737,15 +740,24 @@ def _parse_group(text, count):
     return [compact(prose(v, html.unescape)) for _, v in items]
 
 
-def _conditioned(source, terms, context):
+def _background(context):
+    if not context:
+        return ""
     history = " ".join(_source_text(c.text) for c in context)
-    return _prefix(terms) + CONTEXT_PROMPT.format(history=history, source=source)
+    return f"【背景信息】\n{history}\n\n"
+
+
+def _conditioned(source, terms, context, task="将以下文本翻译为简体中文。"):
+    request = (
+        CONTEXT_PROMPT.format(task=task, source=source) if context else f"请{task}\n\n{source}"
+    )
+    return _prefix(terms) + _background(context) + request
 
 
 def _group_candidate(model, cues, terms=None, *, context=()):
     import html
 
-    if context:
+    if context and len(cues) == 1:
         # Previous clauses condition the current translation only. Generating
         # their translations again wastes decoding and can move content.
         prompt = _conditioned(_source_text(cues[0].text), terms, context)
@@ -755,11 +767,15 @@ def _group_candidate(model, cues, terms=None, *, context=()):
         f"<s{i + 1}>{html.escape(_source_text(c.text), quote=False)}</s{i + 1}>"
         for i, c in enumerate(cues)
     )
-    prompt = _prefix(terms) + (
-        f"【待翻译文本】\n{body}\n\n【翻译任务】\n"
-        "1、逐句翻译为地道、简练的中文视频字幕，适合直接朗读。\n"
-        "2、保留原意、专名、否定、数字与所有标签，绝不能遗漏、重复或移动内容。\n"
-        "3、将【待翻译文本】翻译为简体中文，直接输出译文。"
+    prompt = (
+        _prefix(terms)
+        + _background(context)
+        + (
+            f"【待翻译文本】\n{body}\n\n【翻译任务】\n"
+            "1、逐句翻译为地道、简练的中文视频字幕，适合直接朗读。\n"
+            "2、保留原意、专名、否定、数字与所有标签，绝不能遗漏、重复或移动内容。\n"
+            "3、将【待翻译文本】翻译为简体中文，直接输出译文。"
+        )
     )
     output = model.generate(prompt, 640, temperature=0.1, penalty=1.03)
     translations = _parse_group(output, len(cues))
@@ -826,7 +842,7 @@ def _reflow(cues, anchors, paragraph, pace=5.7):
     return states[len(paragraph)][1]
 
 
-def _fluent_group(model, cues, terms, anchors, pace):
+def _fluent_group(model, cues, terms, anchors, pace, *, context=()):
     source = " ".join(_source_text(c.text) for c in cues)
     source = re.sub(
         r"(?<!\b[A-Z])\.\s+(?=(?:and|but|or|is|are|were|was|which|that|to|of)\b)", " ", source
@@ -837,12 +853,12 @@ def _fluent_group(model, cues, terms, anchors, pace):
     if sum(estimate_seconds(hint, pace) for hint in anchors) > 1.25 * window:
         budget = max(7, round(window * pace))
         task = (
-            "请把下文译成简洁流畅的中文课堂口语。忠实传达原意，省去多余的口头禅和代词，"
+            "把下文译成简洁流畅的中文课堂口语。忠实传达原意，省去多余的口头禅和代词，"
             f"尽量控制在{budget}字以内。只输出译文。"
         )
     else:
-        task = "请将以下文本翻译为简体中文。\n注意翻译的风格要严格符合〖简洁、地道的视频讲解，口语自然流畅〗"
-    paragraph = compact(model.generate(_prefix(terms) + task + "\n\n" + source, 640))
+        task = "将以下文本翻译为简体中文。\n注意翻译的风格要严格符合〖简洁、地道的视频讲解，口语自然流畅〗"
+    paragraph = compact(model.generate(_conditioned(source, terms, context, task), 640))
     return _reflow(cues, anchors, paragraph, pace)
 
 
@@ -863,12 +879,14 @@ def _translate_group(model, cues, terms, context, pace):
 
     if len(cues) == 1 or any(_literal(c.text, t) for c, t in zip(cues, terms, strict=True)):
         hint = (
-            _group_candidate(model, cues, terms[0], context=context) if context and model else None
+            _group_candidate(model, cues, terms[0], context=context)
+            if len(cues) == 1 and context and model
+            else None
         )
         return tuple(line.text for line in separate(hint[0] if hint else None))
 
     hints = {k: v for t in terms for k, v in t.items()}
-    anchors = _group_candidate(model, cues, hints)
+    anchors = _group_candidate(model, cues, hints, context=context)
     # Broken tags invalidate the whole answer. Independent translations
     # can still anchor one coherent sentence without using any broken text.
     fallback = None if anchors else separate()
@@ -877,7 +895,9 @@ def _translate_group(model, cues, terms, context, pace):
         for cue, line in zip(cues[:-1], fallback[:-1], strict=True)
     ):
         return tuple(line.text for line in fallback)
-    natural = _fluent_group(model, cues, hints, anchors or [line.text for line in fallback], pace)
+    natural = _fluent_group(
+        model, cues, hints, anchors or [line.text for line in fallback], pace, context=context
+    )
     plans = []
     for parts in (natural, anchors):
         if not parts:
@@ -921,7 +941,11 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None, checks
     rows = []
     for group in _sentence_groups(cues):
         members = [cues[j] for j in group]
-        context = _context(cues, group[0]) if len(group) == 1 else []
+        # A bounded request can end mid-sentence. Carry its tail forward
+        # as background without translating it again or adding target tags.
+        context = _context(cues, group[0])
+        if len(group) > 1 and context and _ends_sentence(cues, group[0] - 1):
+            context = []
         terms = [terms_for(_source_text(c.text), glossary) for c in members]
         key = digest(
             VERSION,
