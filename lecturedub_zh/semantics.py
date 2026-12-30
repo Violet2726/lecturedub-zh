@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from functools import lru_cache
+import math
 import re
 
 from .notation import (
@@ -145,6 +146,161 @@ def _value(s):
     if re.fullmatch(r"[-−]?\d+(?:\.\d+)?", s):
         s = number(s)
     return s.replace("两", "二").replace("〇", "零")
+
+
+# Compare explicitly stated poles, not the order in which clauses occur.
+# Keep negation separate: "not increasing" need not mean "decreasing".
+_AXES = (
+    (
+        "变化方向",
+        re.compile(
+            r"\b(increas(?:e[ds]?|ing)|ris(?:es?|ing)|grow(?:s|ing)?)\b|\b(?:decreas(?:e[ds]?|ing)|fall(?:s|ing)?|shrink(?:s|ing)?)\b",
+            re.I,
+        ),
+        re.compile(
+            r"(递增|增加|增大|增长|上升|升高|变大|越[大高多])|递减|减少|减小|下降|降低|变小|越[小低少]"
+        ),
+    ),
+    (
+        "充分与必要条件",
+        # “A necessary for B” can become “B sufficient for A”. The two
+        # operands of an implication must be assessed together.
+        re.compile(r"\b(?:(necessary)|sufficient)\b(?! (?:condition )?for\b)", re.I),
+        re.compile(r"(必要(?:条件|的)|只有)|充分(?:条件|的)|只要"),
+    ),
+)
+_DENIAL = re.compile(r"(?:\bnot(?: an?)?|\bnever|\bnon|n['’]t|不是|并非|非|不)[ -]*$", re.I)
+
+
+def _assertions(words, text):
+    result = {}
+    for term in words.finditer(text):
+        denial = _DENIAL.search(text, 0, term.start())
+        start = denial.start() if denial else term.start()
+        result[term[1] is not None, bool(denial)] = text[start : term.end()]
+    return result
+
+
+_LABEL = re.compile(r"(?<![A-Za-z0-9_])[A-Za-zα-ωΑ-Ω][A-Za-z0-9_]*")
+_SCALAR = re.compile(
+    rf"(?<![\d._A-Za-z])(?:[-−]?\d+(?:\.\d+)?|{'|'.join(CARDINAL)}\b)|负?[{_CN}]+(?:点[{_CN}]+)?",
+    re.I,
+)
+_CLAUSE = re.compile(r"[,，;；。]|\b(?:and|but|while|whereas)\b|[而但和与]", re.I)
+
+
+def _binding_swap(en, zh):
+    """Compare parallel statements by shared labels, not by mention order."""
+    if len(_SCALAR.findall(en)) < 2:
+        return None
+    left, right = Counter(_LABEL.findall(en)), Counter(_LABEL.findall(zh))
+    names = {n for n in left if left[n] == right[n] == 1}
+    if len(names) < 2:
+        return None
+
+    def pairs(text):
+        for clause in _CLAUSE.split(text):
+            labels = names.intersection(_LABEL.findall(clause))
+            values = _SCALAR.findall(clause)
+            if len(labels) == len(values) == 1:
+                yield next(iter(labels)), _value(values[0])
+
+    source, target = dict(pairs(en)), dict(pairs(zh))
+    # A list of values, a repeated label or a scale conversion is not proof
+    # of a transposition. Only surface a permutation of the same quantities.
+    if (
+        source.keys() == target.keys()
+        and source != target
+        and Counter(source.values()) == Counter(target.values())
+    ):
+        return tuple("、".join(f"{k} → {s[k]}" for k in source) for s in (source, target))
+    return None
+
+
+def _paired_claims(en, zh):
+    """Order two simple clauses by logical role or by a shared quantity."""
+    source = en.strip(" .,!?")
+    target = zh.strip("，。 ？！；")
+    if re.search(r"[;!?]|\.\s|\bif and only if\b", source, re.I) or re.search("[；。？！]", target):
+        return None
+    condition = re.fullmatch(
+        r"(?:(?:and|but|so|now),? )?(?:if|when) ([^,]+), (?:then )?([^,]+)", source, re.I
+    )
+    implication = re.fullmatch(
+        r"([^,]+?) (only if|implies|is (?:a )?(?:sufficient|necessary)(?: condition)? for) ([^,]+)",
+        source,
+        re.I,
+    )
+    if condition or implication:
+        if condition:
+            a, b = condition.groups()
+        else:
+            a, link, b = implication.groups()
+            if "necessary" in link.lower():
+                a, b = b, a
+        if m := re.fullmatch(
+            r"(如果|若|只要|只有|当)?([^，,]+?)(?:时|的话)?[，,]\s*(那么|则|就|才|便)?([^，,]+)",
+            target,
+        ):
+            if not (m[1] or m[3]):
+                return None
+            x, y = m[2], m[4]
+            if m[1] == "只有" or m[3] == "才":
+                x, y = y, x
+        elif m := re.fullmatch(r"(.+?)(?:是|为)(.+?)的(必要|充分)条件", target):
+            x, y = (m[2], m[1]) if m[3] == "必要" else (m[1], m[2])
+        elif m := re.fullmatch(r"(.+?)可(?:以)?由(.+?)推出", target):
+            x, y = m[2], m[1]
+        elif m := re.fullmatch(r"(.+?)(?:可(?:以)?推出|蕴含|意味着)(.+)", target):
+            x, y = m[1], m[2]
+        else:
+            return None
+        return "条件与结论", (a, b), (x.strip(), y.strip())
+
+    def slots(text):
+        result = {}
+        for part in _CLAUSE.split(text):
+            values = list(_SCALAR.finditer(part))
+            if len(values) != 1:
+                return {}
+            n = values[0]
+            result[_value(n[0])] = (part[: n.start()] + "_" + part[n.end() :]).strip()
+        return result
+
+    if len(_SCALAR.findall(source)) == len(_SCALAR.findall(target)) == 2:
+        left, right = slots(source), slots(target)
+        if len(left) == 2 and left.keys() == right.keys() and not _binding_swap(source, target):
+            return "数值归属", tuple(left.values()), tuple(right[k] for k in left)
+    return None
+
+
+def role_check(model, en, zh):
+    """Demand reciprocal evidence. This is a review cue, never a grading penalty."""
+    if len(en) + len(zh) > 480 or without_code(en) != en or without_code(zh) != zh:
+        return None
+    pair = _paired_claims(en, zh)
+    if not pair:
+        return None
+    name, (a, b), (x, y) = pair
+    if a == b or x == y or not all(v.strip(" _") for v in (a, b, x, y)):
+        return None
+    # Each assignment predicts exactly the same reference tokens. Compare
+    # the two complete assignments in both directions to limit fluency bias.
+    for forward in (False, True):
+
+        def loss(en, zh):
+            return model.source_loss(en, zh, predict_chinese=forward)
+
+        gap = loss(a, x) - loss(a, y) + loss(b, y) - loss(b, x)
+        if gap <= 2 * math.log(1.5):
+            return None
+    return name
+
+
+def comparison_only(text):
+    """Both operands and the operator must consume the entire utterance."""
+    m = _RELATION.search(text)
+    return bool(m and _LEFT.fullmatch(text[: m.start()]) and _RIGHT.fullmatch(text[m.end() :]))
 
 
 def _relations(text):
@@ -325,6 +481,18 @@ def audit(source, target):
             add(
                 "relation", "比较符号需核对", format_rel(expected), format_rel(actual), bool(actual)
             )
+    for axis, source_terms, target_terms in _AXES:
+        left = _assertions(source_terms, en)
+        if left and (right := _assertions(target_terms, zh)):
+            if left.keys() - right.keys() and {n for _, n in left} == {n for _, n in right}:
+                add(
+                    "direction",
+                    axis + "需核对",
+                    "、".join(left.values()),
+                    "、".join(right.values()),
+                )
+    if not expected and (swapped := _binding_swap(en, zh)):
+        add("binding", "数量与对象的对应需核对", *swapped)
     for m in _FROM_TO.finditer(en):
         actual = _ZH_FROM_TO.search(zh)
         if actual and tuple(map(_value, m.groups())) != tuple(map(_value, actual.groups())):

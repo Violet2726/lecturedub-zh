@@ -24,6 +24,131 @@ class SemanticChecks(unittest.TestCase):
                 self.assertIn(finding["level"], {"review", "conflict"})
                 self.assertIn(finding["message"], warnings(source, bad))
 
+    def test_contrasting_predicates_keep_polarity_without_requiring_a_word_order(self):
+        for en, good, bad in (
+            ("The sequence is monotonically increasing.", "该数列单调递增。", "该数列单调递减。"),
+            (
+                "The variance decreases as the sample size increases.",
+                "样本量越大，方差越小。",
+                "样本量越大，方差越大。",
+            ),
+            (
+                "The output is increasing but the input is decreasing.",
+                "输入下降，输出上升。",
+                "输入和输出都下降。",
+            ),
+            (
+                "Independence is sufficient but not necessary.",
+                "独立性不是必要条件，但它是充分条件。",
+                "独立性是必要条件，却不是充分条件。",
+            ),
+            ("A positive result is necessary.", "阳性结果是必要条件。", "阳性结果是充分条件。"),
+        ):
+            with self.subTest(source=en):
+                self.assertNotIn("direction", {r["code"] for r in audit(en, good)})
+                hints = [r for r in audit(en, bad) if r["code"] == "direction"]
+                self.assertEqual(len(hints), 1)
+                self.assertEqual(hints[0]["level"], "review")
+        for en, zh in (
+            ("The derivative is not increasing.", "导数在下降。"),
+            ("Prices rose.", "价格上涨了。"),
+            ("The rate decreases.", "速率变慢了。"),
+            ("A non-increasing function.", "一个单调递减的函数。"),
+            ("Open `decreasing`.", "打开 `decreasing`，然后增加样本。"),
+        ):
+            self.assertNotIn("direction", {r["code"] for r in audit(en, zh)})
+
+    def test_equivalent_rewording_can_exchange_roles_or_make_a_change_explicit(self):
+        for source, target in (
+            ("Continuity is necessary for differentiability.", "可微是连续的充分条件。"),
+            ("A is a sufficient condition for B.", "B 是 A 的必要条件。"),
+            ("The variance decreases as n increases.", "n 越多，方差越小。"),
+            (
+                "As the audience grows, the cost per person is lower.",
+                "观众增加时，人均成本会降低。",
+            ),
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(audit(source, target))
+
+    def test_named_values_stay_with_their_subjects_across_clause_reordering(self):
+        for source, good, swapped in (
+            (
+                "A takes 3 seconds and B takes 8 seconds.",
+                "B 用 8 秒，A 用 3 秒。",
+                "A 用 8 秒，B 用 3 秒。",
+            ),
+            ("Set x to 12 and y to 23.", "把 y 设为二十三，x 设为十二。", "x 为 23，y 为 12。"),
+            (
+                "GPU scored 0.8, CPU scored 0.5.",
+                "CPU 得 0.5 分，GPU 得 0.8 分。",
+                "CPU 得 0.8 分，GPU 得 0.5 分。",
+            ),
+        ):
+            with self.subTest(source=source):
+                self.assertNotIn("binding", {e["code"] for e in audit(source, good)})
+                evidence = [e for e in audit(source, swapped) if e["code"] == "binding"]
+                self.assertEqual(len(evidence), 1)
+                self.assertNotEqual(evidence[0]["expected"], evidence[0]["observed"])
+                self.assertIn(evidence[0]["message"], warnings(source, swapped))
+        for source, target in (
+            ("A and B take 3 and 8 seconds.", "A 用 3 秒，B 用 8 秒。"),
+            ("Compare 3 and 8 in A with 8 and 3 in B.", "比较 A 中的 8 和 3，以及 B 中的 3 和 8。"),
+            ("In A: x is 3, in B: x is 8.", "在 A 中，x 为 3，在 B 中，x 为 8。"),
+            ("Use `x = 2` and `y = 3`.", "使用 `y = 3` 和 `x = 2`。"),
+        ):
+            self.assertNotIn("binding", {e["code"] for e in audit(source, target)})
+
+    def test_role_review_requires_matching_evidence_in_both_languages(self):
+        from lecturedub_zh.semantics import role_check
+
+        source = "If the input is missing, the cursor stops."
+        candidate = "如果光标停下，输入就会缺失。"
+        model = Mock()
+        for scores in ([1, 1, 1, 1], [7, 1, 2, 3, 1, 3, 1, 4], [1.1, 1, 1.05, 1]):
+            model.source_loss.side_effect = scores
+            self.assertIsNone(role_check(model, source, candidate))
+        model.source_loss.reset_mock()
+        model.source_loss.side_effect = [3, 1, 2, 1] * 2
+        self.assertEqual(role_check(model, source, candidate), "条件与结论")
+        calls = model.source_loss.call_args_list
+        self.assertEqual(
+            [call.kwargs["predict_chinese"] for call in calls], [False] * 4 + [True] * 4
+        )
+        requests = [call.args for call in calls]
+        self.assertEqual(requests[:4], requests[4:])
+        self.assertEqual(requests[0][0], requests[1][0])
+        self.assertEqual(requests[2][0], requests[3][0])
+        self.assertEqual(requests[0][1], requests[3][1])
+        self.assertEqual(requests[1][1], requests[2][1])
+        model.source_loss.reset_mock()
+        for source, chinese in (
+            ("If it is true, if we try, then it works.", "如果尝试，就能成功。"),
+            ("If and only if it works, print.", "只有成功，才打印。"),
+            ("Return `if x, y`.", "如果是 x，就返回 y。"),
+            ("Buy 2 books and 2 pencils.", "买两本书和两支笔。"),
+            ("Buy 2 books and 3 pencils.", "买两本书。"),
+            ("A has 2 books and B has 3.", "A 有 3 本，B 有 2 本。"),
+            ("If it works, print. Now save it.", "如果成功，打印并保存。"),
+        ):
+            self.assertIsNone(role_check(model, source, chinese))
+        model.source_loss.assert_not_called()
+
+    def test_compact_math_is_measured_as_spoken_without_hiding_an_omission(self):
+        for source, target in (
+            ("x is greater than 3.", "3 < x。"),
+            ("x is not equal to 2.", "x ≠ 2。"),
+            ("Keep x less than or equal to 2.", "保持 x ≤ 2。"),
+            ("Consider e to the negative x squared.", "考虑 e^(-x²)。"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(warnings(source, target), [])
+        self.assertIn("未见中文", warnings("We need to prove that x is greater than 3.", "3 < x。"))
+        self.assertIn("比较符号需核对", warnings("x is greater than 3.", "3 > x。"))
+        self.assertIn(
+            "可能过短", warnings("Keep this entire explanation in the documentation.", "记录。")
+        )
+
     def test_no_inference_or_false_precision_for_units_and_ambiguous_groups(self):
         self.assertEqual(audit("It's more than just an example.", "这不仅仅是个例子。"), [])
         self.assertEqual(audit("In the 1940s.", "在二十世纪四十年代。"), [])

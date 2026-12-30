@@ -67,6 +67,38 @@ class Studio(unittest.TestCase):
     def do(self, op, **kwargs):
         return studio.dispatch(dict(op=op, output=str(self.job.path), **kwargs))
 
+    def test_origin_from_another_edition_cannot_classify_edits_or_target_a_review(self):
+        from lecturedub_zh.subtitles import read_srt
+
+        job = self.job
+        source = [cue.json() for cue in read_srt(job.en, job.duration)]
+        target = [cue.json() for cue in read_srt(job.zh, job.duration)]
+        approved = dict(en=source, imported=target, digest=digest(None, source, target))
+        write(job.translation, approved)
+        proof = {".cache/translation.json": sha(job.translation)}
+        write(job.run / "translate.json", dict(chinese_sha256=sha(job.zh), artifacts=proof))
+        self.assertFalse(any(row["manual"] for row in self.do("open")["lines"]))
+        unchanged = job.zh.read_bytes()
+        other = self.cues
+        for state in (
+            dict(en=source, imported=other, digest=digest(None, source, other)),
+            {},
+            None,
+        ):
+            if state is None:
+                job.translation.unlink()
+            else:
+                write(job.translation, state)
+            doc = self.do("open")
+            self.assertEqual(doc["stage"], "mux")
+            self.assertFalse(any(row["manual"] for row in doc["lines"]))
+            self.assertIn("来源", doc["warning"])
+            self.assertEqual(job.zh.read_bytes(), unchanged)
+        write(job.translation, approved)
+        saved = self.do("save", track="zh", cues=self.cues, revision=doc["revision"])
+        self.assertTrue(all(row["manual"] for row in saved["lines"]))
+        self.assertFalse(saved["warning"])
+
     def test_mismatched_counts_and_simultaneous_changes(self):
         doc = self.doc
         self.assertEqual(doc["stage"], "mux")

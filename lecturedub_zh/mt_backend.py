@@ -135,8 +135,8 @@ class Translator:
         )["choices"][0]
         return output["text"].strip() if output["finish_reason"] == "stop" else ""
 
-    def source_loss(self, english, chinese):
-        """Mean surprisal of the *same* English tokens conditioned on each candidate.
+    def source_loss(self, english, chinese, *, predict_chinese=False):
+        """Mean surprisal of fixed reference tokens conditioned on the other language.
 
         Teacher forcing costs one prefill, without generating a back-translation.
         Use the pinned binding's batch to request logits only for target positions.
@@ -145,10 +145,13 @@ class Translator:
         import numpy as np
 
         model = self.model
-        prompt = self._prompt(
-            "将以下文本翻译为英文，注意只需要输出翻译后的结果，不要额外解释：\n\n" + chinese
+        language, context, reference = (
+            ("简体中文", english, chinese) if predict_chinese else ("英文", chinese, english)
         )
-        tokens = self._tokens(english)
+        prompt = self._prompt(
+            f"将以下文本翻译为{language}，注意只需要输出翻译后的结果，不要额外解释：\n\n" + context
+        )
+        tokens = self._tokens(reference)
         if len(prompt) + len(tokens) > model.n_ctx():
             raise DubError("原句与译文超过复核上下文，请拆分英文字幕。")
         self.scored += 1

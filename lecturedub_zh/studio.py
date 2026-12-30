@@ -48,6 +48,7 @@ from .project import attempt_warning, latest, locked
 from .paths import destination, local_path
 from .review import _draft, _source_timing, checked_report, published_report
 from .subtitles import Cue, has_text, overlaps, parse_srt, read_srt, srt
+from .translate import read_origin
 
 
 def revision(job: Job):
@@ -174,11 +175,15 @@ def snapshot(job, *, include_waveform=True):
     en = read_srt(job.en, job.duration) if job.en.exists() else []
     zh = read_srt(job.zh, job.duration) if job.zh.exists() else []
     report = None
+    origin = {}
     if en and zh:
         stage = "edited"
+        receipt = read(job.run / "translate.json", {})
+        expected = receipt.get("artifacts", {}).get(".cache/translation.json")
+        origin = read_origin(job, expected)
         script_matches = job.cfg.get("spoken_sha256") == reading_fingerprint(job.path)
         source_matches = read(job.run / "asr.json", {}).get("english_sha256") == sha(job.en)
-        text_matches = read(job.run / "translate.json", {}).get("chinese_sha256") == sha(job.zh)
+        text_matches = receipt.get("chinese_sha256") == sha(job.zh)
         current = source_matches and text_matches and script_matches
         if status == "complete" and current:
             try:
@@ -209,10 +214,13 @@ def snapshot(job, *, include_waveform=True):
                 else:
                     warning, report = "配音预览不完整，请重新生成。", None
         if not report:
-            report = _draft(job)
+            report = _draft(job, origin=origin)
         if source_matches and stage != "mux":
             _source_timing(job, report)
-    origin = read(job.translation, {})
+        if not origin and (expected or job.translation.exists()):
+            warning += (
+                "译稿来源记录缺失或不符，无法识别手改。请还原记录或在新任务中导入核对后的定稿。"
+            )
     initial = origin.get("auto") or origin.get("imported") or []
     baseline = {
         (c["start"], c["end"], c["text"])

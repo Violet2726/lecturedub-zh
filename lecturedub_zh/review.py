@@ -7,12 +7,12 @@ from pathlib import Path
 from .common import CommandError, DubError, Job, digest, ff, read, sha, write, write_text
 from .language import read_overrides, reading_notes, spoken
 from .common import reading_fingerprint
-from .translate import translation_notes
+from .translate import read_origin, translation_notes
 
 
-def annotate(item, english, glossary, info=None):
+def annotate(item, english, glossary, info=None, *, checks=None):
     """The same checks run on text before synthesis and on the chosen recording."""
-    notes, evidence = translation_notes(english, item["text"], glossary)
+    notes, evidence = translation_notes(english, item["text"], glossary, checks)
     qc = item.get("qc") or {}
     notes.extend(reading_notes(item["text"], item["spoken"], qc.get("transcript", "")))
     row = dict(
@@ -53,12 +53,13 @@ def annotate(item, english, glossary, info=None):
     )
 
 
-def _draft(job):
+def _draft(job, *, origin=None):
     from .captions import paired
     from .subtitles import read_srt
 
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
     overrides = read_overrides(job)
+    checks = (read_origin(job) if origin is None else origin).get("checks")
     rows = []
     for cue, page in zip(zh, paired(zh, en), strict=True):
         item = dict(
@@ -66,7 +67,7 @@ def _draft(job):
             **cue.json(),
             spoken=overrides.get(cue) or spoken(cue.text, job.cfg.get("readings")),
         )
-        rows.append(annotate(item, page.en, job.cfg.get("glossary", {})))
+        rows.append(annotate(item, page.en, job.cfg.get("glossary", {}), checks=checks))
     return dict(video_ms=job.duration, count=len(rows), lines=rows)
 
 

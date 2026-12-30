@@ -215,6 +215,68 @@ class SemanticReuse(unittest.TestCase):
         result = translate(self.job)
         return result["generated"], read_srt(self.job.zh, self.job.duration)
 
+    def test_model_evidence_follows_the_exact_bilingual_pair_across_reuse_and_edits(self):
+        from lecturedub_zh.common import DubError, read, write
+        from lecturedub_zh.review import _draft
+        from lecturedub_zh.subtitles import srt
+        from lecturedub_zh.translate import translate
+
+        source = Cue(0, 3500, "The drum holds 8 liters and the jar holds 3 liters.")
+        swapped = "桶装 3 升，罐装 8 升。"
+        self.job.en.write_text(srt([source]), encoding="utf8")
+        self.single.side_effect = lambda *a, **kw: _Line(swapped, [], (0, 0, 0), 3, 3.5)
+        loss = self.engine.return_value.source_loss
+        loss.side_effect = [3, 1, 2, 1] * 4
+
+        def check(count):
+            result = translate(self.job)
+            self.assertEqual(result["generated"], count)
+            cues = [e for flag in result["flags"] for e in flag["evidence"] if e["code"] == "roles"]
+            self.assertEqual(len(cues), 1)
+            self.assertEqual(cues[0]["level"], "review")
+            self.assertIn(cues[0], _draft(self.job)["lines"][0]["translation_checks"])
+
+        check(1)
+        check(0)
+        self.job.zh.unlink()
+        check(0)
+        self.assertEqual(loss.call_count, 8)
+        (entry,) = self.folder.glob("*.json")
+        write(entry, {**read(entry), "role": None})
+        self.job.zh.unlink()
+        check(1)
+        self.assertEqual(loss.call_count, 16)
+        edited = srt([Cue(0, 3500, "罐装 3 升，桶装 8 升。")])
+        self.job.zh.write_text(edited, encoding="utf8")
+        self.assertFalse(
+            any(
+                e["code"] == "roles"
+                for flag in translate(self.job)["flags"]
+                for e in flag["evidence"]
+            )
+        )
+        self.assertFalse(
+            any(e["code"] == "roles" for e in _draft(self.job)["lines"][0]["translation_checks"])
+        )
+        origin = read(self.job.translation)
+        write(self.job.translation, {**origin, "checks": {}})
+        with self.assertRaises(DubError):
+            translate(self.job)
+        self.assertEqual(self.job.zh.read_text(encoding="utf8"), edited)
+        self.assertEqual(loss.call_count, 16)
+
+    def test_manual_caption_never_loads_translator_for_role_checks(self):
+        from lecturedub_zh.review import _draft
+
+        source = Cue(0, 3500, "If a function is differentiable, then it is continuous.")
+        supplied = Cue(0, 3500, "函数可导，就一定连续。")
+        self.job.cfg["chinese"] = [supplied.json()]
+        self.assertEqual(self.run_track([source]), (0, [supplied]))
+        self.job.cfg.pop("chinese")
+        self.assertEqual(self.run_track([source]), (0, [supplied]))
+        self.assertFalse(_draft(self.job)["lines"][0]["translation_checks"])
+        self.engine.assert_not_called()
+
     def test_context_exact_duration_and_moving_the_whole_group(self):
         a, b = Cue(0, 1500, "Tools."), Cue(1500, 3500, "They work.")
         outside = Cue(6000, 8000, "A new topic.")
@@ -566,3 +628,13 @@ class SourceScoring(unittest.TestCase):
         self.assertTrue(all(x.kwargs["logits_all"] for x in chunks))
         self.assertEqual(model.reset.call_count, 2)
         self.assertEqual(engine.scored, 1)
+        model.tokenize.side_effect = [[3, 4], [6, 7, 8]]
+        model._ctx.get_logits.side_effect = [
+            a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)) for a in outputs
+        ]
+        score = engine.source_loss("something", "某物", predict_chinese=True)
+        self.assertLess(score, 1e-4)
+        prompt, target = [c.args[0].decode() for c in model.tokenize.call_args_list[-2:]]
+        self.assertIn("翻译为简体中文", prompt)
+        self.assertTrue(prompt.endswith("something"))
+        self.assertEqual(target, "某物")

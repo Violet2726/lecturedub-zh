@@ -6,6 +6,8 @@ from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
+import hashlib
+import json
 import math
 import time
 import re
@@ -28,10 +30,10 @@ from .notation import (
     verbal_math,
     arithmetic,
 )
-from .semantics import HALF, _CN, audit, half_count
+from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v18"
+VERSION = "hy-mt3-03e24699-q8-utterance-v19"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "【背景信息】\n{history}\n\n请结合背景信息将以下文本翻译为简体中文。\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -348,9 +350,16 @@ def warnings(en, zh, *, evidence=None):
         t.kind in ("formula", "scientific", "path", "code") for t in technical_spans(zh)
     )
     if not literal and not HAN.search(zh) and n >= 3:
-        issues.append("未见中文")
+        literal = comparison_only(normalized) and comparison_only(zh.strip("。. "))
+        if not literal:
+            issues.append("未见中文")
     if not literal and n >= 6 and size < n * 0.72:
-        issues.append("可能过短")
+        # The written length of a compact formula omits its spoken operators.
+        if (
+            not any(t.kind == "formula" for t in technical_spans(zh))
+            or units(spoken(zh)) < n * 0.72
+        ):
+            issues.append("可能过短")
     if not literal and size > max(14, n * 3.0 + 3):
         issues.append("可能过长")
     if re.search(r"(.{4,})\1{2,}", zh) or re.search(
@@ -899,7 +908,7 @@ def _context(cues, i):
     return cues[first:i]
 
 
-def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None):
+def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None, checks=None):
     """Commit a whole semantic group together, or regenerate it together.
 
     The prompt and reflow use every member's terms and exact duration. Absolute
@@ -924,12 +933,14 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None):
         )
         tag = folder / (key + ".json")
         info = read(tag, {})
-        texts = info.get("texts") if isinstance(info, dict) else None
+        texts = info.get("texts")
+        role = info.get("role")
         if not (
             isinstance(texts, list)
             and len(texts) == len(members)
             and all(isinstance(t, str) and t.strip() for t in texts)
-            and info.get("digest") == digest(key, texts)
+            and (role is None or len(members) == 1 and isinstance(role, str))
+            and info.get("digest") == digest(key, texts, role)
         ):
             needs_model = any(not _literal(c.text, t) for c, t in zip(members, terms, strict=True))
             if engine is None and needs_model:
@@ -937,9 +948,17 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None):
                 engine = Translator()
                 load_seconds = time.monotonic() - t0
             texts = _translate_group(engine if needs_model else None, members, terms, context, pace)
-            write(tag, dict(texts=texts, digest=digest(key, texts)))
+            # A fluent multi-cue translation may intentionally move a predicate.
+            role = (
+                role_check(engine, _source_text(members[0].text), texts[0])
+                if needs_model and len(members) == 1
+                else None
+            )
+            write(tag, dict(texts=texts, role=role, digest=digest(key, texts, role)))
             generated += len(members)
             progress("翻译", group[-1] + 1, len(cues))
+        if role and checks is not None:
+            checks[digest(members[0].text, texts[0])] = role
         rows.extend(Cue(c.start, c.end, t) for c, t in zip(members, texts, strict=True))
     if stats is not None:
         stats.update(
@@ -1018,20 +1037,63 @@ def _merge(previous, current, new, source, old_source):
     return rows, kept
 
 
-def translation_notes(source, text, glossary):
+def _origin_proof(record):
+    baseline = record.get("imported") or record.get("auto")
+    if "checks" in record:
+        baseline = dict(cues=baseline, checks=record["checks"])
+    return digest(record.get("key"), record.get("en"), baseline)
+
+
+def read_origin(job, expected=None):
+    """Metadata can describe edits only if it belongs to this edition."""
+    path = job.translation
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        raw = path.read_bytes()
+        if expected is not None and hashlib.sha256(raw).hexdigest() != expected:
+            return {}
+        origin = json.loads(raw)
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeError):
+        return {}
+    if (
+        not isinstance(origin, dict)
+        or ("auto" in origin) == ("imported" in origin)
+        or not isinstance(baseline := origin.get("auto", origin.get("imported")), list)
+        or not baseline
+        or not isinstance(origin.get("checks", {}), dict)
+        or not all(isinstance(v, str) for v in origin.get("checks", {}).values())
+        or origin.get("digest") != _origin_proof(origin)
+    ):
+        return {}
+    return origin
+
+
+def translation_notes(source, text, glossary, checks=None):
     if not source:
         return ["未对应英文"], []
     evidence = audit(_source_text(source), text)
+    if checks and (role := checks.get(digest(source, text))):
+        evidence = [
+            *evidence,
+            dict(
+                code="roles",
+                level="review",
+                message=role + "可能对调",
+                expected=source,
+                observed=text,
+            ),
+        ]
     notes = warnings(source, text, evidence=evidence)
     notes.extend(terminology_notes(source, text, glossary))
     return notes, evidence
 
 
-def _flags(english, chinese, glossary):
+def _flags(english, chinese, glossary, checks=None):
     flags = []
     for i, (cue, ids) in enumerate(zip(chinese, overlaps(chinese, english), strict=True), 1):
         source = " ".join(english[j].text for j in ids)
-        notes, evidence = translation_notes(source, cue.text, glossary)
+        notes, evidence = translation_notes(source, cue.text, glossary, checks)
         if notes:
             flags.append(dict(line=i, notes=notes, evidence=evidence))
     return flags
@@ -1047,20 +1109,19 @@ def translate(job: Job):
     glossary = {k: v for k, v in suggest_terms(en).items() if k.casefold() not in override}
     glossary.update(user)
     tag = job.translation
-    old = read(tag, {})
-    if (target or tag.exists()) and not job.cfg.get("chinese"):
-        payload = old.get("imported") or old.get("auto")
-        if not payload or old.get("digest") != digest(old.get("key"), old.get("en"), payload):
-            raise DubError(
-                "译稿来源记录缺失或损坏。请还原备份，或核对后新建任务并选择中文定稿（--chinese）。",
-                kind="cache",
-            )
+    old = read_origin(job)
+    if (target or tag.exists()) and not old and not job.cfg.get("chinese"):
+        raise DubError(
+            "译稿来源记录缺失或损坏。请还原备份，或核对后新建任务并选择中文定稿（--chinese）。",
+            kind="cache",
+        )
     sources = [c.json() for c in en]
     supplied = job.cfg.get("chinese") or old.get("imported")
     if supplied:
         previous = old.get("imported", old.get("auto"))
         target = accept_track(job, job.zh, supplied, previous)
-        write(tag, dict(en=sources, imported=supplied, digest=digest(None, sources, supplied)))
+        record = dict(en=sources, imported=supplied)
+        write(tag, dict(record, digest=_origin_proof(record)))
         return dict(
             summary=f"使用本地中文字幕 {len(target)} 条，跳过翻译",
             total=len(target),
@@ -1078,11 +1139,11 @@ def translate(job: Job):
             total=len(target),
             generated=0,
             cached=True,
-            flags=_flags(en, target, user),
+            flags=_flags(en, target, user, old.get("checks")),
         )
-    stats = {}
+    stats, checks = {}, {}
     automatic, n = _load(
-        en, glossary, job.cache_dir("translations"), device, pace=pace, stats=stats
+        en, glossary, job.cache_dir("translations"), device, pace=pace, stats=stats, checks=checks
     )
     final, kept = automatic, 0
     if target:
@@ -1103,10 +1164,12 @@ def translate(job: Job):
         raise DubError(
             "翻译期间字幕已变更，保留手改稿。重新运行将复用已完成的翻译组。", kind="conflict"
         )
-    snapshot = [x.json() for x in automatic]
-    write(tag, dict(key=key, en=sources, auto=snapshot, digest=digest(key, sources, snapshot)))
+    record = dict(key=key, en=sources, auto=[x.json() for x in automatic])
+    if checks:
+        record["checks"] = checks
+    write(tag, dict(record, digest=_origin_proof(record)))
     job.save_user_file(job.zh, data)
-    flags = _flags(en, final, user)
+    flags = _flags(en, final, user, checks)
     return dict(
         summary=f"新翻译 {n}/{len(en)} 条，保留手改 {kept} 条，提示核对 {len(flags)} 条",
         total=len(final),

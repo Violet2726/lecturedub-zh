@@ -33,6 +33,7 @@ from .captions import compose, prepare_files
 from .subtitles import Cue, read_srt
 from .synthesize import metadata, recording, wav
 from .review import annotate
+from .translate import read_origin
 
 FIT = "speech-wsola-48-pause-v2"
 MUX = "dub-aac48-video-origin-v3"
@@ -313,6 +314,7 @@ def align(job: Job):
     from .captions import paired
 
     pairs = list(paired(zh, en))
+    checks = read_origin(job).get("checks")
     aligned, report, generated = [], [], []
     for i, item in enumerate(items):
         next_start = items[i + 1]["start"] if i + 1 < len(items) else job.duration
@@ -324,7 +326,7 @@ def align(job: Job):
             generated.append(i + 1)
         aligned.append((item["start"], path, info["audio"]))
         english = pairs[i].en
-        row = annotate(item, english, job.cfg.get("glossary", {}), info)
+        row = annotate(item, english, job.cfg.get("glossary", {}), info, checks=checks)
         report.append(row)
         progress("对齐", i + 1, len(items))
     mix_key = digest([(t, a["sha256"]) for t, _, a in aligned], job.duration)
