@@ -7,7 +7,7 @@ import math
 import time
 from .reference import median_pitch
 from .language import pronunciation
-from .notation import UNITS, _DIGITS, number
+from .notation import UNITS, _DIGITS, number, technical_spans
 from .semantics import math_key
 
 from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, read, write
@@ -130,13 +130,18 @@ def compare(text, transcript):
         critical.append("回听未确认幂运算的读音")
     if any(sign in transcript and sign not in text for sign in ("µ", "μ")):
         critical.append("回听出现额外的数学符号")
+    mismatch = (edits >= 2 and error > 0.095) or error > 0.33
+    if mismatch and not critical and any(s.kind == "formula" for s in technical_spans(transcript)):
+        # Written x² does not tell us whether the speaker said x 平方 or
+        # x 的平方. Keep the raw distance, compare the complete readings.
+        mismatch = _tokens(math_key(a), tones=True) != _tokens(math_key(b), tones=True)
     return {
         "critical": critical,
         "transcript": transcript,
         "edits": edits,
         "units": len(ref),
         "error": round(error, 4),
-        "suspect": not hyp or bool(critical) or (edits >= 2 and error > 0.095) or error > 0.33,
+        "suspect": not hyp or bool(critical) or mismatch,
     }
 
 

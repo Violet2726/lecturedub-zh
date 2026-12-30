@@ -270,6 +270,23 @@ class Science(unittest.TestCase):
             compare("负左括号，x 加 y，右括号", "副左括号，x 加 y，右括号")["critical"]
         )
 
+    def test_written_powers_do_not_manufacture_spoken_differences(self):
+        source = "这里以 e 为底，指数是 x 平方加 y 平方，整体取负。"
+        symbolic = "这里以e为底,指数是x²加y²,整体取负。"
+        result = compare(source, symbolic)
+        self.assertEqual(result["transcript"], symbolic)
+        self.assertEqual((result["edits"], result["units"], result["error"]), (2, 20, 0.1))
+        self.assertFalse(result["suspect"])
+        for heard in ("x²减y²", "x³加y²", "x²加z²", "x²加y", "x²加y²的相反数"):
+            with self.subTest(heard=heard):
+                self.assertTrue(compare(source, symbolic.replace("x²加y²", heard))["suspect"])
+        self.assertTrue(compare(source, symbolic.replace("取负", "取正"))["suspect"])
+        self.assertTrue(compare(source, symbolic.replace("指数是", ""))["suspect"])
+        # There is no evidence here that ASR expanded a written symbol.
+        self.assertTrue(
+            compare(source, symbolic.replace("x²加y²", "x 的平方加 y 的平方"))["suspect"]
+        )
+
     def test_sign_instruction_is_separate_from_the_next_word(self):
         source = "为了先给出一个简单的例子，我们在这里选取正态分布。"
         self.assertFalse(compare(source, source.replace("选取", "选择"))["critical"])

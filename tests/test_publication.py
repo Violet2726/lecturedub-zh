@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from lecturedub_zh import project
-from lecturedub_zh.common import DubError, digest, file_identity, read, record, sha, write
+from lecturedub_zh.common import CODE, DubError, digest, file_identity, read, record, sha, write
 from lecturedub_zh.review import _draft, publish_review
 from lecturedub_zh.subtitles import Cue, srt
 
@@ -731,10 +731,13 @@ raise SystemExit(cli.main())
                 "--stop-after",
                 "translate",
             ],
+            cwd=CODE,
             timeout=60,
             capture_output=True,
         )
-        self.assertEqual(child.returncode, 1, child.stderr.decode("utf-8", "replace"))
+        reason = child.stderr.decode("utf-8", "replace")
+        self.assertEqual(child.returncode, 1, reason)
+        self.assertIn("[conflict]", reason)
         self.assertIsNone(read(target / "job.json")["current"])
         self.assertEqual(read(target / "last-run.json")["error_kind"], "conflict")
         self.assertFalse((target / "zh.srt").exists())
