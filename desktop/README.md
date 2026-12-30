@@ -16,7 +16,7 @@ if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $expected) { throw '文件校
 gh attestation verify $exe --repo Violet2726/lecturedub-zh --source-ref refs/heads/main --signer-workflow Violet2726/lecturedub-zh/.github/workflows/release.yml
 ```
 
-**批量部署**　[GitHub Packages](https://github.com/users/Violet2726/packages?repo_name=lecturedub-zh) 的 `LectureDub.ZH.Windows` 将同一安装程序及两个校验文件放在 `tools` 目录。还原包不会运行安装程序。待目标版本在包页面可用后，已配置 [GitHub NuGet 凭据](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) 的部署机可运行下列命令。离线环境也可从发布页下载 `.nupkg`，将 `-Source` 改为本地包目录。
+**批量部署**　[GitHub Packages](https://github.com/Violet2726/lecturedub-zh/pkgs/nuget/LectureDub.ZH.Windows) 的 `LectureDub.ZH.Windows` 将同一安装程序及两个校验文件放在 `tools` 目录。还原包不会运行安装程序。已配置 [GitHub NuGet 凭据](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) 的部署机可运行下列命令。离线环境也可从发布页下载 `.nupkg`，将 `-Source` 改为本地包目录。
 
 ```powershell
 nuget install LectureDub.ZH.Windows -Version 0.15.0 -Source https://nuget.pkg.github.com/Violet2726/index.json -OutputDirectory .\packages -NonInteractive
@@ -24,13 +24,13 @@ nuget install LectureDub.ZH.Windows -Version 0.15.0 -Source https://nuget.pkg.gi
 
 ## 安装和升级
 
-以下工作区和恢复行为对应 0.15.0 源码。正式发布版本以下载页的标签和构建证明为准。
+本说明适用于 [0.15.0](https://github.com/Violet2726/lecturedub-zh/releases/tag/v0.15.0)。升级前请备份原片、任务目录和本地草稿，保留已有的离线资源和运行库。
 
 1. 退出正在运行的工作站，运行下载的 x64 安装程序，从开始菜单打开 **LectureDub ZH**。已在 Windows 11 x64 上验证。按当前用户安装，内含 .NET 10、WPF、LibVLC、Python 3.12 和引擎代码，无需 WSL、系统 Python 或管理员权限。
 2. **首次使用** 时点 **准备引擎 → 导入离线资源**，选择同时包含 `models`、`windows`、`wheelhouse` 和 `.tools/fonts` 的父目录。只在需要下载时点 **联网准备**。下载及展开建议在系统盘预留 30 GB，另为视频任务留足空间。生成依赖本机 NVIDIA CUDA 和可用的显卡驱动。
 3. **已有安装** 时直接运行新安装包。程序在同一磁盘展开后切换版本，保留模型、任务与校订。若提示文件被占用，关闭应用和打开程序目录的其他工具后重试。点左下角的引擎状态可校验模型与关键运行库、设置新任务目录。启动时按发行清单检查模型与原生依赖的存在和长度。完整校验读取文件内容。每轮首次加载模型前核对相应权重，持有只读共享句柄期间才复用已成功的校验。已有工作稿读完即可校对，生成需等引擎就绪。中途取消完整校验不会得到通过结论。
 
-升级前请备份工作稿。工作站与 Python 引擎应由同一个安装包提供。通信版本不一致时请关闭应用，使用同一版本的完整安装包修复。首次安装在程序目录就位后被打断时，重新运行安装包会核对目录和当前用户登记的配对标记。程序目录若缺少登记信息，先把目录完整另存，确认原件安全后再安装。卸载时遇到占用会保留重试入口。运行库修复若中断，再次导入离线包会先检查并恢复被中断的切换。若提示备份缺失、记录损坏或目标已改变，请保留报错中的目录和安装记录，先备份再处理。
+工作站与 Python 引擎应由同一个安装包提供。通信版本不一致时请关闭应用，使用同一版本的完整安装包修复。首次安装在程序目录就位后被打断时，重新运行安装包会核对目录和当前用户登记的配对标记。程序目录若缺少登记信息，先把目录完整另存，确认原件安全后再安装。卸载时遇到占用会保留重试入口。运行库修复若中断，再次导入离线包会先检查并恢复被中断的切换。若提示备份缺失、记录损坏或目标已改变，请保留报错中的目录和安装记录，先备份再处理。
 
 安装或修复资源会核对文件内容，在包含大量小文件的磁盘上可能需要几分钟。无法证明可以移除的原运行库保留在 `Runtime\work\previous-runtime-*`，被替换的模型保留在 `Runtime\work\previous-models-*`。请在确认新环境正常且旧目录没有私人文件后再处理这些副本。新环境会登记完整目录摘要，之后的完整校验也会检查 Python 文件。未登记目录摘要的环境只报告已核对的文件范围。快速检查、摘要核验和实际推理分别判断，显卡及驱动仍须满足生成要求。
 
@@ -78,7 +78,8 @@ nuget install LectureDub.ZH.Windows -Version 0.15.0 -Source https://nuget.pkg.gi
 - 主动停止后任务标为 **可继续**。如果另有 **任务库状态未保存** 提示，请先检查文件占用、写入权限和剩余空间，悬停可查看系统信息。任务记录已被外部修改时，请保留磁盘文件，重新打开工作站核对。
 - 一次生成失败或停止，不会把未提交的稿件或视频当作完成版本。工作稿、读稿和设置仍与旧成片一致时，可以继续导出已验证的版本。若刚刚停止，系统可能仍在释放文件锁，稍后重试即可。遇到冲突请备份整个任务目录，保留 `job.json`、`runs`、`.cache` 和 `edits`，不要只复制或删除其中一部分。
 - 生成中外部稿件变化时，请检查本轮运行目录下的 `previous-*.srt` 和 `unpublished-*.srt`。前者保存原稿副本，后者是未发布的候选。先备份再与现有工作稿比对。
-- 如果提示稿件来源缺失或损坏，先还原匹配的完整备份。只有工作稿可用时，保留原任务，核对字幕后用同一原片另建任务，按需选择 `en.srt` 作为英文原稿、`zh.srt` 作为中文定稿。指定中文定稿会跳过翻译，不会自动按新的英文改写旧译文。
+- 旧成片若包含可切换的原声却缺少语种记录，工作站会保留旧片，要求更新后再导出。多音轨素材先确认讲解轨。不确定时请保留原任务，另建任务试听。
+- 改字和调时后重译无法可靠对应，或稿件来源记录损坏时，先备份完整任务，优先还原匹配的备份。若只剩经核实的双语稿，可用同一原片另建任务，选择 `en.srt` 作为英文原稿、`zh.srt` 作为中文定稿。指定中文定稿会跳过翻译，不会按新英文自动改写译文。SRT 不含单独指定的读法，在新任务的 **读稿与回听** 中核对并按需补回。
 - 短暂停笔后自动保留本地草稿。长时间连续输入时也会分段保存。意外退出只能恢复到上次成功写入，重要修改请按 Ctrl+S 写入工作稿。任务记录、草稿或偏好在外部修改后，原窗口会拒绝直接覆盖。切换任务或退出时，可将本窗口尚未保存的改稿单独另存为 SRT。重启时按版本恢复当前句和草稿。有待修正的文字或相邻时间重叠时，定位到第一处问题。外部稿件变化时选择 **重新载入**，冲突草稿另存为 SRT，按提示的路径比对两份内容。草稿损坏时默认保留原件，暂停生成和交付。可选 **备份并载入**，将原文件保留为 `Drafts` 下的 `.invalid.json`，打开上次保存的工作稿。若选择取消，文件原位不动。还原文件后点 **重新载入**。
 - 打开时核对原片内容摘要，使用期间共享只读打开原片。要移动它，请先切换任务或关闭工作站。如果原片已移动，重新定位同一份文件。可通过 **打开已有任务** 选择含 `job.json` 的 Windows 任务目录。生成失败时参阅窗口提示和任务详情。
 - 在 **本地引擎与存储** 查看引擎所在目录和磁盘空间。若运行库通过目录联接存放在其他本地磁盘，保留联接及目标目录。新任务应选在运行库以外。
