@@ -80,7 +80,7 @@ internal sealed class SentenceView : FrameworkElement
             double size = TextElement.GetFontSize(this);
             // Stack the time and number above the text if fewer than 17 ideographs would fit.
             stacked = width - 105 < 17 * size;
-            height = stacked ? 32 : 12;
+            height = stacked ? 26 : 9;
             Format(row.Chinese, size, Color("Text"));
             if (row.English.Length > 0)
             {
@@ -88,7 +88,7 @@ internal sealed class SentenceView : FrameworkElement
                 Format(row.English, size - 2, Color("SourceInk"));
             }
             // Gutter metadata never changes a paragraph's height on approval.
-            height = Math.Max(Math.Ceiling(height) + 12, stacked ? 48 : 66);
+            height = Math.Max(Math.Ceiling(height) + 9, stacked ? 48 : 64);
         }
         // This item wraps to its viewport. Reporting a preferred width makes
         // VirtualizingStackPanel retain the widest recycled row after a resize.
@@ -189,36 +189,37 @@ internal sealed class SentenceView : FrameworkElement
     protected override HitTestResult? HitTestCore(PointHitTestParameters test)
     {
         Point p = test.HitPoint;
-        return (stacked ? p.Y < 32 : p.X < TextLeft) ? new PointHitTestResult(this, p) : null;
+        return (stacked ? p.Y < 26 : p.X < TextLeft) ? new PointHitTestResult(this, p) : null;
     }
 
     protected override void OnRender(DrawingContext dc)
     {
         if (DataContext is not ReviewRow row) return;
-        string tint = Selector.GetIsSelected(this) ? "Accent" : "Muted";
+        bool selected = Selector.GetIsSelected(this);
+        string tint = selected ? "Accent" : "Muted";
         var time = Text(row.Time, mono, 12, tint);
         var number = Text("#" + row.Number, mono, 12, tint);
         string badge = row.Reviewed ? "" : row.Badge;
         void Draw(FormattedText value, double x, double y) =>
             dc.DrawText(value, new Point(Pixel(x), Pixel(y + value.Baseline) - value.Baseline));
-        double timeTop = 12 + (Leading(TextElement.GetFontSize(this)) - time.Height) / 2;
+        double timeTop = 9 + (Leading(TextElement.GetFontSize(this)) - time.Height) / 2;
         double numberTop = timeTop + (badge.Length == 0 ? 22 : 16);
         if (stacked)
         {
-            Draw(time, 20, 10);
-            Draw(number, 32 + time.Width, 10);
+            Draw(time, 20, 7);
+            Draw(number, 32 + time.Width, 7);
         }
         else
         {
             Draw(time, 68 - time.Width, timeTop);
-            Draw(number, 68 - number.Width, numberTop);
+            if (selected || row.SearchHit) Draw(number, 68 - number.Width, numberTop);
         }
         if (row.Reviewed)
         {
             // Approved cues can fill the whole viewport. Keep the number in
             // place and leave the text label to the tooltip and screen reader.
-            double x = stacked ? 36 + time.Width + number.Width : 49 - number.Width;
-            dc.PushTransform(new MatrixTransform(2d / 3, 0, 0, 2d / 3, Pixel(x), Pixel(stacked ? 9 : numberTop - 1)));
+            double x = stacked ? 36 + time.Width + number.Width : selected || row.SearchHit ? 49 - number.Width : 52;
+            dc.PushTransform(new MatrixTransform(2d / 3, 0, 0, 2d / 3, Pixel(x), Pixel(stacked ? 6 : numberTop - 1)));
             dc.DrawGeometry(null, new Pen(Color("Success"), 2.6), (Geometry)FindResource("Icon.Check"));
             dc.Pop();
         }
@@ -226,7 +227,7 @@ internal sealed class SentenceView : FrameworkElement
         {
             string key = row.Dirty ? "Info" : row.Conflict ? "Coral" : row.Flagged ? "Amber" : "Info";
             var label = Text(badge, App.Body, 12, key);
-            Draw(label, stacked ? 46 + number.Width + time.Width : 68 - label.Width, stacked ? 8 : numberTop + 15);
+            Draw(label, stacked ? 46 + number.Width + time.Width : 68 - label.Width, stacked ? 6 : numberTop + (selected || row.SearchHit ? 15 : 3));
         }
         // A hit can span a soft wrap. Locate it once, then ask each participating
         // line for the exact glyph bounds without changing kerning or line breaks.

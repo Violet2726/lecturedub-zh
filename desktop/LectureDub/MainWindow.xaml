@@ -240,10 +240,12 @@
                     </Grid.RowDefinitions>
                     <Border x:Name="Transcript" Grid.RowSpan="3" PreviewMouseWheel="ZoomReading" Background="{DynamicResource Panel}">
                         <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <Border x:Name="TranscriptHeader" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1" Padding="22,16,16,0">
-                                <StackPanel>
-                                    <DockPanel>
+                                <Grid>
+                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <DockPanel x:Name="SearchTools" Grid.ColumnSpan="2" VerticalAlignment="Center">
                                         <TextBlock x:Name="TranscriptTitle" Text="双语稿" FontSize="17" FontWeight="SemiBold" Margin="0,0,9,0" VerticalAlignment="Center"/>
                                         <TextBlock x:Name="TotalText" Style="{StaticResource Small}" FontSize="12.5"/>
                                         <Button x:Name="ReviewSizeButton" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="ShowMenu"
@@ -284,10 +286,10 @@
                                             </Grid>
                                         </DockPanel>
                                     </DockPanel>
-                                    <DockPanel x:Name="FilterBar" Margin="-6,7,0,0" Height="38">
+                                    <DockPanel x:Name="FilterBar" Grid.Row="1" Grid.ColumnSpan="2" Margin="-6,7,0,0" Height="38">
                                         <Button x:Name="NextReview" DockPanel.Dock="Right" Foreground="{DynamicResource Amber}" Click="NextIssue" ToolTip="下一处待复核   F4" AutomationProperties.Name="下一处待复核" Style="{StaticResource Quiet}" Padding="5,0" Margin="0,0,0,4">
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock x:Name="NextLabel" Text="下一处" Margin="0,0,5,0" FontSize="13"/>
+                                                <TextBlock x:Name="NextLabel" Text="下一条" Margin="0,0,5,0" FontSize="13"/>
                                                 <ContentControl Style="{StaticResource Glyph}" Content="{StaticResource Icon.ArrowDown}" FontSize="15"/>
                                             </StackPanel>
                                         </Button>
@@ -300,20 +302,6 @@
                                                 <TextBlock x:Name="FollowLabel" Text="回到播放位置" FontSize="13" Margin="6,0,0,0"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="Counts" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="5,0,3,4"
-                                            DockPanel.Dock="Right" Padding="6,2" Click="NextUnchecked" ToolTipService.ShowOnDisabled="True"
-                                            AutomationProperties.AcceleratorKey="Shift+F4" AutomationProperties.Name="{Binding Text, ElementName=ReviewedCount}"
-                                            AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Grid Width="15" Height="15" Margin="0,0,8,0">
-                                                    <Ellipse Stroke="{DynamicResource Edge}" StrokeThickness="2"/>
-                                                    <Ellipse x:Name="CheckedArc" StrokeThickness="2" RenderTransformOrigin="0.5,0.5">
-                                                        <Ellipse.RenderTransform><RotateTransform Angle="-90"/></Ellipse.RenderTransform>
-                                                    </Ellipse>
-                                                </Grid>
-                                                <TextBlock x:Name="ReviewedCount" Style="{StaticResource Small}" FontSize="12.5"/>
-                                            </StackPanel>
-                                        </Button>
                                         <StackPanel Orientation="Horizontal">
                                             <RadioButton x:Name="AllTab" Content="全部" Style="{StaticResource Choice}" GroupName="filter" IsChecked="True" Checked="FilterChanged" Tag="all"/>
                                             <RadioButton x:Name="ReviewTab" ToolTip="机器提示，需人工判断。没有提示也可继续逐句校对。" Content="待复核" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="review"/>
@@ -321,7 +309,7 @@
                                             <RadioButton x:Name="DoneTab" Content="已核对" Style="{StaticResource Choice}" GroupName="filter" Checked="FilterChanged" Tag="marked" Margin="0"/>
                                         </StackPanel>
                                     </DockPanel>
-                                </StackPanel>
+                                </Grid>
                             </Border>
                             <ListBox x:Name="Lines" Grid.Row="1" Margin="0,3,0,0" ScrollViewer.ScrollChanged="TranscriptScrolled"
                                 VirtualizingPanel.CacheLength="0" SelectionChanged="SelectLine" MouseDoubleClick="ListenSelected" AutomationProperties.Name="双语字幕时间线">
@@ -335,6 +323,33 @@
                                             Selector.IsSelected="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=OneWay}"/></DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
+                            <Border x:Name="ReviewFooter" Grid.Row="2" Visibility="Collapsed" BorderBrush="{DynamicResource Divider}"
+                                    BorderThickness="0,1,0,0" Padding="12,4,10,4">
+                                <DockPanel>
+                                    <Button x:Name="Counts" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="6,0,0,0"
+                                        DockPanel.Dock="Right" Padding="6,2" Click="NextUnchecked" ToolTipService.ShowOnDisabled="True"
+                                        AutomationProperties.AcceleratorKey="Shift+F4" AutomationProperties.Name="{Binding Text, ElementName=ReviewedCount}"
+                                        AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Grid Width="15" Height="15" Margin="0,0,8,0">
+                                                <Ellipse Stroke="{DynamicResource Edge}" StrokeThickness="2"/>
+                                                <Ellipse x:Name="CheckedArc" StrokeThickness="2" RenderTransformOrigin="0.5,0.5">
+                                                    <Ellipse.RenderTransform><RotateTransform Angle="-90"/></Ellipse.RenderTransform>
+                                                </Ellipse>
+                                            </Grid>
+                                            <TextBlock x:Name="ReviewedCount" Style="{StaticResource Small}" FontSize="13"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="EvidenceBox" Style="{StaticResource Quiet}" HorizontalContentAlignment="Stretch" HorizontalAlignment="Left" Padding="7,2"
+                                            AutomationProperties.Name="{Binding Text, ElementName=EvidenceSummary}" Click="ShowEvidence">
+                                        <DockPanel>
+                                            <ContentControl x:Name="EvidenceIcon" Style="{StaticResource Glyph}" FontSize="15" Margin="0,0,8,0"/>
+                                            <ContentControl Content="{StaticResource Icon.Next}" Style="{StaticResource Glyph}" FontSize="10" DockPanel.Dock="Right" Margin="8,0"/>
+                                            <TextBlock x:Name="EvidenceSummary" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="Normal"/>
+                                        </DockPanel>
+                                    </Button>
+                                </DockPanel>
+                            </Border>
                             <StackPanel x:Name="EmptyList" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20" MaxWidth="300">
                                 <local:VoiceArt x:Name="PendingArt" Width="244" Height="78" Margin="0,0,0,14" IsHitTestVisible="False"/>
                                 <ContentControl x:Name="EmptyIcon" Style="{StaticResource Glyph}" Content="{StaticResource Icon.Captions}" FontSize="28" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
@@ -464,7 +479,7 @@
                                         <TextBlock Text="人声" Margin="7,0,15,0" Style="{StaticResource Small}" FontSize="12"/>
                                         <StackPanel Orientation="Horizontal" Visibility="{Binding Visibility, ElementName=NextReview}">
                                             <Ellipse Width="6" Height="6" Fill="{DynamicResource Amber}"/>
-                                            <TextBlock Text="待复核" Margin="7,0,0,0" Style="{StaticResource Small}" FontSize="12"/>
+                                            <TextBlock Text="机器提示" Margin="7,0,0,0" Style="{StaticResource Small}" FontSize="12"/>
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
@@ -533,45 +548,33 @@
                                     <TextBlock x:Name="DurationText" Margin="7,0,2,0" Style="{StaticResource Small}"/>
                                     <Button x:Name="UndoLine" Content="{StaticResource Icon.Reset}" Style="{StaticResource ActionIcon}" ToolTip="还原本句未保存的修改" Click="Revert"/>
                                 </StackPanel>
-                                <Grid x:Name="TextPanel" Grid.Row="2" Margin="0,10,0,0">
-                                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-                                    <Button x:Name="EvidenceBox" AutomationProperties.Name="{Binding Text, ElementName=EvidenceSummary}" Visibility="Collapsed" Style="{StaticResource Quiet}" Background="{DynamicResource Caution}"
-                                        HorizontalContentAlignment="Stretch" Padding="9,4" Foreground="{DynamicResource Amber}" MinHeight="24" Margin="0,0,0,5"
-                                        ToolTip="查看本句需要复核的依据" Click="ShowEvidence">
+                                <Border x:Name="TextPanel" Grid.Row="2" Margin="0,10,0,0" CornerRadius="{StaticResource PanelCorner}" Background="{DynamicResource Field}" BorderThickness="1">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource InputEdge}"/></Trigger>
+                                                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <Grid>
+                                        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                         <DockPanel>
-                                            <ContentControl Content="{StaticResource Icon.Warn}" Style="{StaticResource Glyph}" FontSize="13" Margin="0,0,6,0"/>
-                                            <ContentControl Content="{StaticResource Icon.Next}" Style="{StaticResource Glyph}" FontSize="10" DockPanel.Dock="Right" Margin="6,0,0,0"/>
-                                            <TextBlock x:Name="EvidenceSummary" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <TextBlock Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" FontWeight="Medium" Text="中" Width="30" VerticalAlignment="Top" Margin="13,9,0,0"/>
+                                            <TextBox x:Name="Chinese" FontWeight="Normal" TextWrapping="Wrap" AcceptsReturn="False" Background="Transparent"
+                                                BorderThickness="0" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
+                                                TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
                                         </DockPanel>
-                                    </Button>
-                                    <Border Grid.Row="1" CornerRadius="{StaticResource PanelCorner}" Background="{DynamicResource Field}" BorderThickness="1">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
-                                                <Style.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource InputEdge}"/></Trigger>
-                                                    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                        <Grid>
-                                            <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <Border x:Name="OriginalRow" Grid.Row="1" Margin="12,0,10,6" Padding="0,4,0,0" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0">
                                             <DockPanel>
-                                                <TextBlock Style="{StaticResource Small}" Foreground="{DynamicResource Accent}" FontWeight="Medium" Text="中" Width="30" VerticalAlignment="Top" Margin="13,9,0,0"/>
-                                                <TextBox x:Name="Chinese" FontWeight="Normal" TextWrapping="Wrap" AcceptsReturn="False" Background="Transparent"
-                                                    BorderThickness="0" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
-                                                    TextChanged="ChineseChanged" AutomationProperties.Name="编辑中文译文"/>
+                                                <Button x:Name="EnglishEdit" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="修订对应的英文原稿" Click="EditEnglish" VerticalAlignment="Top"/>
+                                                <TextBlock Style="{StaticResource Small}" FontWeight="Medium" Text="EN" FontSize="12" Width="30" VerticalAlignment="Top" Margin="0,6,0,0"/>
+                                                <TextBlock x:Name="EnglishText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource SourceInk}" TextWrapping="Wrap" Margin="0,3,5,0"/>
                                             </DockPanel>
-                                            <Border x:Name="OriginalRow" Grid.Row="1" Margin="12,0,10,6" Padding="0,4,0,0" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0">
-                                                <DockPanel>
-                                                    <Button x:Name="EnglishEdit" DockPanel.Dock="Right" Style="{StaticResource ActionIcon}" Content="{StaticResource Icon.Edit}" ToolTip="修订对应的英文原稿" Click="EditEnglish" VerticalAlignment="Top"/>
-                                                    <TextBlock Style="{StaticResource Small}" FontWeight="Medium" Text="EN" FontSize="12" Width="30" VerticalAlignment="Top" Margin="0,6,0,0"/>
-                                                    <TextBlock x:Name="EnglishText" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource SourceInk}" TextWrapping="Wrap" Margin="0,3,5,0"/>
-                                                </DockPanel>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
-                                </Grid>
+                                        </Border>
+                                    </Grid>
+                                </Border>
                                 <ScrollViewer Grid.Row="2" x:Name="EditScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
                                     <StackPanel x:Name="VoicePanel" Margin="0,10,4,0">
                                         <TextBlock x:Name="EvidenceText" TextWrapping="Wrap" LineHeight="20" Foreground="{DynamicResource Amber}" FontSize="13" Margin="0,0,0,6"/>

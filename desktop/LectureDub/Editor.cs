@@ -138,6 +138,7 @@ public partial class MainWindow
             NoSelection.Visibility = ShowIf(row == null);
             Track.CanEdit = Editable && row != null;
             Track.Select(row);
+            EvidenceBox.Visibility = ShowIf(row != null);
             if (row == null) return;
             EditScroll.ScrollToHome();
             EditNumber.Text = "#" + row.Number;
@@ -183,32 +184,25 @@ public partial class MainWindow
             (string.IsNullOrWhiteSpace(e.Observed) ? "" : $"    译文 {e.Observed}"));
         var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
         EvidenceText.Text = row.Dirty ? "" : string.Join("\n", evidence.Concat(other));
-        EvidenceSummary.Text = line.Notes.FirstOrDefault() + (line.Notes.Length > 1 ? $"  +{line.Notes.Length - 1}" : "");
-        if (line.CustomSpoken && row.Dirty)
-        {
-            EvidenceSummary.Text = "文字或时间已修改，请重新确认读法";
+        bool needsReading = line.CustomSpoken && row.Dirty;
+        if (needsReading)
             EvidenceText.Text = "原句的指定读稿已保留。文字或时间改变后，请重新确认读法。";
-        }
         EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length > 0);
-        UpdateEvidence();
+        string reason = needsReading ? "改动待保存 · 请重新确认读法" :
+            !row.Dirty && !row.Reviewed && !row.Flagged && document?.Stage == "edited"
+                ? "译稿已保存 · 配音待更新" : row.Assessment;
+        EvidenceSummary.Text = $"#{row.Number}   {reason}";
+        EvidenceIcon.Content = FindResource(row.Reviewed ? "Icon.Check" : row.Flagged || needsReading ? "Icon.Warn" : "Icon.Info");
+        EvidenceBox.SetResourceReference(ForegroundProperty, row.Reviewed ? "Success" :
+            needsReading || row.NeedsReview ? "Amber" : row.Dirty ? "Info" : "Muted");
+        EvidenceBox.ToolTip = row.Hint + "\n查看读稿与回听";
+        VoiceTab.ToolTip = EvidenceText.Text.Length > 0 ? EvidenceText.Text : "核对实际读法和回听结果";
         ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定读稿" :
             document?.Stage is "translate" or "edited" ? "拟读文本" : "配音读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
         Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ??
             (document?.Stage is "translate" or "edited" ? "生成配音后可对照机器回听" : "本句无回听转写");
         Heard.ToolTip = "由配音音频自动识别，仅供核查读法，不代表翻译正确。";
-    }
-
-    private void UpdateEvidence()
-    {
-        bool flagged = EvidenceText.Text.Length > 0;
-        bool compact = EditorPanel.ActualHeight < (EditorPanel.ActualWidth >= 614 ? 240 : 270);
-        EvidenceBox.Visibility = ShowIf(TextTab.IsChecked == true && flagged && !compact);
-        VoiceTab.Content = flagged && compact ? "复核 · 读稿" : "读稿与回听";
-        VoiceTab.ToolTip = flagged ? EvidenceText.Text : "核对实际读法和回听结果";
-        if (flagged && compact) VoiceTab.Foreground = BrushAt("Amber");
-        else VoiceTab.ClearValue(ForegroundProperty);
-        LayoutReading();
     }
 
     private bool reading;
@@ -244,11 +238,16 @@ public partial class MainWindow
         bool text = TextTab.IsChecked == true;
         TextPanel.Visibility = ShowIf(text && !reading);
         EditScroll.Visibility = ShowIf(!text && !reading);
-        UpdateEvidence();
         EditScroll.ScrollToHome();
     }
 
-    private void ShowEvidence(object sender, RoutedEventArgs e) => VoiceTab.IsChecked = true;
+    private void ShowEvidence(object sender, RoutedEventArgs e)
+    {
+        if (current == null || !Editable || TimePending && !ReadTime()) return;
+        SetReading(false);
+        VoiceTab.IsChecked = true;
+        VoiceTab.Focus();
+    }
 
     // Leave reading context on both sides for keyboard, search and playback.
     // Pointer selection must not move the row out from under a second click.
@@ -275,7 +274,6 @@ public partial class MainWindow
     {
         anchorSelection = follow;
         FollowButton.Visibility = ShowIf(!follow);
-        LayoutCount();
     }
 
     private void ResumeFollow(object sender, RoutedEventArgs e)
@@ -346,7 +344,9 @@ public partial class MainWindow
         if (!initialized) return;
         int flags = rows.Count(r => r.NeedsReview);
         LabelPosition();
-        ReviewTab.Content = flags > 0 ? $"待复核 {flags}" : "待复核";
+        ReviewFooter.Visibility = ShowIf(rows.Count > 0);
+        ReviewTab.Content = $"机器提示 {flags}";
+        LabelFilter();
         NextReview.Visibility = ShowIf(flags > 0);
         UpdateCounts();
         EmptyList.Visibility = ShowIf(view?.IsEmpty ?? true);
@@ -405,14 +405,14 @@ public partial class MainWindow
         {
             EmptyTitle.Text = filter switch
             {
-                "review" => "没有待复核提示",
+                "review" => "没有待处理的机器提示",
                 "marked" => "还没有核对标记",
                 "edited" => "还没有修改",
                 _ => "没有匹配的句子"
             };
             EmptyInfo.Text = filter switch
             {
-                "review" => "可以返回全部字幕，继续抽查内容和时间。",
+                "review" => "机器可能漏掉语义和读音问题。可返回全部字幕，继续人工核对。",
                 "marked" => "选中字幕，按 Ctrl + Enter 核对并继续。",
                 _ => "在双语校对区选择字幕后可编辑译文和时间。"
             };
@@ -512,7 +512,7 @@ public partial class MainWindow
     {
         double height = EditorPanel.ActualHeight, width = EditorPanel.ActualWidth;
         bool shortPane = height < 240, narrow = width < 452;
-        bool stack = width < 614;
+        bool stack = width < 552;
         double side = narrow ? 11 : width < 565 ? 15 : 20;
         EditorPanel.Padding = reading ? new Thickness(side, 11, side, 11) :
             new Thickness(side, shortPane ? 4 : 12, side, shortPane ? 6 : 14);
@@ -535,7 +535,7 @@ public partial class MainWindow
         // Keep two whole translation lines. Source and target share one writing
         // surface, but the source must not push the target or the action bar out.
         double available = height - (shortPane ? 105 : 136) - (stack ? 30 : 0)
-            - 2 * SentenceView.Leading(Chinese.FontSize) - (EvidenceBox.Visibility == Visibility.Visible ? 31 : 0);
+            - 2 * SentenceView.Leading(Chinese.FontSize);
         int lines = Math.Clamp((int)(available / EnglishText.LineHeight), 1, 6);
         EnglishText.MaxHeight = EnglishText.LineHeight * lines;
         LayoutTranslation();
@@ -557,11 +557,12 @@ public partial class MainWindow
     private void UpdateCounts()
     {
         int modified = rows.Count(r => r.Modified);
-        EditTab.Content = modified > 0 && Transcript.ActualWidth >= 532 ? $"已修改 {modified}" : "已修改";
+        EditTab.Content = modified > 0 && Transcript.ActualWidth >= 500 ? $"已修改 {modified}" : "已修改";
         int reviewed = rows.Count(r => r.Reviewed);
         double part = rows.Count == 0 ? 0 : reviewed / (double)rows.Count;
         bool withAudio = document?.Stage is "align" or "mux" && !Dirty;
-        ReviewedCount.Text = $"人工核对  {reviewed} / {rows.Count}";
+        ReviewedCount.Text = Transcript.ActualWidth >= 470 ? $"人工核对  {reviewed} / {rows.Count}" :
+            $"核对 {reviewed}/{rows.Count}";
         DoneTab.ToolTip = $"本版有 {reviewed} 句已核对。文字、读法或录音改变后需重新核对。";
         Counts.ToolTip = reviewed == rows.Count ? "本版已全部核对" :
             $"下一句未核对   Shift+F4\n{(withAudio ? "核对结果与本版录音关联。" : "生成新录音后需重新核对。")}";
@@ -569,37 +570,40 @@ public partial class MainWindow
         // Dash lengths are in pen widths. The 15 DIP ring has a 2 DIP stroke.
         CheckedArc.StrokeDashArray = new() { Math.PI * 6.5 * part, 21 };
         CheckedArc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, part == 1 ? "Success" : "ActiveLine");
-        LayoutCount();
     }
 
-    private void LayoutCount()
-    {
-        double room = Transcript.ActualWidth - (NextReview.Visibility == Visibility.Visible ? 92 : 0)
-            - (FollowButton.Visibility == Visibility.Visible ? 136 : 0);
-        Counts.Visibility = ShowIf(room >= 526);
-    }
+    private void LabelFilter() => AllTab.Content =
+        TranscriptTitle.Visibility == Visibility.Visible ? "全部" : $"全部 {rows.Count}";
 
     private void LayoutSearch()
     {
         double width = Transcript.ActualWidth;
-        bool tight = width < 438;
+        bool inline = width >= 680;
+        bool tight = width < 460;
         bool searching = Find.Text.Length > 0;
         bool compact = width < 594 && searching;
-        FindPlaceholder.Text = width >= 540 ? "查找双语稿或 #序号" : "查找";
-        NextLabel.Visibility = ShowIf(width >= 598);
-        FollowLabel.Visibility = ShowIf(width >= 586);
-        double gap = tight ? 0 : width < 540 ? 4 : 10;
+        // Keep a stable search target with enough space for its result controls.
+        Grid.SetRow(FilterBar, inline ? 0 : 1);
+        Grid.SetColumnSpan(FilterBar, inline ? 1 : 2);
+        Grid.SetColumn(SearchTools, inline ? 1 : 0);
+        Grid.SetColumnSpan(SearchTools, inline ? 1 : 2);
+        SearchTools.MaxWidth = inline ? 450 : double.PositiveInfinity;
+        TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!inline && !compact);
+        LabelFilter();
+        FindPlaceholder.Text = inline || width >= 540 ? "查找双语稿或 #序号" : "查找";
+        NextLabel.Visibility = ShowIf(inline ? width >= 815 : width >= 565);
+        FollowLabel.Visibility = ShowIf(width >= 575 && (!inline || !searching || width >= 800));
+        double gap = tight ? 0 : width < 540 || inline ? 4 : 10;
         AllTab.Padding = ReviewTab.Padding = EditTab.Padding = DoneTab.Padding = new Thickness(tight ? 4 : 7, 3, tight ? 4 : 7, 3);
         AllTab.Margin = ReviewTab.Margin = EditTab.Margin = new Thickness(0, 0, gap, 0);
-        TranscriptTitle.Visibility = TotalText.Visibility = ShowIf(!compact);
-        ReviewSizeButton.Visibility = ShowIf(!compact);
-        FindBox.Margin = new Thickness(compact ? 0 : tight ? 9 : 18, 0, 0, 0);
-        FindBox.HorizontalAlignment = width < 640 ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
-        FindBox.Width = width < 640 ? double.NaN : Math.Min(402, width - 255);
-        FilterBar.Margin = new Thickness(-6, reading ? 1 : tight ? 4 : 8, 0, 0);
-        FilterBar.Height = reading ? 34 : 38;
-        TranscriptHeader.Padding = new Thickness(tight ? 13 : 21, reading ? 5 : tight ? 10 : 16, tight ? 10 : 16, 0);
-        LayoutCount();
+        ReviewSizeButton.Visibility = ShowIf(!compact && !(inline && width < 835 && searching));
+        FindBox.Margin = new Thickness(compact ? 0 : tight || inline ? 8 : 18, 0, 0, 0);
+        bool low = Transcript.ActualHeight < 510;
+        FilterBar.Margin = new Thickness(-6, inline || reading || low ? 0 : 5, 0, 0);
+        FilterBar.Height = inline ? 38 : low ? 32 : reading ? 34 : 36;
+        double inset = low ? 4 : reading ? 5 : 11;
+        ReviewFooter.Padding = low ? new Thickness(8, 1, 7, 1) : new Thickness(12, 4, 10, 4);
+        TranscriptHeader.Padding = new Thickness(tight ? 13 : 21, inset, tight ? 10 : 16, inline ? inset : 0);
     }
 
     private void SearchChanged(object sender, TextChangedEventArgs e)
@@ -638,7 +642,7 @@ public partial class MainWindow
     {
         if (hits.Count == 0) { Find.Focus(); return; }
         int index = current?.Index ?? 0;
-        var row = direction > 0 ? hits.FirstOrDefault(r => r.Index > index) ?? hits[0]
+        var row = direction > 0 ? NextIn(hits, index)!
             : hits.LastOrDefault(r => r.Index < index) ?? hits[^1];
         if (row == current)
         {
@@ -651,7 +655,13 @@ public partial class MainWindow
         {
             if (row.English.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 row.Chinese.Contains(query, StringComparison.OrdinalIgnoreCase)) TextTab.IsChecked = true;
-            else VoiceTab.IsChecked = true;
+            else
+            {
+                // A match only in the reading or the evidence must be visible
+                // after an explicit jump, even when the inspector was folded.
+                SetReading(false);
+                VoiceTab.IsChecked = true;
+            }
         }
     }
 
@@ -684,10 +694,20 @@ public partial class MainWindow
     private void NextIssue(object sender, RoutedEventArgs e) => NextReviewTarget(true);
     private void NextUnchecked(object sender, RoutedEventArgs e) => NextReviewTarget(false);
 
+    private static ReviewRow? NextIn(IEnumerable<ReviewRow> candidates, int index)
+    {
+        ReviewRow? first = null;
+        foreach (var row in candidates)
+        {
+            if (row.Index > index) return row;
+            first ??= row;
+        }
+        return first;
+    }
+
     private void NextReviewTarget(bool flagged)
     {
-        bool Match(ReviewRow row) => !row.Reviewed && (!flagged || row.Flagged);
-        var row = rows.FirstOrDefault(r => r.Index > (current?.Index ?? 0) && Match(r)) ?? rows.FirstOrDefault(Match);
+        var row = NextIn(rows.Where(r => flagged ? r.NeedsReview : !r.Reviewed), current?.Index ?? 0);
         if (row == null)
         {
             Status.Text = flagged ? "当前没有待复核提示，仍可自行抽查。" : "当前版本的句子均已人工核对。";
@@ -977,9 +997,11 @@ public partial class MainWindow
             }
             // In the reviewed filter Ctrl+Enter is navigation. Elsewhere
             // already approved cues must not interrupt a continuous pass.
-            if (mark && view?.Cast<ReviewRow>().FirstOrDefault(r =>
-                r.Index > row.Index && (filter == "marked" || !r.Reviewed)) is { } next)
-                SelectRow(next);
+            if (mark && view != null)
+            {
+                var pending = view.Cast<ReviewRow>().Where(r => filter == "marked" || !r.Reviewed);
+                if (NextIn(pending, row.Index) is { } next) SelectRow(next);
+            }
             if (filter is "marked" or "review") RefreshFilter();
             Status.Text = mark ? $"已核对第 {row.Index} 句" : $"已撤销第 {row.Index} 句的核对标记";
         });

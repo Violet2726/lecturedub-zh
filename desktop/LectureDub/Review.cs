@@ -10,10 +10,10 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public string Time => Format.Clock(Value.Start);
     public string TimeRange => $"{Format.Clock(Value.Start, true)} – {Format.Clock(Value.End, true)}";
     public bool Reviewed { get; private set; } = marked;
-    public bool Conflict => Original.TranslationChecks.Any(x => x.Level == "conflict");
-    public bool Flagged => Original.Notes.Length != 0;
+    public bool Conflict => Flagged && Original.TranslationChecks.Any(x => x.Level == "conflict");
+    public bool Flagged => !Dirty && Original.Notes.Length != 0;
     public bool Dirty => Value.Text != Original.Chinese || Value.Start != Original.Start || Value.End != Original.End;
-    public string Description => $"第{Index}句，{TimeRange}{(Badge.Length > 0 ? "，" + Badge : "")}。{Chinese} {English}";
+    public string Description => $"第{Index}句，{TimeRange}，{Assessment}。{Chinese} {English}";
     public string? Query { get; private set; }
     public bool SearchHit => Query != null;
     public void SetHit(string? value)
@@ -29,8 +29,14 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public string Badge => Dirty ? "未保存" : Reviewed ? "已核对" : Conflict ? "语义" :
         Original.Qc.Suspect || Original.Qc.Limit ? "回听" :
         Original.Speed > 1.45 ? "语速" : Flagged ? "复核" : Modified ? "已修改" : "";
-    public string Hint => Dirty ? "保存后将重新核对译文，生成后更新录音。" :
-        (Reviewed ? "已核对   ·   " : "") + TimeRange + (Flagged ? "\n" + string.Join("\n", Original.Notes) : "");
+    // A saved script, a recording and a recognizer transcript are independent evidence.
+    public string Assessment => Dirty ? "修改待保存 · 尚未检查" :
+        Reviewed ? Original.RawMs == null ? "译稿已核对" : "本版已核对" :
+        Flagged ? Original.Notes[0] + (Original.Notes.Length > 1 ? $"  +{Original.Notes.Length - 1}" : "") :
+        Original.RawMs == null ? "译文暂无疑点 · 尚未配音" :
+        string.IsNullOrWhiteSpace(Original.Qc.Transcript) ? "配音尚无回听结果" : "机检暂无疑点 · 待人工核对";
+    public string Hint => $"#{Number}   {TimeRange}\n" + (Dirty ? "保存后检查译文，重新生成后更新录音。" :
+        Flagged ? (Reviewed ? Assessment + "\n" : "") + string.Join("\n", Original.Notes) : Assessment);
 
     public void Change(Cue cue)
     {

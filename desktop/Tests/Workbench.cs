@@ -458,6 +458,26 @@ static partial class Program
         Require(win.Find.ActualWidth >= 135 && win.Chinese.ActualHeight >= 40 &&
             win.Track.IsVisible && win.Screen.ActualHeight >= 78, "compact search and timeline remain usable");
         Require(Fits(win.TimeRow, win.EditorPanel) && Fits(win.Chinese, win.EditorPanel), "timing visible next to compact search");
+        double shortList = win.Lines.ActualHeight, shortVideo = win.Screen.ActualHeight;
+        var readingTarget = win.Lines.SelectedItem;
+        var readingClock = win.SeekBar.Value;
+        double shortWave = win.WavePanel.ActualHeight;
+        win.Lines.Focus();
+        Press(win.Lines, Key.F8);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Lines.ActualHeight >= shortList + shortWave &&
+            win.WavePanel.ActualHeight == shortWave && win.Screen.ActualHeight >= shortVideo &&
+            Grid.GetColumn(win.WavePanel) == Grid.GetColumn(win.ViewingPane) &&
+            Math.Abs(win.ViewingPane.TranslatePoint(new Point(0, win.ViewingPane.ActualHeight), win.WavePanel).Y) <= 2 &&
+            win.Lines.SelectedItem == readingTarget && win.SeekBar.Value == readingClock &&
+            CurrentPlayer(win) == player, "compact reading keeps the waveform with the picture and frees the manuscript");
+        Press(win.Lines, Key.F2);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.Lines.ActualHeight == shortList && win.Screen.ActualHeight == shortVideo &&
+            win.WavePanel.ActualHeight == shortWave && win.Find.Text == "the" &&
+            win.Lines.SelectedItem == readingTarget && win.SeekBar.Value == readingClock,
+            "compact editing after reading restores layout and search");
+        win.Lines.Focus();
         double transcriptWidth = win.Transcript.ActualWidth, viewWidth = win.ViewingPane.ActualWidth;
         Click(win.LibraryButton);
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
@@ -522,6 +542,12 @@ static partial class Program
         Require(win.FollowLabel.IsVisible &&
             win.FollowButton.TranslatePoint(new Point(0, win.FollowButton.ActualHeight), win.Lines).Y <= 0,
             "follow action cannot obscure the last sentence");
+        win.Find.Text = "the";
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.FollowButton.IsVisible && Fits(win.FollowButton, win.TranscriptHeader) &&
+            win.Find.ActualWidth >= 135 && win.Lines.SelectedIndex == parked,
+            "the detached transcript still has room to search");
+        win.Find.Clear();
         win.SeekBar.Value = doc.Lines[parked].End - 350;
         await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         int pageAway = parked > total / 2 ? 0 : 1;

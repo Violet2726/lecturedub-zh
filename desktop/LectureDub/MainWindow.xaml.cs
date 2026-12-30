@@ -60,7 +60,7 @@ public partial class MainWindow : Window
         ViewingPane.SizeChanged += (_, _) => UpdateViewingPane();
         Welcome.SizeChanged += (_, _) => LayoutWelcome();
         WavePanel.SizeChanged += (_, _) => LayoutTrack();
-        EditorPanel.SizeChanged += (_, _) => UpdateEvidence();
+        EditorPanel.SizeChanged += (_, _) => LayoutReading();
         ProjectArea.SizeChanged += (_, e) => { if (e.HeightChanged) LayoutWave(); };
         Banner.SizeChanged += (_, e) => { if (e.HeightChanged) LayoutWave(); };
         Chinese.SizeChanged += (_, _) => LayoutTranslation();
@@ -122,7 +122,6 @@ public partial class MainWindow : Window
         PendingArt.InvalidateVisual();
         LayoutWelcome();
         WelcomeArt.InvalidateVisual();
-        UpdateEvidence();
         ShowHitNumber();
     }
 
@@ -304,7 +303,7 @@ public partial class MainWindow : Window
         SettingsButton.IsEnabled = !busy && !active.IsBusy;
         JumpButton.IsEnabled = !busy;
         DetailsButton.IsEnabled = !busy;
-        Inspector.IsEnabled = Editable;
+        Inspector.IsEnabled = EvidenceBox.IsEnabled = Editable;
         Track.CanEdit = Editable && current != null;
         UpdateHistory();
         GenerateLabel.Text = active.NeedsRecovery ? "生成成片" : active.State switch
@@ -739,7 +738,7 @@ public partial class MainWindow : Window
     private bool overlayOpen;
     // Reserve a readable column and a viable monitor before docking the library.
     private bool Narrow => ActualWidth - LibraryWidth < Math.Max(960, (108 + 22 * preferences.ReadingSize) / .515);
-    private double LibraryWidth => ActualWidth >= 1530 ? 270 : 246;
+    private double LibraryWidth => Math.Clamp(ActualWidth * .16, 224, 264);
 
     private void ToggleLibrary(object sender, RoutedEventArgs e)
     {
@@ -845,9 +844,10 @@ public partial class MainWindow : Window
         double room = ProjectArea.ActualHeight - (Banner.IsVisible ? Banner.ActualHeight : 0);
         if (room <= 0) return;
         bool fits = !expanded && rows.Count > 0 && room >= 440;
-        bool stacked = room < 652;
+        bool folded = reading && !expanded && rows.Count > 0;
+        bool stacked = room < 652 && !folded;
         bool visible = fits && (preferences.Timeline ?? room >= 526);
-        double wave = !visible ? 0 : stacked ? 136 : Math.Clamp(room * .185, 144, 196);
+        double wave = !visible ? 0 : room < 652 ? 136 : Math.Clamp(room * .185, 144, 196);
         double below = stacked ? 0 : wave;
         PreviewHeight.MinHeight = Math.Clamp(room - below - 224, 132, 264) + below;
         InspectorHeight.MaxHeight = Math.Max(176, room - PreviewHeight.MinHeight - 1);
@@ -859,15 +859,14 @@ public partial class MainWindow : Window
         WaveToggle.ToolTip = !fits ? "增大窗口高度即可显示时间轴" : visible ? "收起时间轴   Ctrl+T" : "显示时间轴   Ctrl+T";
         WaveToggle.SetResourceReference(ForegroundProperty, !fits ? "Disabled" : visible ? "Accent" : "Muted");
         const double strip = 56;
-        bool folded = reading && !expanded && rows.Count > 0;
         EditorPanel.VerticalAlignment = folded ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         EditorPanel.Height = folded ? strip : double.NaN;
         EditorPanel.BorderThickness = new Thickness(0, folded ? 1 : 0, 0, 0);
         EditorSplit.Visibility = ShowIf(!expanded && rows.Count > 0 && !folded);
         Grid.SetRowSpan(ViewingPane, expanded || rows.Count == 0 || folded ? 3 : 1);
         ViewingPane.Margin = new Thickness(0, 0, 0, below + (folded ? strip : 0));
-        // Keep a single waveform and a single decoder. In a short window the
-        // waveform uses the foot of the manuscript so the picture stays legible.
+        // In a short window the waveform borrows space from the manuscript
+        // only while editing. Folding the editor frees enough room under the picture.
         if (!visible && WavePanel.IsKeyboardFocusWithin)
             (WaveToggle.IsVisible && fits ? WaveToggle : PlayButton).Focus();
         WavePanel.Visibility = ShowIf(visible);

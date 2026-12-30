@@ -279,7 +279,10 @@ internal sealed class Timeline : FrameworkElement
 
     private FormattedText Text(string value, Brush color, bool mono = true) =>
         new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, mono ? clockFace : App.Body,
-            mono ? 11.5 : 12.5, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            mono ? 12 : 13, color, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+
+    private void DrawLabel(DrawingContext dc, FormattedText label, double x, double y) =>
+        dc.DrawText(label, new Point(Align(x), Align(y + label.Baseline) - label.Baseline));
 
     private void PaintCursor()
     {
@@ -318,7 +321,7 @@ internal sealed class Timeline : FrameworkElement
             double offset = Align(Math.Clamp(at - label.Width / 2, 6, Math.Max(6, w - label.Width - 6)));
             dc.DrawRoundedRectangle(Ink(preview ? "Raised" : "Brand"), null,
                 new Rect(offset - 6, 0, label.Width + 12, 21), 5, 5);
-            dc.DrawText(label, new Point(offset, 3));
+            DrawLabel(dc, label, offset, 3);
         }
         if (IsKeyboardFocused) dc.DrawRectangle(null, new Pen(Ink("Focus"), 1), new Rect(.5, .5, w - 1, h - 1));
     }
@@ -376,7 +379,7 @@ internal sealed class Timeline : FrameworkElement
             var label = Text(Format.Clock((int)t, step < 1000), labelInk);
             dc.DrawLine(guide, new Point(Align(x), WaveTop), new Point(Align(x), WaveBottom));
             if (x >= 0 && x + label.Width / 2 < w)
-                dc.DrawText(label, new Point(Align(Math.Max(0, x - label.Width / 2)), 0));
+                DrawLabel(dc, label, Math.Max(0, x - label.Width / 2), 0);
             for (int j = 0; j < 10; j++)
             {
                 double tick = Align(X(t + step * j / 10));
@@ -440,14 +443,14 @@ internal sealed class Timeline : FrameworkElement
             if (!compact)
             {
                 label.SetFontTypeface(clockFace, 0, row.Number.Length);
-                label.SetFontSize(11.5, 0, row.Number.Length);
+                label.SetFontSize(12, 0, row.Number.Length);
                 if (row != selected) label.SetForegroundBrush(labelInk, 0, row.Number.Length);
             }
             label.MaxTextWidth = width - inset - 5;
             label.MaxLineCount = 1;
             label.Trimming = TextTrimming.CharacterEllipsis;
             label.LineHeight = 18;
-            dc.DrawText(label, new Point(Align(x + inset), Align(bottom - band + (band - label.LineHeight) / 2)));
+            DrawLabel(dc, label, x + inset, bottom - band + (band - label.LineHeight) / 2);
         }
         if (CanEdit && b - a >= 20)
         {

@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -249,24 +250,40 @@ internal sealed class Engine(Workspace workspace, string? installation = null)
             using var tree = ChildProcesses.Attach(process);
             using var cancel = token.Register(tree.Dispose);
             var errors = Drain(error);
-            using var data = new MemoryStream();
-            // One 24-bit BMP with padded rows and its header.
-            long limit = ((width * 3L + 3) & ~3L) * height + 4096;
-            var chunk = new byte[65536];
-            int count;
-            while ((count = await output.BaseStream.ReadAsync(chunk, token)) > 0)
+            byte[] frame;
+            try
             {
-                if (data.Length + count > limit) throw new IOException("预览图片超过请求的大小。");
-                data.Write(chunk, 0, count);
+                frame = await ReadStill(output.BaseStream, width, height, token);
+                await process.WaitForExitAsync(token);
             }
-            await process.WaitForExitAsync(token);
-            await errors;
-            if (process.ExitCode != 0 || data.Length == 0) return null;
-            data.Position = 0;
+            finally
+            {
+                // A rejected frame can leave the producer blocked on stdout.
+                tree.Dispose();
+                await errors;
+            }
+            if (process.ExitCode != 0) return null;
+            using var data = new MemoryStream(frame, writable: false);
             var image = BitmapFrame.Create(data, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             image.Freeze();
             return image;
         }, token);
+
+    internal static async Task<byte[]> ReadStill(Stream source, int width, int height, CancellationToken token)
+    {
+        // FFmpeg emits one 24-bit BMP. Bound bfSize by the requested pixel
+        // budget before allocating the single backing array, even for a short read.
+        var header = new byte[6];
+        await source.ReadExactlyAsync(header, token);
+        int bytes = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(2));
+        if (header[0] != 'B' || header[1] != 'M' || bytes < 54 || bytes > ((width * 3L + 3) & ~3L) * height + 4096)
+            throw new IOException("预览图片格式或大小异常。");
+        var frame = GC.AllocateUninitializedArray<byte>(bytes);
+        header.CopyTo(frame, 0);
+        await source.ReadExactlyAsync(frame.AsMemory(header.Length), token);
+        if (await source.ReadAsync(header, token) != 0) throw new IOException("预览图片包含多余数据。");
+        return frame;
+    }
 
     public async Task<Document> Open(Project project) =>
         project.Confirm(await Request<Document>(new { op = "open", project.Input, project.Output }));

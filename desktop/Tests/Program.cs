@@ -209,6 +209,13 @@ static partial class Program
         Require(rows[0].Matches("all", "校订") && !rows[0].Matches("all", "例子") &&
             !rows[0].Matches("all", "核对") && rows[1].Matches("all", "核对"),
             "draft search only offers evidence still visible in the editor");
+        Require(!rows[0].NeedsReview && !rows[0].Matches("review", "") &&
+            rows[0].Matches("edited", "") && !rows[0].Hint.Contains("例子"),
+            "draft cannot count a warning about superseded audio or text");
+        var silent = new ReviewRow(line with { Notes = [], Qc = new Listen(null, false, false) }, false);
+        var heard = new ReviewRow(line with { Notes = [] }, false);
+        Require(silent.Hint != heard.Hint && silent.Description != heard.Description &&
+            !heard.Reviewed && !silent.Reviewed, "unassessed and machine-checked cues are distinct from approval");
         var history = new EditHistory();
         var a = new Cue(0, 500, "一");
         var b = a with { Text = "一二" };
@@ -459,8 +466,34 @@ static partial class Program
         }
     }
 
+    private static async Task TestStill()
+    {
+        using var output = new MemoryStream();
+        var encoder = new BmpBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(131, 74, 96, 96,
+            PixelFormats.Bgr24, null, new byte[396 * 74], 396)));
+        encoder.Save(output);
+        var original = output.ToArray();
+        output.Position = 0;
+        var loaded = await Engine.ReadStill(output, 131, 74, default);
+        Require(loaded.SequenceEqual(original), "one full preview frame including row padding");
+        foreach (var invalid in new byte[][] { original[..4], original[..^1], [..original, 0],
+            [0, ..original[1..]], [66, 77, 255, 255, 255, 127], [66, 77, 0, 0, 0, 0] })
+        {
+            using var data = new MemoryStream(invalid);
+            try
+            {
+                await Engine.ReadStill(data, 131, 74, default);
+                throw new InvalidOperationException("Accepted damaged preview data");
+            }
+            catch (IOException) { }
+        }
+        Console.WriteLine("OK   truncated, oversized and trailing preview bytes rejected");
+    }
+
     private static async Task TestProtocol()
     {
+        await TestStill();
         string result = $$$"""{"protocol":"{{{Engine.Protocol}}}","event":"result","data":{"files":["dubbed.mp4"]}}""";
         static void Invalid(Action action)
         {

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using LectureDub;
 
@@ -187,6 +188,19 @@ static partial class Program
         await SourcePicture("ready");
         var translate = win.ModeButton.ContextMenu!.Items.OfType<MenuItem>().First();
         void RunDraft() => translate.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        var runtime = engine.StartInfo("lecturedub_zh.studio").Environment["LECTUREDUB_ZH_HOME"]!;
+        using (var engineLock = new FileStream(Path.Combine(runtime, "work", "dub.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            engineLock.Lock(0, 1);
+            RunDraft();
+            await Wait(() => win.StopButton.IsEnabled && win.RunStage.Text.Contains("等待"), "engine occupancy is visible");
+            Require(!Directory.Exists(p.Output), "waiting for the engine cannot create a project");
+            Click(win.StopButton);
+            await Wait(() => !p.IsBusy && win.GenerateButton.IsEnabled, "cancel while waiting for the engine");
+            Require(p.State == "interrupted" && !Directory.Exists(p.Output) && p.Stop == "translate",
+                "waiting task remains resumable without an attempted publication");
+        }
         RunDraft();
         await Capture(win, output, "processing");
         await Wait(() => p.State == "running" && win.StopButton.IsEnabled && Directory.Exists(Path.Combine(p.Output, "runs")),
@@ -238,6 +252,16 @@ static partial class Program
             "imported transcript follows the raw preview position");
         Require(win.EditorPanel.IsVisible && win.TranscriptHeader.IsVisible && win.WavePanel.IsVisible,
             "review panels return when the transcript is usable");
+        win.Lines.Focus();
+        Press(win.Lines, Key.F8);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.EvidenceBox.IsVisible && !win.EditTabs.IsVisible && win.Counts.IsVisible &&
+            win.EvidenceSummary.Text.Contains(restored.Number) && !restored.Reviewed, "reading keeps current checks visible");
+        Click(win.EvidenceBox);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Require(win.EditScroll.IsVisible && win.VoiceTab.IsChecked == true && win.Lines.SelectedItem == restored &&
+            p.Checked.Count == 0, "inspecting automatic checks never approves a sentence");
+        win.TextTab.IsChecked = true;
         // Block one cache read in the newly imported test job. A failed worker
         // must not make the editor adopt its uncommitted run or lose the draft.
         var verified = await engine.Open(p);
@@ -295,6 +319,11 @@ static partial class Program
         await win.ReviewLine();
         Require(win.Lines.SelectedIndex == 2 && p.Checked.Count == 2,
             "continue skips previously reviewed cues without changing them");
+        win.Lines.SelectedIndex = timeline.Length - 1;
+        await win.ReviewLine();
+        Require(win.Lines.SelectedIndex == 2 && p.Checked.Count == 3, "continue wraps to unfinished work in this filter");
+        win.Lines.SelectedIndex = timeline.Length - 1;
+        Click(win.MarkButton);
         win.DoneTab.IsChecked = true;
         Click(win.Counts);
         Require(win.AllTab.IsChecked == true && win.Lines.SelectedIndex == 2 && p.Checked.Count == 2,
@@ -305,6 +334,8 @@ static partial class Program
         var zoom = win.FitButton.Content;
         string text = win.Chinese.Text + "（校订）";
         win.Chinese.Text = text;
+        Require(win.EvidenceSummary.Text.Contains("待保存") && !win.PlayDub.IsEnabled &&
+            win.EvidenceSummary.Text.Contains("尚未检查"), "draft is distinct from evaluated and approved text");
         Click(win.SaveButton);
         await Wait(() => win.Projects.IsEnabled && !win.SaveButton.IsEnabled && p.State == "edited", "committed an actual text edit");
         Require(File.ReadAllText(Path.Combine(p.Output, "zh.srt")).Contains(text) &&
