@@ -97,6 +97,33 @@ class Media(unittest.TestCase):
         silence = np.pad(first, (SR, SR))
         np.testing.assert_array_equal(_lengthen_pauses(silence, 5 * SR), silence)
 
+    def test_retime_matches_ffmpeg_without_starting_one_process_per_cue(self):
+        t = np.arange(SR + 517, dtype="float32") / SR
+        signal = 0.26 * np.sin(2 * np.pi * t * (175 + 45 * t))
+        signal[9000:15000] = 0
+        for speed in (0.86, 1.17, 2.25):
+            with self.subTest(speed=speed):
+                factors = "atempo=1.5,atempo=1.5" if speed == 2.25 else f"atempo={speed}"
+                raw = ff(
+                    "-f",
+                    "f32le",
+                    "-ar",
+                    SR,
+                    "-ac",
+                    1,
+                    "-i",
+                    "pipe:0",
+                    "-af",
+                    factors,
+                    "-f",
+                    "f32le",
+                    "pipe:1",
+                    data=np.pad(signal, (0, SR // 32)).astype("<f4").tobytes(),
+                )
+                with patch.object(render, "ff", side_effect=AssertionError("spawned FFmpeg")):
+                    actual = render._retime(signal, speed)
+                np.testing.assert_array_equal(actual, np.frombuffer(raw, dtype="<f4"))
+
     def test_pitch(self):
         for length in (1.0, 2.0, 3.8):
             x = np.sin(2 * np.pi * 260 * np.arange(int(length * SR)) / SR).astype("float32") * 0.20

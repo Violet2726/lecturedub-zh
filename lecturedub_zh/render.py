@@ -40,32 +40,40 @@ MUX = "dub-aac48-video-origin-v3"
 
 def _retime(x, speed):
     """Time-domain overlap-add keeps speech pitch and avoids spectral smearing."""
-    import numpy as np
-
     if speed == 1:
         return x.copy()
-    # Keep a short tail for the final analysis window. Split extreme tempos
-    # into two factors so FFmpeg never skips samples above its 2x threshold.
-    factors = [speed] if speed <= 2 else [speed**0.5] * 2
-    return np.frombuffer(
-        ff(
-            "-f",
-            "f32le",
-            "-ar",
-            SR,
-            "-ac",
-            1,
-            "-i",
-            "pipe:0",
-            "-af",
-            ",".join(f"atempo={f:.8f}" for f in factors),
-            "-f",
-            "f32le",
-            "pipe:1",
-            data=np.pad(x, (0, SR // 32)).astype("<f4").tobytes(),
-        ),
-        dtype="<f4",
-    ).copy()
+    import av
+    import numpy as np
+
+    # One frame per cue. Flushing is essential for the final analysis window.
+    # Above 2x split the tempo so neither pass skips input samples.
+    pcm = np.pad(x, (0, SR // 32)).astype("float32", copy=False)
+    frame = av.AudioFrame.from_ndarray(pcm[None, :], format="flt", layout="mono")
+    frame.sample_rate = SR
+    frame.pts = 0
+    parts = []
+    try:
+        graph = av.filter.Graph()
+        graph.threads = 1
+        factors = [speed] if speed <= 2 else [speed**0.5] * 2
+        graph.link_nodes(
+            graph.add_abuffer(format="flt", layout="mono", sample_rate=SR),
+            *(graph.add("atempo", f"{f:.8f}") for f in factors),
+            graph.add("abuffersink"),
+        )
+        graph.configure()
+        graph.push(frame)
+        graph.push(None)
+        while True:
+            try:
+                parts.append(graph.pull().to_ndarray().reshape(-1))
+            except av.error.EOFError:
+                break
+    except av.error.FFmpegError as exc:
+        raise DubError(f"配音变速失败。{exc}", kind="media") from exc
+    if not parts:
+        raise DubError("变速后没有可用的音频。", kind="media")
+    return np.concatenate(parts)
 
 
 def _level(x):
