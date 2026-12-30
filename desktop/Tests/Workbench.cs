@@ -762,6 +762,21 @@ static partial class Program
         bar.Visibility = Visibility.Collapsed;
         Application.Current.Resources["Motion"] = Palette.Motion;
 
+        int inspection = Array.FindIndex(doc.Lines, l => l.TranslationChecks.Any(e => e.Level == "review"));
+        if (inspection >= 0)
+        {
+            win.Lines.SelectedIndex = inspection;
+            Click(win.EvidenceBox);
+            string pendingEvidence = win.EvidenceText.Text;
+            await win.ReviewLine();
+            win.Lines.SelectedIndex = inspection;
+            Require(win.EvidenceSummary.Text.Contains("已核对") && !win.EvidenceText.Text.Contains("待确认") &&
+                doc.Lines[inspection].TranslationChecks.All(e => win.EvidenceText.Text.Contains(e.Message)),
+                "confirmed sentences retain the original finding without a second pending request");
+            await win.ReviewLine(toggle: true);
+            Require(win.EvidenceText.Text == pendingEvidence, "unmarking restores the pending finding");
+            win.TextTab.IsChecked = true;
+        }
         var penultimate = doc.Lines[total - 2];
         win.DoneTab.IsChecked = true;
         win.Find.Text = "the";

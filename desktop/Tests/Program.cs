@@ -216,6 +216,10 @@ static partial class Program
         var heard = new ReviewRow(line with { Notes = [] }, false);
         Require(silent.Hint != heard.Hint && silent.Description != heard.Description &&
             !heard.Reviewed && !silent.Reviewed, "unassessed and machine-checked cues are distinct from approval");
+        var textOnly = new ReviewRow(line with { Notes = [], RawMs = null, FittedMs = null, Speed = null,
+            SpeechEnd = null, Take = null, Qc = new Listen(null, false, false) }, false);
+        Require(textOnly.Assessment.Contains("机检") && textOnly.Assessment.Contains("未配音") &&
+            !textOnly.Assessment.Contains("已核对"), "a text-only check is distinct from listening and human approval");
         var history = new EditHistory();
         var a = new Cue(0, 500, "一");
         var b = a with { Text = "一二" };

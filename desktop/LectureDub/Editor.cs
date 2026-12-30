@@ -179,7 +179,7 @@ public partial class MainWindow
         EditSummary.ToolTip = !row.Dirty && line.RawMs is int raw ?
             $"原始录音 {raw / 1000d:0.00} 秒，实际发声 {line.FittedMs / 1000d:0.00} 秒" : null;
         var evidence = line.TranslationChecks.Select(e =>
-            $"{(e.Level == "conflict" ? "存在差异" : "待确认")}  ·  {e.Message}" +
+            $"{(row.Reviewed ? "机检记录" : e.Level == "conflict" ? "存在差异" : "待确认")}  ·  {e.Message}" +
             (string.IsNullOrWhiteSpace(e.Expected) ? "" : $"    原文 {e.Expected}") +
             (string.IsNullOrWhiteSpace(e.Observed) ? "" : $"    译文 {e.Observed}"));
         var other = line.Notes.Where(note => !line.TranslationChecks.Any(e => e.Message == note));
@@ -187,6 +187,7 @@ public partial class MainWindow
         bool needsReading = line.CustomSpoken && row.Dirty;
         if (needsReading)
             EvidenceText.Text = "原句的指定读稿已保留。文字或时间改变后，请重新确认读法。";
+        EvidenceText.SetResourceReference(TextBlock.ForegroundProperty, row.Reviewed ? "Sub" : "Amber");
         EvidenceText.Visibility = ShowIf(EvidenceText.Text.Length > 0);
         string reason = needsReading ? "改动待保存 · 请重新确认读法" :
             !row.Dirty && !row.Reviewed && !row.Flagged && document?.Stage == "edited"
@@ -200,8 +201,9 @@ public partial class MainWindow
         ReadTitle.Text = line.CustomSpoken && !row.Dirty ? "指定读稿" :
             document?.Stage is "translate" or "edited" ? "拟读文本" : "配音读稿";
         Spoken.Text = row.Dirty ? "保存后更新朗读稿" : line.Spoken;
-        Heard.Text = row.Dirty ? "重新生成后可核对" : line.Qc.Transcript ??
-            (document?.Stage is "translate" or "edited" ? "生成配音后可对照机器回听" : "本句无回听转写");
+        Heard.Text = row.Dirty ? "重新生成后可核对" :
+            !string.IsNullOrWhiteSpace(line.Qc.Transcript) ? line.Qc.Transcript :
+            line.RawMs == null ? "生成配音后可对照机器回听" : "本句无回听文字，请试听配音";
         Heard.ToolTip = "由配音音频自动识别，仅供核查读法，不代表翻译正确。";
     }
 

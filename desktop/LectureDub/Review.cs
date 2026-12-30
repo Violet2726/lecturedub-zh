@@ -33,8 +33,8 @@ internal sealed class ReviewRow(Line original, bool marked) : Observable
     public string Assessment => Dirty ? "修改待保存 · 尚未检查" :
         Reviewed ? Original.RawMs == null ? "译稿已核对" : "本版已核对" :
         Flagged ? Original.Notes[0] + (Original.Notes.Length > 1 ? $"  +{Original.Notes.Length - 1}" : "") :
-        Original.RawMs == null ? "译文暂无疑点 · 尚未配音" :
-        string.IsNullOrWhiteSpace(Original.Qc.Transcript) ? "配音尚无回听结果" : "机检暂无疑点 · 待人工核对";
+        Original.RawMs == null ? "译文机检无提示 · 尚未配音" :
+        string.IsNullOrWhiteSpace(Original.Qc.Transcript) ? "配音尚无回听结果" : "机检无提示 · 待人工核对";
     public string Hint => $"#{Number}   {TimeRange}\n" + (Dirty ? "保存后检查译文，重新生成后更新录音。" :
         Flagged ? (Reviewed ? Assessment + "\n" : "") + string.Join("\n", Original.Notes) : Assessment);
 
