@@ -37,7 +37,7 @@ from lecturedub_zh.review import checked_report
 from lecturedub_zh.project import latest, locked
 from lecturedub_zh.render import validate_tracks
 from lecturedub_zh.subtitles import parse_time, read_srt
-from lecturedub_zh.captions import compose, prepare_files, ass
+from lecturedub_zh.captions import ass, ass_time_ms, compose, prepare_files
 
 
 def official_cues(example):
@@ -424,8 +424,9 @@ def frame_numbers(path, pages, times=None):
         times = video_pts(path)
     nums = []
     for page in pages:
-        a = bisect.bisect_left(times, page.start - 5)
-        b = bisect.bisect_left(times, page.end - 5)
+        # libass tests start <= PTS < end on the serialized event clock.
+        a = bisect.bisect_left(times, ass_time_ms(page.start))
+        b = bisect.bisect_left(times, ass_time_ms(page.end))
         if b <= a:
             raise DubError(f"第 {page.index} 条字幕短于一个视频帧。")
         nums.append((a + b - 1) // 2)

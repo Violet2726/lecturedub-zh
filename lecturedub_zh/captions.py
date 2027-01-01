@@ -778,8 +778,13 @@ def _avoid_text(pages, layout, grid, strips=()):
     return result[::-1]
 
 
+def ass_time_ms(ms):
+    """The event clock seen by libass, rounded to integral centiseconds."""
+    return (ms + 5) // 10 * 10
+
+
 def _stamp(ms):
-    secs, cs = divmod((ms + 5) // 10, 100)
+    secs, cs = divmod(ass_time_ms(ms) // 10, 100)
     mins, secs = divmod(secs, 60)
     hours, mins = divmod(mins, 60)
     return f"{hours}:{mins:02d}:{secs:02d}.{cs:02d}"

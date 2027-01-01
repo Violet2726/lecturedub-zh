@@ -308,6 +308,46 @@ class Media(unittest.TestCase):
             self.assertGreater(pixels["min_side_px"], 24)
             self.assertGreater(pixels["min_bottom_px"], 180)
 
+    def test_ass_half_ticks_select_the_frames_that_actually_carry_the_ink(self):
+        from lecturedub_zh.captions import Layout, Page, ass, prepare_files
+        from scripts.verify import frame_numbers
+
+        layout = Layout(16 / 9, 180)
+        pages = [
+            Page(start, start + 40, "试题。", word, i)
+            for i, (start, word) in enumerate(((5, "Circle"), (45, "Square"), (125, "Word")), 1)
+        ]
+        self.assertEqual(frame_numbers(None, pages, range(0, 320, 40)), [1, 2, 4])
+        # Drop the 120 ms frame. 85–125 rounds to [90,130) with no frame,
+        # while the next page really is visible at 160 ms.
+        (ROOT / "work/tmp").mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as tmp:
+            root = Path(tmp)
+            movie = root / "irregular.mp4"
+            prepare_files(root, layout, ass(layout, pages)[0])
+            ff(
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=gray:s=320x180:r=25:d=0.36",
+                "-vf",
+                "select='not(eq(n,3))',ass=filename=captions.ass:fontsdir=fonts",
+                "-fps_mode",
+                "passthrough",
+                "-c:v",
+                "libx264",
+                "-crf",
+                18,
+                movie,
+                cwd=root,
+            )
+            self.assertEqual(frame_numbers(movie, pages), [1, 2, 3])
+            with self.assertRaisesRegex(DubError, "短于一个视频帧"):
+                frame_numbers(movie, [Page(85, 125, "空。", "Empty.", 1)])
+            pixels = check_frames(movie, pages, layout)
+            for lang in ("zh", "en"):
+                self.assertEqual(pixels[lang]["checked"], len(pages))
+
     def test_many_caption_anchors_do_not_exceed_the_filter_parser_depth(self):
         from scripts.verify import _selector
 
