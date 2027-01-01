@@ -87,6 +87,21 @@ def recording(path, expected):
     raise DubError(f"录音 {path.name} 在读取前已改变，请重新生成。", kind="cache")
 
 
+def _abrupt(pcm):
+    """A take should have a quiet margin beyond both ends of the speech."""
+    import numpy as np
+
+    step = SR // 100
+    power = np.square(np.frombuffer(pcm, dtype="<i2"), dtype=np.float32)
+    if len(power) < 4 * step:
+        return True
+    peak = power[: len(power) // step * step].reshape(-1, step).mean(axis=1).max()
+    # Trim normally keeps 42 ms below -33 dB. A loud final vowel may be
+    # truncated despite a perfect ASR transcript. Allow ample room for fades.
+    edge = max(power[: 2 * step].mean(), power[-2 * step :].mean())
+    return bool(edge > peak * 0.01)
+
+
 def metadata(job, item):
     """One recording identity check for reuse, listening and alignment."""
     import wave
@@ -102,19 +117,21 @@ def metadata(job, item):
         and type(old.get("limit")) is bool
         and type(old.get("ms")) is int
         and old["ms"] > 0
-        and valid(path, old.get("audio"))
     ):
         return None
     try:
-        with wave.open(str(path), "rb") as audio:
+        with wave.open(recording(path, old.get("audio")), "rb") as audio:
+            n = audio.getnframes()
             if (
                 audio.getnchannels() == 1
                 and audio.getsampwidth() == 2
                 and audio.getframerate() == SR
-                and old["ms"] == round(audio.getnframes() * 1000 / SR)
+                and old["ms"] == round(n * 1000 / SR)
             ):
-                return old
-    except (FileNotFoundError, EOFError, wave.Error):
+                pcm = audio.readframes(n)
+                if len(pcm) == 2 * n:
+                    return dict(old, abrupt=_abrupt(pcm))
+    except (DubError, FileNotFoundError, EOFError, wave.Error):
         return None
     return None
 

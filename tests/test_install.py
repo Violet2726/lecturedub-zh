@@ -25,9 +25,18 @@ class Installer(unittest.TestCase):
         probe.assert_not_called()
 
     def test_linux_profiles_pin_exactly_one_runtime(self):
+        self.assertEqual({e["group"] for e in assets.selected_assets({"cpu"})}, {"cpu"})
         for backend in ("cpu", "cuda"):
             selected = assets.selected_assets({"tools", backend, "models"})
             self.assertEqual(len(selected), len({item["path"] for item in selected}))
+            extra = {
+                Path(e["path"]).name
+                for e in selected
+                if e["group"] == "models" and e["path"].startswith("models/sensevoice/")
+            }
+            self.assertEqual(
+                extra, {"model.int8.onnx", "tokens.txt"} if backend == "cpu" else set()
+            )
             archives = [item for item in selected if item["path"].startswith("vendor/audio-v")]
             self.assertEqual(len(archives), 1)
             self.assertIn("-" + backend, archives[0]["path"])

@@ -219,7 +219,8 @@ def selected_assets(groups):
     if "cpu" in groups:
         # Keep Linux-only additions out of the Windows installation receipt.
         entries = [e for e in entries if not e["path"].startswith("vendor/audio-v")]
-        entries.extend(json.loads((ROOT / "scripts/linux-cpu.lock.json").read_text()))
+        cpu = json.loads((ROOT / "scripts/linux-cpu.lock.json").read_text())
+        entries.extend(e for e in cpu if e["group"] in groups)
     return entries
 
 

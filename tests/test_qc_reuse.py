@@ -85,6 +85,7 @@ class AutoAssessmentReuse(unittest.TestCase):
 
             with (
                 patch.object(quality, "metadata", side_effect=metadata),
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(
                     quality, "_wave", side_effect=lambda take: np.array([int(take[0].stem)])
@@ -130,6 +131,7 @@ class StableVoice(unittest.TestCase):
 
             with (
                 patch.object(quality, "metadata", side_effect=metadata),
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(quality.speech, "device", return_value="cpu"),
                 patch.object(quality, "transcribe", return_value=item["spoken"]),
@@ -316,6 +318,7 @@ class StableVoice(unittest.TestCase):
                 return object()
 
             with (
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", side_effect=load_model),
                 patch.object(quality, "transcribe", return_value="其他内容") as hear,
                 self.assertRaises(DubError) as failure,
@@ -326,6 +329,7 @@ class StableVoice(unittest.TestCase):
             self.assertEqual(list(job.cache_dir("listen").iterdir()), [])
             path.write_bytes(good)
             with (
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(quality, "transcribe", return_value="第一句") as listen,
             ):
@@ -362,6 +366,7 @@ class StableVoice(unittest.TestCase):
 
             old = record_tone(210)
             with (
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(quality, "transcribe", return_value="第一句"),
             ):
@@ -411,6 +416,183 @@ class StableVoice(unittest.TestCase):
 
 
 class BatchAssessment(unittest.TestCase):
+    def test_loud_cut_survives_cache_replay_even_when_whisper_completes_the_word(self):
+        import numpy as np
+        import soundfile as sf
+        from lecturedub_zh.common import SR, record, write
+        from lecturedub_zh.synthesize import metadata, wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=2000)))
+            job.cache_dir("tts")
+            item = dict(index=1, start=0, end=1500, key="cut", spoken="读到这里。", take=0)
+            path = wav(job, item)
+            x = np.sin(np.arange(SR) * (2 * np.pi * 200 / SR)) * 0.5
+
+            def save():
+                write(
+                    path.with_suffix(".json"),
+                    dict(**item, ms=1000, limit=False, audio=record(path)),
+                )
+
+            x[: SR // 20] = 0
+            sf.write(path, x, SR)
+            save()
+            with (
+                patch.object(quality.speech, "use_sensevoice", return_value=True),
+                patch.object(quality.speech, "sensevoice") as ctc,
+                patch.object(quality.speech, "model"),
+                patch.object(quality, "transcribe", return_value=item["spoken"]) as full,
+            ):
+                self.assertEqual(quality._assess(job, [item]), 1)
+                self.assertEqual(quality._assess(job, [item]), 0)
+                full.assert_called_once()
+                ctc.assert_not_called()
+            self.assertEqual(item["qc"]["edits"], 0)
+            self.assertTrue(item["qc"]["suspect"])
+            self.assertTrue(quality._bad(item))
+            self.assertIn("截断", item["qc"]["critical"][-1])
+            x[-SR // 20 :] = 0
+            sf.write(path, x, SR)
+            save()
+            self.assertFalse(metadata(job, item)["abrupt"])
+            # Even a matching file digest cannot prove that PCM agrees with
+            # the duration declared in a truncated WAV header.
+            path.write_bytes(path.read_bytes()[:-400])
+            save()
+            self.assertIsNone(metadata(job, item))
+
+    def test_recheck_uses_verified_bytes_after_the_second_model_load(self):
+        import numpy as np
+        import soundfile as sf
+        from lecturedub_zh.common import DubError, SR, record
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "take.wav"
+            signal = np.arange(3 * SR, dtype=np.float32) / SR
+            sf.write(path, 0.2 * np.sin(2 * np.pi * 200 * signal), SR)
+            pending = {"key": ((path, record(path)), "检查录音。", True)}
+
+            def load():
+                sf.write(path, 0.2 * np.sin(2 * np.pi * 330 * signal), SR)
+                return object()
+
+            with (
+                patch.object(quality.speech, "model", side_effect=load),
+                patch.object(quality.speech, "sensevoice"),
+                patch.object(quality, "_ctc", return_value="内容不符"),
+                patch.object(quality, "transcribe") as full,
+                self.assertRaises(DubError) as failure,
+            ):
+                list(
+                    quality._recognize(
+                        pending, dict(ctc=0, full_window=0, load_seconds=0), ctc=True
+                    )
+                )
+            self.assertEqual(failure.exception.kind, "cache")
+            full.assert_not_called()
+
+    def test_cpu_quick_pass_requires_acoustic_evidence_at_both_ends(self):
+        import numpy as np
+        from unittest.mock import Mock
+        from types import SimpleNamespace
+
+        model = Mock()
+        wave = np.zeros(32000, np.float32)
+        stream = model.create_stream.return_value
+        result = stream.result = SimpleNamespace(
+            lang="<|zh|>",
+            event="<|Speech|>",
+            text="两个词",
+            tokens=["两", "个", "词"],
+            timestamps=[0.12, 0.6, 1.6],
+        )
+        self.assertEqual(quality._ctc(model, wave), "两个词")
+        self.assertEqual(
+            len(stream.accept_waveform.call_args.args[1]), len(wave) + sum(quality.PADDING)
+        )
+        for update in (
+            {"lang": "<|en|>"},
+            {"event": "<|BGM|>"},
+            {"timestamps": []},
+            {"timestamps": [0.2]},
+            {"timestamps": [1.02, 1.2, 1.6]},
+            {"timestamps": [0.12, 0.24, 0.6]},
+            {"timestamps": [0.12, 1, float("nan")]},
+            {"timestamps": [0.12, float("nan"), 1.6]},
+            {"timestamps": [0.12, 2, 1.6]},
+        ):
+            with self.subTest(update=update):
+                stream.result = SimpleNamespace(**(vars(result) | update))
+                self.assertIsNone(quality._ctc(model, wave))
+
+    def test_cpu_ctc_does_not_load_whisper_on_a_clean_run_or_reuse_a_different_model(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(
+                dict(
+                    input="none",
+                    output=tmp,
+                    run=tmp,
+                    media=dict(duration=4000),
+                    speech_device="cpu",
+                )
+            )
+            row = dict(index=1, spoken="一个向量。", key="take")
+            info = dict(audio={"sha256": "voice", "bytes": 120}, limit=False, ms=3000)
+            stats = {}
+            with (
+                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality.speech, "device", return_value="cpu"),
+                patch.object(quality.speech, "use_sensevoice", return_value=True) as route,
+                patch.object(quality.speech, "model") as whisper,
+                patch.object(quality.speech, "sensevoice") as sense,
+                patch.object(quality, "_wave", return_value=np.zeros(48000, dtype="float32")),
+                patch.object(quality, "_ctc", return_value="一个向量") as ctc,
+                patch.object(quality, "transcribe", return_value="一个向量"),
+                patch.object(quality, "_short_transcripts", return_value=["一个向量"]),
+            ):
+                self.assertEqual(quality._assess(job, [row], stats), 1)
+                self.assertEqual((stats["ctc"], stats["full_window"]), (1, 0))
+                self.assertEqual(row["qc"]["recognizer"], "SenseVoiceSmall")
+                initial = row["qc"].copy()
+                self.assertEqual(quality._assess(job, [row]), 0)
+                self.assertEqual(initial, row["qc"])
+                whisper.assert_not_called()
+                sense.assert_called_once()
+                ctc.assert_called_once()
+                route.return_value = False
+                self.assertEqual(quality._assess(job, [row]), 1)
+                self.assertEqual(row["qc"]["recognizer"], "Whisper large-v2")
+                whisper.assert_called_once()
+                route.return_value = True
+                with patch.object(quality, "_symbolic", return_value=True):
+                    self.assertEqual(quality._assess(job, [row]), 1)
+                self.assertEqual(row["qc"]["short_frames"], 0)
+                self.assertEqual(quality._assess(job, [row]), 0)
+                sense.assert_called_once()
+
+    def test_ctc_tone_disagreement_and_mathematical_cues_use_full_decoding(self):
+        import numpy as np
+
+        audio = np.zeros(40000, np.float32)
+        rows = [(0, "所有东西都活起来了。"), (1, "负 x 等于五。"), (2, "这只是示例。")]
+        stats = {"ctc": 0, "full_window": 0, "batched": 0, "load_seconds": 0}
+        pending = {i: (i, text, quality._ctc_candidate(text, 2500)) for i, text in rows}
+        with (
+            patch.object(quality.speech, "model"),
+            patch.object(quality.speech, "sensevoice"),
+            patch.object(quality, "_wave", return_value=audio),
+            patch.object(quality, "_ctc", side_effect=["所有东西都火起来了", None]) as fast,
+            patch.object(quality, "transcribe", side_effect=[s for _, s in rows]) as full,
+        ):
+            out = dict(quality._recognize(pending, stats, ctc=True))
+        self.assertEqual(fast.call_count, 2)
+        self.assertEqual(full.call_count, 3)
+        self.assertTrue(all(r["short_frames"] == 0 for r in out.values()))
+
     def test_full_window_on_one_edit_uncertain_and_long_recordings(self):
         import numpy as np
 
@@ -473,6 +655,7 @@ class BatchAssessment(unittest.TestCase):
             with (
                 patch.object(quality, "metadata", return_value=info),
                 patch.object(quality.speech, "device", return_value="cpu"),
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(quality, "_wave", return_value=np.zeros(48000, dtype="float32")),
                 patch.object(quality, "_short_transcripts", return_value=["计数机"]) as short,
@@ -546,6 +729,7 @@ class BatchAssessment(unittest.TestCase):
 
             with (
                 patch.object(quality, "metadata", return_value=info),
+                patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()) as model,
                 patch.object(quality, "_wave", return_value=np.zeros(8000)),
                 patch.object(quality, "transcribe", return_value="测试") as listen,

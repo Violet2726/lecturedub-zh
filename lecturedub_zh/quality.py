@@ -15,6 +15,8 @@ from . import speech_backend as speech
 from .synthesize import metadata, pieces, recording, wav
 
 VERSION = "whisper-v2-17a1b1d4-zh-7"
+SENSE_VERSION = VERSION + "-sensevoice-c71f0ce0-1"
+SENSE = "SenseVoiceSmall"
 PROMPT = "以下是简体中文讲解。"
 PADDING = (2560, 3200)
 SHORT_FRAMES = 1600
@@ -113,16 +115,20 @@ def _tokens(text, *, tones=False):
     return seq
 
 
-def compare(text, transcript):
-    from rapidfuzz.distance import Levenshtein
-
+def _readings(text, transcript):
     # The recognizer may return the written form of a formula or a filename.
     # Keep the unmodified response for review and normalize only for scoring.
     heard = re.sub(r"(?<=[a-zA-Z])(?=\d+\.\d)", " ", transcript)
     heard = re.sub(r"大\s*[欧噢哦]\s*(?=[A-Za-z])", "大 O ", heard)
     heard = re.sub(r"(?i)python(?=[a-z]+\.py)", "python ", heard)
     heard = pronunciation(re.sub("(?i)pytorch", "PyTorch", heard))
-    a, b = _normal(text), _normal(heard)
+    return _normal(text), _normal(heard)
+
+
+def compare(text, transcript):
+    from rapidfuzz.distance import Levenshtein
+
+    a, b = _readings(text, transcript)
     ref, hyp = _tokens(a), _tokens(b)
     edits = Levenshtein.distance(ref, hyp)
     error = edits / max(1, len(ref))
@@ -261,7 +267,45 @@ def _exact(score):
     return bool(score and not score["suspect"] and not score["edits"])
 
 
-def _listen_batch(recognizer, batch, stats):
+def _matches_ctc(script, score):
+    # Tones come from the written transcripts. This stricter gate can reject
+    # a near-homophone but cannot verify the actual contours of the recording.
+    if not _exact(score):
+        return False
+    ref, hyp = _readings(script, score["transcript"])
+    return _tokens(ref, tones=True) == _tokens(hyp, tones=True)
+
+
+def _ctc_candidate(script, ms):
+    return ms * 16 <= SHORT_FRAMES * 160 - sum(PADDING) and not _symbolic(script)
+
+
+def _ctc(recognizer, audio):
+    """Unprompted Mandarin. Require observed speech near both ends of the take."""
+    import numpy as np
+
+    stream = recognizer.create_stream()
+    stream.accept_waveform(16000, np.pad(audio, PADDING))
+    recognizer.decode_stream(stream)
+    result = stream.result
+    stamps = result.timestamps
+    # CTC timestamps are spike positions, not word boundaries. The last
+    # spike precedes the final vowel. Allow for it and for the 60 ms stride.
+    if (
+        result.lang != "<|zh|>"
+        or result.event != "<|Speech|>"
+        or not stamps
+        or len(stamps) != len(result.tokens)
+        or not 0 <= stamps[0] <= stamps[-1] <= (len(audio) + sum(PADDING)) / 16000
+        or not all(a <= b for a, b in zip(stamps, stamps[1:]))
+        or stamps[0] - PADDING[0] / 16000 > 0.55
+        or (len(audio) + PADDING[0]) / 16000 - stamps[-1] > 0.85
+    ):
+        return None
+    return result.text.strip()
+
+
+def _listen_batch(recognizer, batch, stats, *, full=False):
     waves = [_wave(take) for take, _ in batch]
     candidates = [None] * len(batch)
     # Very short cues and symbolic readings are sensitive to the padding length
@@ -269,7 +313,9 @@ def _listen_batch(recognizer, batch, stats):
     short = [
         i
         for i, (audio, (_, script)) in enumerate(zip(waves, batch, strict=True))
-        if 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING) and not _symbolic(script)
+        if not full
+        and 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING)
+        and not _symbolic(script)
     ]
     # A lone miss (after an edit or interruption) follows the same route as
     # the identical recording in a full batch. Batch size is not a cache key.
@@ -289,70 +335,121 @@ def _listen_batch(recognizer, batch, stats):
         yield {**qc, "pitch_hz": median_pitch(audio, 16000), "short_frames": short_frames}
 
 
-def _saved(folder, key, script):
+def _recognize(pending, stats, *, ctc):
+    """Stream exact matches, then release the small model before loading Whisper."""
+
+    def load(factory):
+        start = time.monotonic()
+        model = factory()
+        stats["load_seconds"] += time.monotonic() - start
+        return model
+
+    remaining = []
+    small = None
+    for key, (take, script, candidate) in pending.items():
+        if ctc and candidate:
+            if small is None:
+                small = load(speech.sensevoice)
+            audio = _wave(take)
+            stats["ctc"] += 1
+            text = _ctc(small, audio)
+            score = compare(script, text) if text else None
+            if _matches_ctc(script, score):
+                stats["ctc_accepted"] += 1
+                yield key, {**score, "pitch_hz": median_pitch(audio, 16000), "recognizer": SENSE}
+                continue
+        remaining.append(key)
+    del small
+    if not remaining:
+        return
+    recognizer = load(speech.model)
+    width = min(len(remaining), _batch_size())
+    stats["batch_size"] = width
+    for i in range(0, len(remaining), width):
+        ids = remaining[i : i + width]
+        # Re-read and verify the exact bytes after model loading. A mismatch
+        # with CTC always gets a full Whisper pass, including a single edit.
+        batch = [pending[key][:2] for key in ids]
+        yield from zip(ids, _listen_batch(recognizer, batch, stats, full=ctc), strict=True)
+
+
+def _saved(folder, key, script, *, ctc=False):
     entry = read(folder / (key + ".json"), {})
     data = entry.get("result")
-    if (
+    if not (
         isinstance(data, dict)
         and isinstance(data.get("transcript"), str)
         and "pitch_hz" in data
-        and data.get("short_frames") in (0, SHORT_FRAMES)
         and entry.get("digest") == digest(key, data)
     ):
-        # A changed comparison or stricter route must not turn a previously
-        # exact short result into a verdict without the normal decoding pass.
-        score = compare(script, data["transcript"])
-        if data["short_frames"] and (_symbolic(script) or not _exact(score)):
+        return None
+    # Always rescore evidence. If the current checks disallow the shortcut,
+    # the recording needs a new full pass.
+    score = compare(script, data["transcript"])
+    if data.get("recognizer") == SENSE:
+        if not ctc or _symbolic(script) or not _matches_ctc(script, score):
             return None
-        return {**score, "short_frames": data["short_frames"], "pitch_hz": data["pitch_hz"]}
-    return None
+        return {**score, "pitch_hz": data["pitch_hz"], "recognizer": SENSE}
+    frames = data.get("short_frames")
+    if frames == SHORT_FRAMES:
+        if ctc or _symbolic(script) or not _exact(score):
+            return None
+    elif frames != 0:
+        return None
+    return {**score, "short_frames": frames, "pitch_hz": data["pitch_hz"]}
 
 
 def _assess(job, rows, stats=None, *, timeline=None):
     folder = job.cache_dir("listen")
     if stats is None:
         stats = {}
-    stats.update(full_window=0, batched=0, batch_size=0, load_seconds=0)
+    stats.update(full_window=0, batched=0, batch_size=0, load_seconds=0, ctc=0, ctc_accepted=0)
     device = speech.device()
+    ctc = speech.use_sensevoice(device)
+    other = "cpu" if device == "cuda" else "cuda"
+    alternate = job.cfg.get("speech_device") == "auto"
+    other_ctc = alternate and speech.use_sensevoice(other)
     pending, results, links = {}, {}, []
     for item in rows:
         info = metadata(job, item)
         if not info:
             raise DubError(f"第 {item['index']} 句录音与朗读稿不符，请重新生成。", kind="cache")
-        key = digest(VERSION, info["audio"], item["spoken"], device)
+        # A full-window formula or long utterance keeps its verified cache
+        # across CPU upgrades, even when a second recognizer was installed.
+        candidate = (
+            (ctc or other_ctc)
+            and not info.get("abrupt")
+            and _ctc_candidate(item["spoken"], info["ms"])
+        )
+        version = SENSE_VERSION if ctc and candidate else VERSION
+        key = digest(version, info["audio"], item["spoken"], device)
         links.append((key, info))
         if key in results or key in pending:
             continue
-        result = _saved(folder, key, item["spoken"])
-        if result is None and job.cfg.get("speech_device") == "auto":
-            other = "cpu" if device == "cuda" else "cuda"
-            result = _saved(
-                folder, digest(VERSION, info["audio"], item["spoken"], other), item["spoken"]
-            )
+        result = _saved(folder, key, item["spoken"], ctc=ctc and candidate)
+        if result is None and alternate:
+            version = SENSE_VERSION if other_ctc and candidate else VERSION
+            other_key = digest(version, info["audio"], item["spoken"], other)
+            result = _saved(folder, other_key, item["spoken"], ctc=other_ctc and candidate)
         if result is None:
             # Model loading or an earlier batch can leave minutes between
             # cache lookup and decoding. Carry the expected bytes to the reader.
-            pending[key] = ((wav(job, item), info["audio"]), item["spoken"])
+            pending[key] = ((wav(job, item), info["audio"]), item["spoken"], candidate)
         else:
             results[key] = result
     if pending:
-        width = min(len(pending), _batch_size())
-        stats["batch_size"] = width
         start = time.monotonic()
-        recognizer = speech.model()
-        stats["load_seconds"] = round(time.monotonic() - start, 3)
-        start = time.monotonic()
-        keys = list(pending)
-        for i in range(0, len(keys), width):
-            ids = keys[i : i + width]
-            batch = [pending[k] for k in ids]
-            heard = _listen_batch(recognizer, batch, stats)
-            for j, (key, result) in enumerate(zip(ids, heard, strict=True), 1):
-                results[key] = result
-                evidence = {k: result[k] for k in ("transcript", "pitch_hz", "short_frames")}
-                write(folder / (key + ".json"), dict(result=evidence, digest=digest(key, evidence)))
-                progress("回听", i + j, len(keys))
-        stats["listen_seconds"] = round(time.monotonic() - start, 3)
+        for j, (key, result) in enumerate(_recognize(pending, stats, ctc=ctc), 1):
+            results[key] = result
+            evidence = {
+                k: result[k]
+                for k in ("transcript", "pitch_hz", "short_frames", "recognizer")
+                if k in result
+            }
+            write(folder / (key + ".json"), dict(result=evidence, digest=digest(key, evidence)))
+            progress("回听", j, len(pending))
+        stats["listen_seconds"] = round(time.monotonic() - start - stats["load_seconds"], 3)
+        stats["load_seconds"] = round(stats["load_seconds"], 3)
 
     ref_pitch = None
     if job.reference.is_file():
@@ -365,8 +462,16 @@ def _assess(job, rows, stats=None, *, timeline=None):
         checked_audio(job.asr_wav, read(job.cache / "separate.json", {}).get("speech16"))
     for item, (key, info) in zip(rows, links, strict=True):
         result = results[key]
-        item["qc"] = {**result, "limit": info["limit"], "recording": info["audio"]["sha256"]}
+        item["qc"] = {
+            "recognizer": "Whisper large-v2",
+            **result,
+            "limit": info["limit"],
+            "recording": info["audio"]["sha256"],
+        }
         item["raw_ms"] = info["ms"]
+        if info.get("abrupt"):
+            item["qc"]["critical"] = [*result["critical"], "录音起止处音量偏高，可能截断发音"]
+            item["qc"]["suspect"] = True
         if timeline and info["ms"] > FAST_TEMPO * (item["end"] - item["start"]):
             from .render import projected_timing
 

@@ -133,9 +133,12 @@ def pin_models():
 
 def checked_model(path):
     """Only hash model inputs when inference really needs to load them."""
+    assets = read(CODE / "assets.lock.json", [])
+    if sys.platform == "linux":
+        assets = assets + read(CODE / "scripts/linux-cpu.lock.json", [])
     files = [
         (ROOT / item["path"], item)
-        for item in read(CODE / "assets.lock.json", [])
+        for item in assets
         if item["group"] in {"models", "evaluation"} and (ROOT / item["path"]).is_relative_to(path)
     ]
     if not files:

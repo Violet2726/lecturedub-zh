@@ -18,8 +18,12 @@ def main():
 
     device = engine_device()
     if device == "cpu":
+        from .speech_backend import sensevoice
+
         try:
             load_runtime(device)
+            sensevoice()
+            print("SenseVoiceSmall CPU 回听模型校验和加载通过。")
         except DubError as exc:
             raise SystemExit(str(exc)) from exc
     elif (

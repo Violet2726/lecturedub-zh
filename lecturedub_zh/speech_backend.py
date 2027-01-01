@@ -1,13 +1,14 @@
-"""CUDA libraries and one local Whisper model per speech worker."""
+"""Local speech recognizers. Each worker loads only the models it needs."""
 
 from __future__ import annotations
 
 import os
 import signal
 from pathlib import Path
+import sys
 import sysconfig
 
-from .common import MODELS, THREADS
+from .common import AUDIO_THREADS, MODELS, THREADS
 
 
 def set_env(env, device):
@@ -20,6 +21,25 @@ def set_env(env, device):
 
 def device():
     return os.environ.get("LECTUREDUB_ZH_SPEECH_DEVICE", "cpu")
+
+
+def use_sensevoice(target):
+    return target == "cpu" and sys.platform == "linux" and (MODELS / "sensevoice").is_dir()
+
+
+def sensevoice():
+    from .offline import checked_model
+    import sherpa_onnx
+
+    folder = checked_model(MODELS / "sensevoice")
+    return sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=str(folder / "model.int8.onnx"),
+        tokens=str(folder / "tokens.txt"),
+        language="zh",
+        use_itn=False,
+        num_threads=AUDIO_THREADS,
+        provider="cpu",
+    )
 
 
 def model():
