@@ -99,31 +99,56 @@ def example_info(job, example):
     )
 
 
-def timing_stats(example, words):
-    """Compare independent caption anchors to token times at exact lexical matches."""
+def _timed_tokens(entries):
+    tokens, starts, anchors = [], [], {}
+    for ts, text in entries:
+        line = _tokens(text)
+        if line:
+            anchors[len(tokens)] = ts
+            tokens.extend(line)
+            starts.extend([ts] * len(line))
+    return tokens, starts, anchors
+
+
+def _asr_comparison(reference, words):
+    """One alignment for error counts, exact timing anchors and reviewable disagreements."""
     from rapidfuzz.distance import Levenshtein
 
-    ref, hyp, anchors, stamps = [], [], {}, []
-    for ts, text in official_cues(example):
-        tokens = _tokens(text)
-        if tokens:
-            anchors[len(ref)] = ts
-            ref.extend(tokens)
-    for word in words:
-        tokens = _tokens(word["text"])
-        hyp.extend(tokens)
-        stamps.extend([word["start"]] * len(tokens))
+    ref, cues, anchors = reference
+    hyp, stamps, _ = _timed_tokens((w["start"], w["text"]) for w in words)
+    ops = Levenshtein.opcodes(ref, hyp)
+    counts = _word_errors(ref, hyp, ops)
     diff = []
-    for op in Levenshtein.opcodes(ref, hyp):
+    spans = []
+    for op in ops:
         if op.tag == "equal":
             for pos in range(op.src_start, op.src_end):
                 if pos in anchors:
                     diff.append(stamps[op.dest_start + pos - op.src_start] - anchors[pos])
-    return dict(
-        reference_cues=len(anchors),
-        matched=len(diff),
-        abs_error_ms=describe([abs(d) for d in diff]),
-        signed_ms=describe(diff),
+        elif spans and spans[-1][1] == op.src_start and spans[-1][3] == op.dest_start:
+            spans[-1] = spans[-1][0], op.src_end, spans[-1][2], op.dest_end
+        else:
+            spans.append((op.src_start, op.src_end, op.dest_start, op.dest_end))
+    # A caption clock only locates the whole reference cue. Never infer a
+    # deleted word's time from the neighbouring recognized word or vice versa.
+    counts["differences"] = [
+        dict(
+            reference_cue_ms=cues[a] if a < b else None,
+            recognized_word_ms=stamps[i] if i < j else None,
+            reference=" ".join(ref[a:b]),
+            recognized=" ".join(hyp[i:j]),
+        )
+        for a, b, i, j in spans
+    ]
+    return (
+        hyp,
+        counts,
+        dict(
+            reference_cues=len(anchors),
+            matched=len(diff),
+            abs_error_ms=describe([abs(d) for d in diff]),
+            signed_ms=describe(diff),
+        ),
     )
 
 
@@ -163,16 +188,17 @@ def intro_audio(job):
     )
 
 
-def _word_errors(ref, hyp):
+def _word_errors(ref, hyp, ops=None):
     from rapidfuzz.distance import Levenshtein
 
     if not ref:
         raise DubError("参考字幕没有可用于计算词错误率的英文。")
-    ops = Levenshtein.opcodes(ref, hyp)
+    if ops is None:
+        ops = Levenshtein.opcodes(ref, hyp)
     deletions = sum(op.src_end - op.src_start for op in ops if op.tag == "delete")
     insertions = sum(op.dest_end - op.dest_start for op in ops if op.tag == "insert")
     substitutions = sum(op.src_end - op.src_start for op in ops if op.tag == "replace")
-    word_errors = Levenshtein.distance(ref, hyp)
+    word_errors = deletions + insertions + substitutions
     return dict(
         reference_words=len(ref),
         hypothesis_words=len(hyp),
@@ -196,27 +222,27 @@ def english_evidence(job, example, en):
     if not path.is_file() or sha(path) != receipt.get("artifacts", {}).get(".cache/asr.json"):
         raise DubError("英文识别记录与本次成片不一致，无法验证识别结果。")
     source = read(path)
-    reference = _tokens(official(example))
+    reference = _timed_tokens(official_cues(example))
     working = _tokens(" ".join(cue.text for cue in en))
     words = source["words"] if source["backend"] != "subtitles" else []
-    recognized = _tokens(" ".join(word["text"] for word in words))
+    recognized, counts, anchors = _asr_comparison(reference, words) if words else ([], None, None)
     return dict(
         english=dict(
             basis="en.srt",
             origin=source["backend"],
             matches_asr_tokens=(working == recognized) if words else None,
-            **_word_errors(reference, working),
+            **_word_errors(reference[0], working),
         ),
         asr_output=(
             dict(
                 basis="recognized_words",
                 reused=receipt["cached"],
-                **_word_errors(reference, recognized),
+                **counts,
             )
             if words
             else None
         ),
-        asr_anchors=timing_stats(example, words) if words else None,
+        asr_anchors=anchors,
     )
 
 

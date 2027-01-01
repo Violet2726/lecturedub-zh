@@ -233,6 +233,8 @@ node tests/test_export.cjs
 
 * `verify.py` 完整解码，逐帧核对显示时间，分别检查视频、中文和可选原声音轨时长，并检查语音覆盖、混音延迟与字幕。压字模式会为每屏抽取一帧，分别检查中英文字形与描边。`verification.json` 的 `programme_levels` 记录解码后第一音轨的综合响度（LUFS）、响度范围（LU）和真峰值（dBTP）。很短的片段可能没有可用的综合响度，响度范围也不宜与完整课程比较。
 * 对[已准备的样例](examples/README.md)可加 `--example linear` 等对应名称。脚本核对时长、可用的裁切标记和参考字幕的校验和。无裁切标记时请自行确认原片区间。`english` 衡量本次工作英文稿，`asr_output` 和 `asr_anchors` 单列识别词及其时间，对导入字幕为空。`reused` 表示本轮是否复用了识别结果。词错误率按英文和数字分词，公式排版、同义写法也可能计错。
+
+* `asr_output.differences` 按时间列出参考字幕和原始识别的分词差异。用 `reference_cue_ms` 查参考字幕所在条目的起点，用 `recognized_word_ms` 回听第一个不一致的识别词。一侧没有对应词时，该侧时间为空。参考字幕也可能经过校订，需对照原声和画面判断原因。
 * `verify_mix.py` 回听最终 AAC 音轨，记录为 `mix-check.json`。请结合原声、画面和中文实听判断读法、遗漏与同步。
 * `verify_translation.py` 用固定英中对照句检验候选排序，列出评分未能区分的反例。加 `--generate` 后仅向引擎提供独立英文原句，以估算时长生成译文和朗读稿。两者均需另用连续课程检验上下文效果。
 

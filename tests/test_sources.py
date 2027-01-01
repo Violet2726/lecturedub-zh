@@ -63,6 +63,17 @@ class TranscriptTest(unittest.TestCase):
             self.assertEqual(result["english"]["edits"], 0)
             self.assertFalse(result["english"]["matches_asr_tokens"])
             self.assertEqual(result["asr_output"]["edits"], 1)
+            self.assertEqual(
+                result["asr_output"]["differences"],
+                [
+                    dict(
+                        reference_cue_ms=0,
+                        recognized_word_ms=1000,
+                        reference="unchanged",
+                        recognized="changed",
+                    )
+                ],
+            )
             self.assertTrue(result["asr_output"]["reused"])
             self.assertEqual(result["asr_anchors"]["matched"], 1)
             imported = save("subtitles", [])
@@ -106,6 +117,38 @@ and y &gt; 0.
         self.assertEqual(join_phrases(cues), cues)
         with self.assertRaisesRegex(DubError, "重叠"):
             import_subtitles(srt([cues[0], Cue(900, 2100, "is false")]), 3000)
+
+    def test_disagreements_keep_cue_times_and_recognizer_times_distinct(self):
+        from scripts.verify import _asr_comparison, _timed_tokens
+
+        reference = _timed_tokens([(150, "Checked."), (450, "Only if these two conditions hold.")])
+        words = [
+            dict(start=80, text="Well,"),
+            dict(start=250, text="checked."),
+            dict(start=910, text="if"),
+            dict(start=990, text="these"),
+            dict(start=1090, text="both"),
+            dict(start=1200, text="necessary"),
+            dict(start=1400, text="conditions"),
+            dict(start=1650, text="hold."),
+        ]
+        _, counts, anchors = _asr_comparison(reference, words)
+        self.assertEqual((counts["edits"], anchors["matched"]), (4, 1))
+        self.assertEqual(
+            counts["differences"],
+            [
+                dict(reference_cue_ms=None, recognized_word_ms=80, reference="", recognized="well"),
+                dict(
+                    reference_cue_ms=450, recognized_word_ms=None, reference="only", recognized=""
+                ),
+                dict(
+                    reference_cue_ms=450,
+                    recognized_word_ms=1090,
+                    reference="two",
+                    recognized="both necessary",
+                ),
+            ],
+        )
 
     def test_timed_gaps_in_course_captions_are_not_spoken_or_retimed(self):
         before = Cue(0, 900, "Run --help.")
