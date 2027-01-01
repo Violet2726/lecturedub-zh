@@ -128,6 +128,7 @@ class ResourcePolicy(unittest.TestCase):
         def check(model, task, mode, backend, opts, session):
             self.assertEqual(backend._obj.backend, b"cpu")
             self.assertGreater(backend._obj.threads, 0)
+            lib.audiocpp_options_set.assert_any_call(opts, b"voxcpm2.audiovae_tile_frames", b"192")
 
         def wrong_backend(session, backend, device, name, description):
             backend._obj.value = b"cuda"
@@ -190,6 +191,9 @@ class ResourcePolicy(unittest.TestCase):
             lib.audiocpp_options_create.return_value,
             b"voxcpm2.audiovae_encoder_sample_capacity",
             b"17920",
+        )
+        lib.audiocpp_options_set.assert_any_call(
+            lib.audiocpp_options_create.return_value, b"voxcpm2.audiovae_tile_frames", b"48"
         )
         lib.audiocpp_result_free.assert_called_once()
         lib.audiocpp_request_free.assert_called_once()

@@ -172,8 +172,11 @@ class VoxCPM:
                 lib.audiocpp_options_set(
                     opts, b"voxcpm2.audiovae_encoder_sample_capacity", str(capacity).encode()
                 )
-                # Causal overlapping tiles bound AudioVAE memory on long utterances.
-                lib.audiocpp_options_set(opts, b"voxcpm2.audiovae_tile_frames", b"48")
+                # 40 ms per frame. Above the threshold audio.cpp computes full
+                # tiles plus 24 history frames, even for the last partial tile.
+                # Decode ordinary CPU takes in one pass, keep the small VRAM cap.
+                tile = b"192" if self.device == "cpu" else b"48"
+                lib.audiocpp_options_set(opts, b"voxcpm2.audiovae_tile_frames", tile)
                 lib.audiocpp_session_create(
                     model, b"tts", b"offline", _REF(backend), opts, _REF(self.session)
                 )
