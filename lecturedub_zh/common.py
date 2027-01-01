@@ -26,9 +26,36 @@ MODELS = ROOT / "models"
 TOOLS = ROOT / ".tools" / "bin"
 SR = 48000
 MIN_TEMPO = 0.86
-# Conservative when many logical CPUs are shared with other WSL/Windows work.
+
+
+def _cpu_threads(cpus, root=Path("/sys/fs/cgroup"), membership=Path("/proc/self/cgroup")):
+    """Use an explicit cgroup v2 budget, otherwise share the machine with desktop work."""
+    default = min(6, max(1, cpus // 2))
+    if sys.platform != "linux":
+        return default
+    # A container often sees its own group as /. A process in a systemd
+    # slice can also inherit stricter limits from any visible ancestor.
+    try:
+        groups = membership.read_text().splitlines()
+    except (OSError, UnicodeError):
+        return default
+    path = next((line[4:] for line in groups if line.startswith("0::/")), None)
+    if path is None or ".." in path.split("/"):
+        return default
+    limits = []
+    for part in ("", *filter(None, path.split("/"))):
+        root = root / part
+        try:
+            amount, period = map(int, (root / "cpu.max").read_text().split())
+        except (OSError, ValueError):  # Includes the unlimited "max <period>".
+            continue
+        if amount > 0 and period > 0:
+            limits.append(max(1, amount // period))
+    return min(6, cpus, *limits) if limits else default
+
+
 CPUS = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-THREADS = min(6, max(1, CPUS // 2))
+THREADS = _cpu_threads(CPUS)
 AUDIO_THREADS = min(THREADS, 4)
 
 

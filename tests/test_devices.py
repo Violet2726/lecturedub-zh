@@ -1,6 +1,8 @@
 """The controller must never load a model or create a CUDA context."""
 
 import os
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
@@ -12,6 +14,36 @@ from lecturedub_zh.speech_backend import set_env, run_device
 class ResourcePolicy(unittest.TestCase):
     def setUp(self):
         self.job = SimpleNamespace(cfg={"speech_device": "auto", "mt_device": "auto"})
+
+    @patch("sys.platform", "linux")
+    def test_worker_budget_respects_ancestor_quota_and_affinity(self):
+        from lecturedub_zh.common import _cpu_threads
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            membership = root / "membership"
+            (root / "slice/job").mkdir(parents=True)
+
+            def threads(cpus=5):
+                return _cpu_threads(cpus, root, membership)
+
+            self.assertEqual(threads(), 2)
+            membership.write_text("0::/\n")
+            limit = root / "cpu.max"
+            for unlimited in ("max 100000", "0 0", "unparseable"):
+                limit.write_text(unlimited)
+                self.assertEqual(threads(), 2)
+            limit.write_text("400000 100000")
+            self.assertEqual(threads(), 4)
+            self.assertEqual(threads(2), 2)
+            membership.write_text("0::/slice/job\n")
+            (root / "slice/cpu.max").write_text("250000 100000")
+            (root / "slice/job/cpu.max").write_text("500000 100000")
+            self.assertEqual(threads(), 2)
+            (root / "slice/job/cpu.max").write_text("50000 100000")
+            self.assertEqual(threads(), 1)
+            with patch("sys.platform", "win32"):
+                self.assertEqual(threads(), 2)
 
     @patch("lecturedub_zh.cli.present", return_value=True)
     def test_gpu_preferred(self, _):
