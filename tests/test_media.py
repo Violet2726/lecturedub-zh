@@ -647,6 +647,14 @@ class Media(unittest.TestCase):
         # video encoder. Verify both that the audio changed and that the
         # original recording was carried over from the source.
         video = video_hash(job.mp4)
+        # A gain policy change must invalidate the mix alone, even when
+        # this particular waveform never reaches the limiter.
+        with patch.object(render, "LIMITER", "alimiter=limit=0.65:level=0:latency=1"):
+            self.assertEqual(mux(job)["backend"], "remux")
+            self.assertTrue(mux(job)["cached"])
+            self.assertEqual(video_hash(job.mp4), video)
+        self.assertEqual(mux(job)["backend"], "remux")
+        self.assertEqual(video_hash(job.mp4), video)
         prior = record(job.mp4)
         voice = wav(job, rows[0])
         audio, sr = sf.read(voice, dtype="float32")

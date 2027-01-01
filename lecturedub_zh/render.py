@@ -37,6 +37,9 @@ from .translate import read_origin
 
 FIT = "speech-wsola-48-pause-v2"
 MUX = "dub-aac48-video-origin-v3"
+# About 2 dB of sample headroom before lossy encoding. The decoded true
+# peak still depends on programme content and is measured by verify.py.
+LIMITER = "alimiter=limit=0.80:attack=5:release=60:level=0:latency=1"
 
 
 def _retime(x, speed):
@@ -397,7 +400,7 @@ def _encode(job, tmp, backend, directory, burn):
             "-disposition:a:1",
             "0",
         ]
-    graph += current + "alimiter=limit=0.93:attack=5:release=60:level=0:latency=1[out]"
+    graph += current + LIMITER + "[out]"
     args += [
         "-filter_complex",
         graph,
@@ -553,6 +556,7 @@ def mux(job: Job):
         audio[job.cache / "source.flac"] = read(job.cache / "extract.json", {}).get("source")
     key = digest(
         picture,
+        LIMITER,
         read(job.result(".cache/alignment.json")),
         {path.name: info for path, info in audio.items()},
         None if job.cfg["no_separate"] else job.cfg["bg_db"],
