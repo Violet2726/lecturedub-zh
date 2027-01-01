@@ -292,7 +292,7 @@ class BatchAssessment(unittest.TestCase):
         one, two = np.zeros(48000, "float32"), np.zeros(42000, "float32")
         stats = {"batched": 0, "full_window": 0}
         with (
-            patch.object(quality, "_wave", side_effect=[one, two, one, one]),
+            patch.object(quality, "_wave", side_effect=[one, two, one]),
             patch.object(
                 quality, "_short_transcripts", side_effect=[["计算机", "要对照"], ["计算机"]]
             ),
@@ -300,12 +300,37 @@ class BatchAssessment(unittest.TestCase):
         ):
             both = list(quality._listen_batch(object(), batch, stats))
             single = list(quality._listen_batch(object(), batch[:1], stats))
-            cpu = list(quality._listen_batch(object(), batch[:1], stats, allow_short=False))
         self.assertEqual(single[0], both[0])
         self.assertEqual(single[0]["edits"], 0)
-        self.assertGreater(cpu[0]["edits"], 0)
-        full.assert_called_once()
-        self.assertEqual(stats, {"batched": 3, "full_window": 1})
+        self.assertEqual(single[0]["short_frames"], quality.SHORT_FRAMES)
+        full.assert_not_called()
+        self.assertEqual(stats, {"batched": 3, "full_window": 0})
+
+    def test_changed_scoring_cannot_accept_a_cached_short_mismatch_on_cpu(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="none", output=tmp, run=tmp, media=dict(duration=4000)))
+            row = dict(index=1, spoken="计算机。", key="sample")
+            info = dict(audio={"sha256": "wav", "bytes": 122}, limit=False, ms=3000)
+            with (
+                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality.speech, "device", return_value="cpu"),
+                patch.object(quality.speech, "model", return_value=object()),
+                patch.object(quality, "_wave", return_value=np.zeros(48000, dtype="float32")),
+                patch.object(quality, "_short_transcripts", return_value=["计数机"]) as short,
+                patch.object(quality, "transcribe", return_value="计算机") as full,
+            ):
+                loose = quality.compare("计算机。", "计算机") | {"transcript": "计数机"}
+                with patch.object(quality, "compare", return_value=loose):
+                    self.assertEqual(quality._assess(job, [row]), 1)
+                self.assertEqual(row["qc"]["short_frames"], quality.SHORT_FRAMES)
+                self.assertEqual(quality._assess(job, [row]), 1)
+                self.assertEqual(row["qc"]["short_frames"], 0)
+                self.assertEqual(row["qc"]["transcript"], "计算机")
+                self.assertEqual(quality._assess(job, [row]), 0)
+                self.assertEqual(short.call_count, 2)
+                full.assert_called_once()
 
     def test_short_or_symbolic_passages_get_full_context(self):
         import numpy as np

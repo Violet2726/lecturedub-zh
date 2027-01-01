@@ -14,7 +14,7 @@ from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, r
 from . import speech_backend as speech
 from .synthesize import metadata, recording, wav
 
-VERSION = "whisper-v2-17a1b1d4-zh-6"
+VERSION = "whisper-v2-17a1b1d4-zh-7"
 PROMPT = "以下是简体中文讲解。"
 PADDING = (2560, 3200)
 SHORT_FRAMES = 1600
@@ -256,7 +256,11 @@ def _symbolic(script):
     return bool(_operators(_normal(script)) or re.search("的幂|次方|下标|为底", script))
 
 
-def _listen_batch(recognizer, batch, stats, *, allow_short=True):
+def _exact(score):
+    return bool(score and not score["suspect"] and not score["edits"])
+
+
+def _listen_batch(recognizer, batch, stats):
     waves = [_wave(take) for take, _ in batch]
     candidates = [None] * len(batch)
     # Very short cues and symbolic readings are sensitive to the padding length
@@ -264,9 +268,7 @@ def _listen_batch(recognizer, batch, stats, *, allow_short=True):
     short = [
         i
         for i, (audio, (_, script)) in enumerate(zip(waves, batch, strict=True))
-        if allow_short
-        and 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING)
-        and not _symbolic(script)
+        if 2 * 16000 <= len(audio) <= SHORT_FRAMES * 160 - sum(PADDING) and not _symbolic(script)
     ]
     # A lone miss (after an edit or interruption) follows the same route as
     # the identical recording in a full batch. Batch size is not a cache key.
@@ -279,22 +281,29 @@ def _listen_batch(recognizer, batch, stats, *, allow_short=True):
         qc = compare(script, text) if text else None
         # Accept the shorter window only for an exact pronunciation match.
         # Any discrepancy, including a single syllable, gets the original pass.
-        if not qc or qc["suspect"] or qc["edits"]:
+        short_frames = SHORT_FRAMES if _exact(qc) else 0
+        if not short_frames:
             stats["full_window"] += 1
             qc = compare(script, transcribe(recognizer, audio))
-        yield {**qc, "pitch_hz": median_pitch(audio, 16000)}
+        yield {**qc, "pitch_hz": median_pitch(audio, 16000), "short_frames": short_frames}
 
 
-def _saved(folder, key):
+def _saved(folder, key, script):
     entry = read(folder / (key + ".json"), {})
     data = entry.get("result")
     if (
         isinstance(data, dict)
         and isinstance(data.get("transcript"), str)
         and "pitch_hz" in data
+        and data.get("short_frames") in (0, SHORT_FRAMES)
         and entry.get("digest") == digest(key, data)
     ):
-        return data
+        # A changed comparison or stricter route must not turn a previously
+        # exact short result into a verdict without the normal decoding pass.
+        score = compare(script, data["transcript"])
+        if data["short_frames"] and (_symbolic(script) or not _exact(score)):
+            return None
+        return {**score, "short_frames": data["short_frames"], "pitch_hz": data["pitch_hz"]}
     return None
 
 
@@ -309,26 +318,22 @@ def _assess(job, rows, stats=None):
         info = metadata(job, item)
         if not info:
             raise DubError(f"第 {item['index']} 句录音与朗读稿不符，请重新生成。", kind="cache")
-        # A stricter decoding route cannot consume a fast-window result.
-        cuda = "cuda-full" if _symbolic(item["spoken"]) else "cuda"
-        key = digest(VERSION, info["audio"], item["spoken"], cuda if device == "cuda" else device)
+        key = digest(VERSION, info["audio"], item["spoken"], device)
         links.append((key, info))
         if key in results or key in pending:
             continue
-        result = _saved(folder, key)
+        result = _saved(folder, key, item["spoken"])
         if result is None and job.cfg.get("speech_device") == "auto":
-            other = "cpu" if device == "cuda" else cuda
-            result = _saved(folder, digest(VERSION, info["audio"], item["spoken"], other))
+            other = "cpu" if device == "cuda" else "cuda"
+            result = _saved(
+                folder, digest(VERSION, info["audio"], item["spoken"], other), item["spoken"]
+            )
         if result is None:
             # Model loading or an earlier batch can leave minutes between
             # cache lookup and decoding. Carry the expected bytes to the reader.
             pending[key] = ((wav(job, item), info["audio"]), item["spoken"])
         else:
-            # Cache the recognizer evidence, not the scoring policy. Rule
-            # changes must take effect without loading Whisper again.
-            results[key] = dict(
-                compare(item["spoken"], result["transcript"]), pitch_hz=result["pitch_hz"]
-            )
+            results[key] = result
     if pending:
         width = min(len(pending), _batch_size())
         stats["batch_size"] = width
@@ -340,10 +345,10 @@ def _assess(job, rows, stats=None):
         for i in range(0, len(keys), width):
             ids = keys[i : i + width]
             batch = [pending[k] for k in ids]
-            heard = _listen_batch(recognizer, batch, stats, allow_short=device == "cuda")
+            heard = _listen_batch(recognizer, batch, stats)
             for j, (key, result) in enumerate(zip(ids, heard, strict=True), 1):
                 results[key] = result
-                evidence = {k: result[k] for k in ("transcript", "pitch_hz")}
+                evidence = {k: result[k] for k in ("transcript", "pitch_hz", "short_frames")}
                 write(folder / (key + ".json"), dict(result=evidence, digest=digest(key, evidence)))
                 progress("回听", i + j, len(keys))
         stats["listen_seconds"] = round(time.monotonic() - start, 3)
