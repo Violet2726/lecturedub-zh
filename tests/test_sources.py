@@ -398,6 +398,64 @@ class SpeechCoverage(unittest.TestCase):
         self.assertFalse(_insert_words(partial, 2, complete, active, 0))
         self.assertEqual(partial, complete[:3] + complete[7:])
 
+    def test_uncovered_speech_next_to_split_rechecks_only_the_truncated_side(self):
+        from types import SimpleNamespace as Obj
+        from unittest.mock import Mock
+
+        import numpy as np
+        from lecturedub_zh.recognize import RATE, _recover_gap
+
+        complete = self.utterance()
+        original = complete[:3] + complete[7:]
+        data = np.linspace(-0.2, 0.2, 2 * RATE, dtype="float32")
+        active = np.ones(200, dtype=bool)
+
+        def part(rows, side):
+            words = [
+                Obj(word=w["text"], start=w["start"] / 1000 - side, end=w["end"] / 1000 - side)
+                for w in rows
+            ]
+            return Obj(
+                text=" ".join(w.word for w in words),
+                words=words,
+                tokens=[3],
+                avg_logprob=-0.12,
+                no_speech_prob=0.01,
+                compression_ratio=1,
+            )
+
+        def repair(left, right, model):
+            words = original.copy()
+            with patch(
+                "lecturedub_zh.recognize._unprompted",
+                side_effect=[{0: [part(left, 0)]}, {0: [part(right, 1)]}],
+            ):
+                added = _recover_gap(model, data, words, 2, [0, RATE, 2 * RATE], active, 0)
+            return added, words
+
+        model = Mock()
+        self.assertEqual(repair(complete[:5], complete[5:], model), (4, complete))
+        model.transcribe.assert_not_called()
+        for side in (0, 1):
+            half = complete[side * 5 : side * 5 + 5]
+            inputs = (complete[:5], complete[7:]) if side else (complete[:3], complete[5:])
+            model.reset_mock()
+            model.transcribe.return_value = (iter([part(half, side)]), None)
+            self.assertEqual(repair(*inputs, model), (4, complete))
+            self.assertEqual(model.transcribe.call_count, 1)
+            request = model.transcribe.call_args
+            self.assertFalse(request.kwargs["condition_on_previous_text"])
+            np.testing.assert_array_equal(request.args[0], data[side * RATE : (side + 1) * RATE])
+            suspect = part(half, side)
+            suspect.no_speech_prob = 0.84
+            model.transcribe.return_value = (iter([suspect]), None)
+            self.assertEqual(repair(*inputs, model), (0, original))
+            # Retry is still required to match both anchors and retain every old word.
+            half[0] = dict(half[0], text="Unrelated")
+            half[-1] = dict(half[-1], text="Unrelated")
+            model.transcribe.return_value = (iter([part(half, side)]), None)
+            self.assertEqual(repair(*inputs, model), (0, original))
+
     def test_gap_review_survives_cache_hit_and_never_moves_to_an_edit(self):
         from lecturedub_zh.review import _source_timing
 

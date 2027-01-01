@@ -11,6 +11,8 @@ from .subtitles import Cue, accept_track, join_phrases, read_srt, sentences, srt
 
 RATE = 16000
 VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v5"
+# A quarter-second of uncovered voiced 10 ms frames can hide an entire word.
+_MISSED_FRAMES = 25
 
 
 def time_ranges(audio, seconds=270):
@@ -34,17 +36,21 @@ def time_ranges(audio, seconds=270):
         yield start, len(audio)
 
 
-def _decode(model, pcm, a, b):
+def _timestamped(model, pcm, *, carry):
     segments, _ = model.transcribe(
         pcm,
         language="en",
         beam_size=5,
         temperature=0,
         word_timestamps=True,
-        condition_on_previous_text=True,
+        condition_on_previous_text=carry,
         vad_filter=False,
     )
-    return _words(segments, a, b)
+    return segments
+
+
+def _decode(model, pcm, a, b):
+    return _words(_timestamped(model, pcm, carry=True), a, b)
 
 
 def _words(segments, a, b, *, origin=None):
@@ -331,7 +337,7 @@ def _insert_words(words, i, candidate, active, offset):
             return 0
         covered[u:v] = False
         end = w["end"]
-    if covered[a // 10 - offset : b // 10 - offset].sum() >= 25:
+    if covered[a // 10 - offset : b // 10 - offset].sum() >= _MISSED_FRAMES:
         return 0
     words[i : i + 2] = block
     return len(block) - 2
@@ -340,12 +346,32 @@ def _insert_words(words, i, candidate, active, offset):
 def _recover_gap(model, audio, words, i, bounds, active, offset):
     """Decode each side separately, without the possibly faulty prior text."""
     candidate = []
+    split = bounds[1] // (RATE // 100) - offset
     for a, b in zip(bounds, bounds[1:]):
-        parts = _unprompted(model, [(a, b)], samples(audio, a, b)).get(0, [])
+        data = samples(audio, a, b)
+        parts = _unprompted(model, [(a, b)], data).get(0, [])
         if len(parts) != 1 or _unreliable(parts[0]):
             return 0
-        candidate.extend(_words(parts, a, b))
-    trim_word_pauses(audio, candidate)
+        side = _words(parts, a, b)
+        if not side:
+            return 0
+        trim_word_pauses(audio, side)
+        # A fluent transcription without timestamp tokens can silently
+        # drop speech next to the split, even at high decoder confidence.
+        # Retry just that side, with timestamps and no preceding prompt.
+        if b == bounds[1]:
+            edge = max(words[i - 1]["end"], side[-1]["end"]) // 10 - offset
+            missing = active[max(0, edge) : split]
+        else:
+            edge = min(words[i + 2]["start"], side[0]["start"]) // 10 - offset
+            missing = active[split : max(split, edge)]
+        if missing.sum() >= _MISSED_FRAMES:
+            parts = list(_timestamped(model, data, carry=False))
+            if not parts or any(_unreliable(part) for part in parts):
+                return 0
+            side = _words(parts, a, b)
+            trim_word_pauses(audio, side)
+        candidate.extend(side)
     return _insert_words(words, i, candidate, active, offset)
 
 
@@ -587,7 +613,7 @@ def asr(job: Job):
         return _import(job, tag, old, supplied)
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
     raw = digest(VERSION, speech_id)
-    key = digest(raw, "speech-coverage-v4")
+    key = digest(raw, "speech-coverage-v5")
     stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
