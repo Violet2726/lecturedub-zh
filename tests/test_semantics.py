@@ -13,6 +13,22 @@ from scripts.verify_translation import PAIRS
 
 
 class SemanticChecks(unittest.TestCase):
+    def test_unexplained_numeric_assignments_even_if_original_count_survives(self):
+        src = "We use three labels for the state: pending, active and done."
+        bad = "状态有三个标签，等待为0，运行是1，完成为2。"
+        issue = next(e for e in audit(src, bad) if e["code"] == "assignments")
+        self.assertEqual(issue["observed"], "0、1、2")
+        self.assertEqual(issue["level"], "review")
+        for source, text in [
+            (src, "状态有三个标签，分别是等待、运行和完成。"),
+            ("Cold is zero, hot is one.", "冷为零，热为1。"),
+            ("The range is twenty to ninety.", "最小为20，最大为90。"),
+            ("The speed vanishes and the height is 8.", "速度为零，高度为8。"),
+            ("The totals are 2000 and 3000.", "总数分别为2,000，另一个为3,000。"),
+            ("Keep the defaults.", "默认值是三维向量，另一个是二维向量。"),
+        ]:
+            self.assertNotIn("assignments", {e["code"] for e in audit(source, text)}, text)
+
     def test_check_operations_between_intact_operands(self):
         for en, zh in (
             ("Apply f of x with 3.", "这里算 f(x) 乘 3。"),

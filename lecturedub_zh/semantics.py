@@ -14,6 +14,7 @@ from .notation import (
     UNITS,
     _GREEK,
     _INTERVAL,
+    _TENS,
     ambiguous_entries,
     arithmetic,
     formulas,
@@ -293,6 +294,26 @@ _CALCULATIONS = (
     ),
     (r"[/÷]|\b(?:over|divid\w*|division|quotients?|ratios?|per)\b", r"相除|除以|之商", "除以"),
 )
+
+
+def _extra_assignments(en, zh):
+    """Look for invented numeric labels, even when every source number survived."""
+    assigned = {}
+    for m in re.finditer(r"(?:为|是|等于|对应|[:：=])\s*", zh):
+        value = _SCALAR.match(zh, m.end())
+        if value and re.match(r"\s*(?:$|[，。？！、,；;!?]|\.(?!\d))", zh[value.end() :]):
+            assigned[_value(value[0])] = value[0]
+    # A single implicit quantity can be idiomatic (e.g. "vanishes" → "为零").
+    # Even if every source number licensed a different value, would it suffice?
+    if len(assigned) < 2:
+        return None
+    source = _SCALAR.findall(en)
+    new = assigned.keys() - {_value(x) for x in source}
+    if len(new) < 2:
+        return None
+    words = re.findall(r"[a-z]+", en.lower())
+    if len(assigned) > len(source) + sum(w in _TENS or w in ORDINAL for w in words):
+        return "、".join(raw for key, raw in assigned.items() if key in new)
 
 
 def _binding_swap(en, zh):
@@ -789,6 +810,8 @@ def audit(source, target):
                     "、".join(left.values()),
                     "、".join(right.values()),
                 )
+    if extra := _extra_assignments(en, zh):
+        add("assignments", "译文可能添加了取值", en[:100], extra)
     if not expected and (swapped := _binding_swap(en, zh)):
         add("binding", "数量与对象的对应需核对", *swapped)
     # A row can be explained before or after another row. The order and

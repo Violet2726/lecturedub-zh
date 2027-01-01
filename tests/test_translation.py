@@ -13,6 +13,7 @@ from lecturedub_zh.translate import (
     _Line,
     _reflow,
     _source_text,
+    _translate_group,
     suggest_terms,
     terms_for,
     warnings,
@@ -174,6 +175,26 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(len(parts), 2)
         self.assertIsNone(_reflow(lines, anchors, "把水果洗干净。"))
         self.assertIsNone(_reflow(lines, anchors, "把汽车停好，然后去图书馆。"))
+
+    def test_reflow_at_a_pause_preserves_the_actual_names_of_the_values(self):
+        cues = [
+            Cue(0, 5040, "It's a node following this distribution with three possible values--"),
+            Cue(5040, 7980, "none for no rain, light for light rain, heavy for heavy rain."),
+        ]
+        anchors = [
+            "它将成为一个节点，遵循这种分布，其中有三个可能取值——",
+            "无雨为0，小雨为1，大雨为2。",
+        ]
+        labels = "无雨为 none，小雨为 light，大雨为 heavy。"
+        for pause in ("——", "……", "..."):
+            first = "这将是一个遵循这种分布的节点，其中有三个可能的值" + pause
+            self.assertEqual(_reflow(cues, anchors, first + labels), [first, labels])
+            model = MagicMock()
+            model.generate.side_effect = [
+                f"<s1>{anchors[0]}</s1><s2>{anchors[1]}</s2>",
+                first + labels,
+            ]
+            self.assertEqual(_translate_group(model, cues, [{}, {}], [], 5.7), (first, labels))
 
     def test_reflow_uses_speech_time_without_moving_a_literal(self):
         cues = [

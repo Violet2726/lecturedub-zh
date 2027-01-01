@@ -34,7 +34,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v29"
+VERSION = "hy-mt3-03e24699-q8-utterance-v30"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -916,7 +916,7 @@ def _reflow(cues, anchors, paragraph, pace=5.7):
     protected = technical_spans(paragraph)
     stops = [
         m.end()
-        for m in re.finditer(r"[，。！？；：、,.?!;:][”’」]*\s*", paragraph)
+        for m in re.finditer(r"(?:—{2,}|[，。！？；：、,.?!;:…]+)[”’」]*\s*", paragraph)
         if m.end() < len(paragraph)
         and not (m[0] == "." and paragraph[m.end()].isascii() and paragraph[m.end()].isalnum())
         and not any(s.start <= m.start() < s.end for s in protected)
