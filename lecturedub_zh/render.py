@@ -213,20 +213,42 @@ def fit(x, samples):
     return _level(y), round(len(x) / max(1, len(y)), 3)
 
 
+def _budget(item, next_start, raw_ms):
+    # Spend part of a gap only when overlong. Keep an audible break and an
+    # absolute start for the next utterance, even after thousands of lines.
+    length = item["end"] - item["start"]
+    gap = max(0, next_start - item["end"])
+    slack = min(180, gap // 2)
+    if raw_ms > 1.35 * (length + slack):
+        slack = min(280, gap - min(110, gap // 2))
+    return length + min(max(0, raw_ms - length), slack)
+
+
+def _prepare(job, item, audio, budget):
+    import soundfile as sf
+
+    raw, rate = sf.read(recording(wav(job, item), audio), dtype="float32")
+    if rate != SR or raw.ndim != 1:
+        raise DubError("配音音频格式不匹配。")
+    samples = round(budget * SR / 1000)
+    prepared = shorten_pauses(raw, samples)
+    return prepared, samples, len(raw)
+
+
+def projected_timing(job, item, meta, next_start):
+    """Measure pauses against this edit without stretching or caching the take."""
+    budget = _budget(item, next_start, meta["ms"])
+    prepared, _, _ = _prepare(job, item, meta["audio"], budget)
+    return dict(prepared_ms=round(len(prepared) * 1000 / SR), budget_ms=budget)
+
+
 def _line(job, item, next_start):
     import soundfile as sf
 
     meta = metadata(job, item)
     if not meta or item.get("qc") and item["qc"].get("recording") != meta["audio"]["sha256"]:
         raise DubError("录音与朗读稿或回听结果不符，请重新生成。", kind="cache")
-    # Spend part of a gap only when overlong. Keep an audible break and an
-    # absolute start for the next utterance, even after thousands of lines.
-    length = item["end"] - item["start"]
-    gap = max(0, next_start - item["end"])
-    slack = min(180, gap // 2)
-    if meta["ms"] > 1.35 * (length + slack):
-        slack = min(280, gap - min(110, gap // 2))
-    budget = length + min(max(0, meta["ms"] - length), slack)
+    budget = _budget(item, next_start, meta["ms"])
     key = digest(FIT, meta["audio"]["sha256"], budget)
     folder = job.cache_dir("aligned")
     out, tag = folder / (key + ".wav"), folder / (key + ".json")
@@ -234,12 +256,8 @@ def _line(job, item, next_start):
     checksum = prev.pop("digest", None)
     if prev.get("key") == key and checksum == digest(prev) and valid(out, prev.get("audio")):
         return out, prev, False
-    raw, rate = sf.read(recording(wav(job, item), meta["audio"]), dtype="float32")
-    if rate != SR or raw.ndim != 1:
-        raise DubError("配音音频格式不匹配。")
-    samples = round(budget * SR / 1000)
-    prepared = shorten_pauses(raw, samples)
-    if len(prepared) == len(raw):
+    prepared, samples, original = _prepare(job, item, meta["audio"], budget)
+    if len(prepared) == original:
         prepared = _lengthen_pauses(prepared, samples)
     y, ratio = fit(prepared, samples)
     with atomic(out) as tmp:
@@ -247,8 +265,8 @@ def _line(job, item, next_start):
     info = dict(
         key=key,
         raw_ms=meta["ms"],
-        pause_removed_ms=round(max(0, len(raw) - len(prepared)) * 1000 / SR),
-        pause_added_ms=round(max(0, len(prepared) - len(raw)) * 1000 / SR),
+        pause_removed_ms=round(max(0, original - len(prepared)) * 1000 / SR),
+        pause_added_ms=round(max(0, len(prepared) - original) * 1000 / SR),
         fitted_ms=round(len(y) * 1000 / SR),
         samples=len(y),
         speed=ratio,

@@ -18,6 +18,7 @@ VERSION = "whisper-v2-17a1b1d4-zh-7"
 PROMPT = "以下是简体中文讲解。"
 PADDING = (2560, 3200)
 SHORT_FRAMES = 1600
+FAST_TEMPO = 1.30
 
 # The last 千 can belong to a number or to its unit (16 kHz / 16000 Hz).
 # Count it in the amount, then compare the ordered unit names independently.
@@ -307,7 +308,7 @@ def _saved(folder, key, script):
     return None
 
 
-def _assess(job, rows, stats=None):
+def _assess(job, rows, stats=None, *, timeline=None):
     folder = job.cache_dir("listen")
     if stats is None:
         stats = {}
@@ -366,8 +367,19 @@ def _assess(job, rows, stats=None):
         result = results[key]
         item["qc"] = {**result, "limit": info["limit"], "recording": info["audio"]["sha256"]}
         item["raw_ms"] = info["ms"]
+        if timeline and info["ms"] > FAST_TEMPO * (item["end"] - item["start"]):
+            from .render import projected_timing
+
+            # A retry list is sparse. The following line is in the full plan.
+            # Estimate compression only where it affects ranking. Padding a
+            # short line with silence cannot improve the actual delivery.
+            i = item["index"]
+            following = timeline[i]["start"] if i < len(timeline) else job.duration
+            item["qc"]["timing"] = projected_timing(job, item, info, following)
         pitch = result.get("pitch_hz")
-        if pitch and ref_pitch and info["ms"] >= 1500:
+        # median_pitch already requires enough voiced frames. A duration
+        # threshold would let a faster rendition evade the comparison.
+        if pitch and ref_pitch:
             # Pitch depends on the edited timeline, transcription on the audio alone.
             expected = ref_pitch
             if use_source:
@@ -384,7 +396,9 @@ def _assess(job, rows, stats=None):
 def _timing(item):
     """Estimate remaining dead air at the slowest normal playback speed."""
     window = max(1, item["end"] - item["start"])
-    return item["raw_ms"] / window, max(0, window - item["raw_ms"] / MIN_TEMPO)
+    timing = item["qc"].get("timing", {})
+    length = timing.get("prepared_ms", item["raw_ms"])
+    return length / max(1, timing.get("budget_ms", window)), max(0, window - length / MIN_TEMPO)
 
 
 def _bad(item):
@@ -399,16 +413,16 @@ def _bad(item):
     )
 
 
-def _rank(item):
+def _rank(item, *, compare_pitch=True):
     ratio, gap = _timing(item)
     return (
         bool(item["qc"]["limit"]),
         bool(item["qc"]["suspect"]),
         len(item["qc"].get("critical", [])),
         item["qc"]["error"]
-        + 0.08 * max(0, ratio - 1.3)
+        + 0.08 * max(0, ratio - FAST_TEMPO)
         + 0.04 * max(0, gap / 1000 - 0.65)
-        + 0.011 * max(0, item["qc"].get("pitch_deviation_st", 0) - 3),
+        + (0.011 * max(0, item["qc"].get("pitch_deviation_st", 0) - 3) if compare_pitch else 0),
     )
 
 
@@ -448,7 +462,7 @@ def _alternate(item):
 def check(job: Job):
     rows = read(job.run / "plan.json")
     stats = {}
-    n = _assess(job, rows, stats)
+    n = _assess(job, rows, stats, timeline=rows)
     retry = []
     for item in rows:
         if not _bad(item):
@@ -481,11 +495,14 @@ def recheck(job: Job):
         ):
             raise DubError("重读记录与本次配音稿不一致。请重新运行。", kind="cache")
     stats = {}
-    n = _assess(job, alternatives, stats)
+    n = _assess(job, alternatives, stats, timeline=rows)
     replaced = []
     for alt in alternatives:
         index = alt["index"] - 1
-        if _rank(alt) < _rank(rows[index]):
+        first = rows[index]
+        # Compare pitch only when both takes have enough voiced frames.
+        comparable = all("pitch_deviation_st" in v["qc"] for v in (first, alt))
+        if _rank(alt, compare_pitch=comparable) < _rank(first, compare_pitch=comparable):
             replaced.append(index + 1)
             rows[index] = alt
     write(job.run / "alternates.json", alternatives)

@@ -6,6 +6,48 @@ from lecturedub_zh import quality
 
 
 class AutoAssessmentReuse(unittest.TestCase):
+    def test_selection_uses_the_same_pause_budget_as_the_final_fit(self):
+        import numpy as np
+        import soundfile as sf
+
+        from lecturedub_zh import render
+        from lecturedub_zh.common import SR, record, write
+        from lecturedub_zh.synthesize import wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="test", output=tmp, run=tmp, media={"duration": 6000}))
+            job.cache_dir("tts")
+            item = dict(index=1, key="first", spoken="继续。", take=0, start=100, end=3100)
+            path = wav(job, item)
+            meta = dict(key="first", spoken=item["spoken"], take=0, ms=5000, limit=False)
+            continuous = np.sin(np.arange(5 * SR) * (2 * np.pi * 161 / SR)) * 0.2
+            paused = continuous.copy()
+            paused[2 * SR : 3 * SR] = 0
+            for samples, bad in [(continuous, True), (paused, False)]:
+                sf.write(path, samples, SR)
+                meta["audio"] = record(path)
+                write(path.with_suffix(".json"), meta)
+                timing = render.projected_timing(job, item, meta, 3900)
+                self.assertEqual(timing["budget_ms"], 3280)
+                row = dict(
+                    item,
+                    raw_ms=meta["ms"],
+                    qc=dict(
+                        recording=meta["audio"]["sha256"],
+                        limit=False,
+                        suspect=False,
+                        error=0,
+                        timing=timing,
+                    ),
+                )
+                _, fitted, _ = render._line(job, row, 3900)
+                self.assertEqual(timing["prepared_ms"], meta["ms"] - fitted["pause_removed_ms"])
+                self.assertEqual(quality._bad(row), bad)
+                self.assertAlmostEqual(quality._timing(row)[0], fitted["speed"], delta=0.04)
+                row["qc"]["suspect"] = True
+                self.assertTrue(quality._bad(row))
+                self.assertEqual(render.projected_timing(job, item, meta, 3100)["budget_ms"], 3000)
+
     def test_long_gap_and_natural_short_pause(self):
         first = dict(
             start=1000, end=7900, raw_ms=3900, qc=dict(limit=False, suspect=False, error=0)
@@ -64,6 +106,45 @@ class AutoAssessmentReuse(unittest.TestCase):
 
 
 class StableVoice(unittest.TestCase):
+    def test_short_retake_needs_voiced_evidence_to_win_on_pitch(self):
+        import numpy as np
+        import soundfile as sf
+
+        from lecturedub_zh.common import record, write
+
+        def tone(hz):
+            return 0.15 * np.sin(2 * np.pi * hz * np.arange(16000) / 16000)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="test", output=tmp, run=tmp, media={"duration": 3000}))
+            job.cache.mkdir(exist_ok=True)
+            sf.write(job.reference, tone(160), 16000)
+            write(job.cache / "reference.json", {"file": record(job.reference)})
+            item = dict(index=1, start=0, end=1000, spoken="好的。", key="first", take=0)
+            write(job.run / "plan.json", [item])
+
+            recording = iter(["first", "unvoiced", "voiced"])
+
+            def metadata(job, row):
+                return dict(audio={"sha256": next(recording), "bytes": 32044}, limit=False, ms=1000)
+
+            with (
+                patch.object(quality, "metadata", side_effect=metadata),
+                patch.object(quality.speech, "model", return_value=object()),
+                patch.object(quality.speech, "device", return_value="cpu"),
+                patch.object(quality, "transcribe", return_value=item["spoken"]),
+                patch.object(quality, "progress"),
+                patch.object(quality, "_wave", side_effect=[tone(95), tone(0), tone(157)]),
+            ):
+                self.assertEqual(quality.check(job)["retry_count"], 1)
+                result = quality.recheck(job)
+                self.assertEqual(result["replaced"], [])
+                self.assertEqual(result["review"], [1])
+                # A new recording with enough voiced material can win the tie.
+                result = quality.recheck(job)
+                self.assertEqual(result["replaced"], [1])
+                self.assertEqual(result["review"], [])
+
     def test_pause_retry_preserves_the_script_and_edited_readings(self):
         from lecturedub_zh.common import DubError, digest, write
         from lecturedub_zh.subtitles import Cue, srt
