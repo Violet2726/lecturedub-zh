@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from contextlib import ExitStack
 import hashlib
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh.common import ROOT, DubError, THREADS, atomic, ff, probe, sha
@@ -26,7 +29,13 @@ DOWNLOADS = ROOT / "work" / "downloads"
 RAW = DOWNLOADS / "cs50-raw.mp4"
 TOTAL, TAIL, END = 4122235275, 4120246735, 459299050
 M = 1024**2
-CUTS = [("one-minute", 609.500, 60), ("ten-minutes", 2.250, 600), ("course-600", 32.009, 600)]
+CUTS = [
+    ("one-minute", 609.500, 60),
+    ("ten-minutes", 2.250, 600),
+    ("course-600", 32.009, 600),
+    ("linear", 145.110, 67.830),
+    ("scope", 1150.330, 147.160),
+]
 # Speech-only cuts need the MP4 boxes and the corresponding media bytes.
 # Include the preceding keyframe; don't force a short test to fetch the entire section.
 SPEECH = {
@@ -48,7 +57,61 @@ HEAD_SUM = "8b8a89e799d2c2b2988e533cf51298c198b6db720cd1995d6dd9c890543ee107"
 TAIL_SUM = "a6c6798882e45cd5319ff41b39e5844741a051550bb182980cd71deb5cef65f2"
 
 
-def segment(offset, hi, part):
+class Lecture(NamedTuple):
+    video: str
+    total: int
+    regions: tuple[tuple[int, int, str], ...]
+    course: str
+    page: str
+    speaker: str
+    transcript: str
+    checksum: str
+    frames: int
+
+
+OCW = "https://ocw.mit.edu/courses/"
+MIT = {
+    "linear": Lecture(
+        "https://archive.org/download/MIT18.06S05_MP4/01.mp4",
+        92409278,
+        (
+            (0, 48, "0ea6b1d7d74fed1eee600a074be39d2626b46966a6dd5c0c3872f132a60bd7bb"),
+            (
+                89623425,
+                92409278,
+                "95554135fcd42ff5b70be7a7d4e4856dee2758d44c776cdac74bbf3d7639aabc",
+            ),
+            (5113405, 7927429, "7278bb6ad559f259905d1ed82745aada23abcb97d2a4df14cfdf191531bb3f35"),
+        ),
+        "18-06-linear-algebra-spring-2010/",
+        "lecture-1-the-geometry-of-linear-equations/",
+        "Gilbert Strang, 18.06 Lecture 1",
+        "d292ec07b3ed5124ae1409dc520e61fe_J7DzL2_Na80.vtt",
+        "9fa6200af463b9e099735faf930e08ff55d4f9e13e09e107be19fe870d6e3d93",
+        2033,
+    ),
+    "scope": Lecture(
+        "https://archive.org/download/MIT6.0001F16/MIT6_0001F16_Lecture_04_300k.mp4",
+        97241238,
+        (
+            (0, 3796235, "3dabeb5f9d9e4e7c8e59013fb84aa2f247c012e683849fafdf987a1f5a563655"),
+            (
+                52338858,
+                58325501,
+                "6fb6e05815277ba277b847669c4558df8d8908747f940e62f522b95753eebfc7",
+            ),
+        ),
+        "6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/",
+        "lecture-4-decomposition-abstraction-and-functions/",
+        "Ana Bell, 6.0001 Lecture 4",
+        "89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt",
+        "28abb23043ebb5aaf7a69d0aeff05d24a7604a91cdb60dbf30ccbc679300e85d",
+        4411,
+    ),
+}
+
+
+def segment(offset, hi, part, lecture=None):
     """Ranges are ordinary byte reads from the published, downloadable lecture."""
     failures = 0
     while failures < 20:
@@ -75,18 +138,17 @@ def segment(offset, hi, part):
             "=https",
             "--max-filesize",
             str(last - start + 1),
-            "-H",
-            f"If-Match: {ETAG}",
+            *([] if lecture else ["-H", f"If-Match: {ETAG}"]),
             "-r",
             f"{start}-{last}",
             "-w",
             "%{http_code}:%header{content-range}",
             "-o",
             "-",
-            VIDEO,
+            lecture.video if lecture else VIDEO,
         ]
         result = subprocess.run(cmd, stdout=subprocess.PIPE)
-        suffix = f"206:bytes {start}-{last}/{TOTAL}".encode()
+        suffix = f"206:bytes {start}-{last}/{lecture.total if lecture else TOTAL}".encode()
         if result.stdout.endswith(suffix):
             buf = result.stdout[: -len(suffix)]
             if 0 < len(buf) <= last - start + 1:
@@ -115,9 +177,9 @@ def fetch_block(block):
     print(f"已获取视频字节 {off}–{hi - 1}", flush=True)
 
 
-def _media_hash(start, end):
+def _media_hash(start, end, path=None):
     checksum = hashlib.sha256()
-    with RAW.open("rb") as raw:
+    with (path or RAW).open("rb") as raw:
         raw.seek(start)
         while raw.tell() < end:
             data = raw.read(min(4 * M, end - raw.tell()))
@@ -127,8 +189,94 @@ def _media_hash(start, end):
     return checksum.hexdigest()
 
 
+def _ocw_download(name, lecture):
+    path = DOWNLOADS / f"{name}-raw.mp4"
+    for a, b, checksum in lecture.regions:
+        if path.is_file() and _media_hash(a, b, path) == checksum:
+            continue
+        with tempfile.TemporaryDirectory(dir=DOWNLOADS) as directory:
+            part = Path(directory) / "bytes"
+            segment(a, b, part, lecture)
+            if sha(part) != checksum:
+                raise RuntimeError("MIT 视频区间校验失败。")
+            with path.open("r+b" if path.exists() else "w+b") as out:
+                out.truncate(lecture.total)
+                out.seek(a)
+                out.write(part.read_bytes())
+    captions = DOWNLOADS / f"{name}.vtt"
+    if not captions.exists() or sha(captions) != lecture.checksum:
+        with atomic(captions) as tmp:
+            subprocess.run(
+                [
+                    "curl",
+                    "-q",
+                    "-fsSL",
+                    "--retry",
+                    "3",
+                    "--proto",
+                    "=https",
+                    "--max-filesize",
+                    "1000000",
+                    "--max-time",
+                    "90",
+                    OCW + lecture.course + lecture.transcript,
+                    "-o",
+                    str(tmp),
+                ],
+                check=True,
+            )
+            if sha(tmp) != lecture.checksum:
+                raise RuntimeError("MIT 官方字幕校验失败。")
+
+
+def _ocw_clip(name, lecture, start, duration, destination):
+    """Select exactly the verified packet span, starting at a video keyframe.
+
+    Do not decode the sparse holes or let the full lecture's other video,
+    text and cover tracks influence the seek origin.
+    """
+    import av
+
+    path = DOWNLOADS / f"{name}-raw.mp4"
+    if (
+        not path.is_file()
+        or path.stat().st_size != lecture.total
+        or any(_media_hash(a, b, path) != checksum for a, b, checksum in lecture.regions)
+    ):
+        raise RuntimeError(f"MIT 素材缺失或损坏，请使用 --download --only {name}。")
+    lo, hi, _ = lecture.regions[-1]
+    with (
+        av.open(str(path), options={"analyzeduration": "0", "probesize": "32"}) as src,
+        av.open(str(destination), "w") as out,
+    ):
+        video, audio = src.streams.video[0], src.streams.audio[0]
+        streams = {s.index: out.add_stream_from_template(s) for s in (video, audio)}
+        src.seek(round(start / video.time_base), stream=video, backward=True)
+        seen = set()
+        for packet in src.demux([video, audio]):
+            if packet.pts is None or packet.pts * packet.time_base > start + duration + 1:
+                break
+            index = packet.stream.index
+            if (
+                packet.pos is None
+                or not lo <= packet.pos < packet.pos + packet.size <= hi
+                or index not in seen
+                and index == video.index
+                and not packet.is_keyframe
+            ):
+                raise RuntimeError("MIT 视频包不在已验证的关键帧区间。")
+            seen.add(index)
+            packet.stream = streams[index]
+            out.mux(packet)
+        if seen != streams.keys():
+            raise RuntimeError("缺少 MIT 音视频轨。")
+    return start - float(probe(destination)["format"]["start_time"])
+
+
 def download(only=None):
     DOWNLOADS.mkdir(exist_ok=True, parents=True)
+    if only in MIT:
+        return _ocw_download(only, MIT[only])
     start, end, expected_media = SPEECH.get(only, (4 * M, END, None))
     head = (
         ("cs50-box.bin", 0, 48, BOX_SUM)
@@ -186,7 +334,7 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
     local_environment()
     deny_ip()
     for name, start, duration in CUTS:
-        if (only and name != only) or (not only and name == "course-600"):
+        if (only and name != only) or (not only and name not in ("one-minute", "ten-minutes")):
             continue
         dest = output / (name + ".mp4")
         if dest.exists():
@@ -196,7 +344,24 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
             lo, hi, checksum = SPEECH[name]
             if not RAW.is_file() or _media_hash(lo, hi) != checksum:
                 raise RuntimeError(f"视频区间尚未下载或已损坏。请使用 --download --only {name}。")
-        with atomic(dest) as tmp:
+        with ExitStack() as stack:
+            tmp = stack.enter_context(atomic(dest))
+            source, seek, credit, title = RAW, start, CREDIT, "CS50P"
+            lecture = MIT.get(name)
+            if lecture:
+                directory = stack.enter_context(tempfile.TemporaryDirectory(dir=dest.parent))
+                source = Path(directory) / "clip.mp4"
+                seek = _ocw_clip(name, lecture, start, duration, source)
+                title = lecture.speaker
+                credit = (
+                    f"{title}, MIT OpenCourseWare. Excerpt {start:.3f}-{start + duration:.3f} s, "
+                    "re-encoded for noncommercial evaluation. CC BY-NC-SA 4.0 "
+                    "https://creativecommons.org/licenses/by-nc-sa/4.0/ "
+                    + OCW
+                    + lecture.course
+                    + "resources/"
+                    + lecture.page
+                )
 
             def encode(gpu):
                 options = (
@@ -210,15 +375,15 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
                         "-preset",
                         "veryfast",
                         "-crf",
-                        20,
+                        17 if lecture else 20,
                     ]
                 )
                 ff(
                     *(["-hwaccel", "cuda"] if gpu else []),
                     "-ss",
-                    f"{start:.6f}",
+                    f"{seek:.6f}",
                     "-i",
-                    RAW,
+                    source,
                     "-t",
                     duration,
                     "-map",
@@ -230,7 +395,7 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
                     "-map_chapters",
                     "-1",
                     "-vf",
-                    "fps=24,setpts=PTS-STARTPTS",
+                    "setpts=PTS-STARTPTS" if lecture else "fps=24,setpts=PTS-STARTPTS",
                     "-af",
                     "asetpts=PTS-STARTPTS",
                     *options,
@@ -243,9 +408,9 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
                     "-movflags",
                     "+faststart",
                     "-metadata",
-                    "copyright=" + CREDIT,
+                    "copyright=" + credit,
                     "-metadata",
-                    f"title=CS50P excerpt, {start:.3f}s",
+                    f"title={title} excerpt, {start:.3f}s",
                     tmp,
                 )
 
@@ -257,8 +422,11 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
                 print("硬件裁切不可用，改用软件 H.264。")
                 encode(False)
             video, audio = probe(tmp)["streams"]
-            if int(video["nb_frames"]) != 24 * duration or any(
-                abs(float(t["duration"]) - duration) > 0.001 for t in (video, audio)
+            frames = lecture.frames if lecture else 24 * duration
+            if (
+                int(video["nb_frames"]) != frames
+                or abs(float(video["duration"]) - duration) > (0.034 if lecture else 0.001)
+                or abs(float(audio["duration"]) - duration) > 0.001
             ):
                 raise RuntimeError(f"{name} 长度校验失败。")
         print(dest, duration, "s", sha(dest), flush=True)

@@ -40,11 +40,12 @@ from lecturedub_zh.captions import compose, prepare_files, ass
 
 
 def official_cues(example):
-    from scripts.sample import DOWNLOADS, CUTS, SRT_SUM
+    from scripts.sample import DOWNLOADS, CUTS, SRT_SUM, MIT
 
     _, start, length = next(s for s in CUTS if s[0] == example)
-    path = DOWNLOADS / "cs50.srt"
-    if sha(path) != SRT_SUM:
+    lecture = MIT.get(example)
+    path = DOWNLOADS / (f"{example}.vtt" if lecture else "cs50.srt")
+    if not path.is_file() or sha(path) != (lecture.checksum if lecture else SRT_SUM):
         raise DubError("参考字幕版本与测试基准不符。")
     texts = []
     lines = path.read_text(encoding="utf-8-sig").splitlines()

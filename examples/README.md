@@ -1,6 +1,8 @@
 # 样例来源与许可
 
-两段样例来自 Harvard University 的 [CS50’s Introduction to Programming with Python，Lecture 0](https://cs50.harvard.edu/python/weeks/0/)，讲者 David J. Malan。使用课程提供的 [720p MP4 下载](https://cdn.cs50.net/python/2022/x/lectures/0/lecture0-720p.mp4)。[课程许可说明](https://cs50.harvard.edu/python/license/) 允许非商业改编，原片和本次剪辑、中文字幕及配音成片均按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。
+## Harvard CS50P
+
+以下三种裁片来自 Harvard University 的 [CS50’s Introduction to Programming with Python，Lecture 0](https://cs50.harvard.edu/python/weeks/0/)，讲者 David J. Malan。使用课程提供的 [720p MP4 下载](https://cdn.cs50.net/python/2022/x/lectures/0/lecture0-720p.mp4)。[课程许可说明](https://cs50.harvard.edu/python/license/) 允许非商业改编，原片和本次剪辑、中文字幕及配音成片均按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。
 
 | 输入 | 原片区间 | 内容 |
 | --- | --- | --- |
@@ -10,7 +12,7 @@
 
 所做改动包括裁切、重编码为 1280×720、24 fps、分离背景、自动识别英文、机器翻译、用原片声音作参考合成普通话、更换声音、在底部加入中文和英文字幕。中文声音由 AI 生成，讲者没有录制这些中文台词。本地非商业实验，无官方背书。请勿将样例用于商业、代言或冒充。若需公开发布含合成音色的视频，还应另行确认适用的声音、肖像等权利。
 
-[官方英文字幕](https://cdn.cs50.net/python/2022/x/lectures/0/lang/en/lecture0.srt) 仅用于选段、比对和评估。推理时的英文来自视频音轨。两段互不重叠，均未拼接或循环。
+[官方英文字幕](https://cdn.cs50.net/python/2022/x/lectures/0/lang/en/lecture0.srt) 仅用于选段、比对和评估。推理时的英文来自视频音轨。`one-minute` 和 `ten-minutes` 互不重叠。各片段均未拼接或循环。
 
 ## 使用
 
@@ -45,22 +47,29 @@
 
 正式输入最初用 libx264 裁切，改进后的准备脚本默认优先使用 NVDEC 和 NVENC，兼容性不足时回到 libx264。要用相同的软件编码方式，传入 `--encoder cpu`。已有文件默认保留，可用 `--output work/alternate-inputs` 指定新目录。不同编码器产生的文件哈希会不同，重试配音时不要混用已有任务目录。
 
-## 数学板书对照
+## MIT OpenCourseWare
+
+这两个可选样本均保留讲授原声，以软件编码保留 480×360 存储尺寸和 30000/1001 帧率。运行下列命令只获取相应讲座的 MP4 索引、关键帧及所需的媒体区间和官方英文 VTT。按 SHA-256 验证后在本地解封装、裁切。VTT 只供验收，按字幕中点是否在选段内取样。原始词错率仍会计入公式书写、讲稿润色和边界差异，应结合试听与画面核对。
+
+```bash
+for name in linear scope; do
+  .venv/bin/python scripts/sample.py --download --only "$name" --encoder cpu
+  ./dub "examples/$name.mp4" -o "jobs/$name" --keep-original
+  .venv/bin/python scripts/verify.py "jobs/$name" --example "$name" --speaker
+  .venv/bin/python scripts/verify_mix.py "jobs/$name" --device cpu
+done
+```
+
+### 数学板书
 
 取自 Gilbert Strang 的 [MIT OpenCourseWare 18.06 第一讲](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/resources/lecture-1-the-geometry-of-linear-equations/)。原始 MP4 标注 [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/)，课程页标注 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。本实验为非商业裁片、转码和 AI 配音，按 4.0 同方式共享，无讲者或学校背书。素材与合成声音均不随代码发布。
 
-对课程页提供的本地 `01.mp4` 使用下列裁剪参数。区间为 145.110 至 212.940 秒，保留原片画幅和帧率。重编码后比较实际画面时钟和音轨，视频字节可能不同。实验输入的 AAC 包流 SHA-256 为 `ee51b7bbdde3bce3d4a2f09047b5886f190008734fa5ab75a866887ea587df5d`。
-
-```bash
-.tools/bin/ffmpeg -n -ss 145.110 -i 01.mp4 -t 67.830 -map 0:v:0 -map 0:a:0 \
-  -c:v libx264 -threads:v 2 -preset veryfast -crf 17 -pix_fmt yuv420p \
-  -c:a aac -b:a 160k -movflags +faststart \
-  -metadata 'copyright=Gilbert Strang, MIT OpenCourseWare 18.06, Lecture 1. Excerpt 145.110-212.940 s, re-encoded. CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/ https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/' \
-  examples/linear.mp4
-.tools/bin/ffmpeg -v error -i examples/linear.mp4 -map 0:a:0 -c copy -f hash -hash sha256 -
-./dub examples/linear.mp4 -o jobs/linear --keep-original
-.venv/bin/python scripts/verify.py jobs/linear
-.venv/bin/python scripts/verify_mix.py jobs/linear
-```
+`linear` 从课程页的 [01.mp4](https://archive.org/download/MIT18.06S05_MP4/01.mp4) 取 145.110 至 212.940 秒，2033 帧，显示比例 4:3。实验输入的 AAC 包流 SHA-256 为 `ee51b7bbdde3bce3d4a2f09047b5886f190008734fa5ab75a866887ea587df5d`。
 
 独立核对原声、画面和[英文讲稿](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/d292ec07b3ed5124ae1409dc520e61fe_J7DzL2_Na80.vtt)。讲稿在第二式漏了加号，板书和原声为 `−x + 2y = 3`。核对系数矩阵时，第一行是 2 和 −1，第二行是 −1 和 2。等号右边的列向量从上到下是 0 和 3。
+
+### Python 作用域
+
+`scope` 取自 Ana Bell 的 [MIT 6.0001 第四讲](https://ocw.mit.edu/courses/6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/resources/lecture-4-decomposition-abstraction-and-functions/)，[视频](https://archive.org/download/MIT6.0001F16/MIT6_0001F16_Lecture_04_300k.mp4) 1150.330 至 1297.490 秒，4411 帧，像素宽高比 4:3，显示比例 16:9。非商业改编，裁切、转码、AI 中文配音与双语字幕按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。无讲者或学校背书，不随代码发布。
+
+对照[讲稿](https://ocw.mit.edu/courses/6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt)与代码画面，分别核对实参和形参、局部变量和全局变量、打印和返回值、`None` 与字符串，并观察字幕是否遮住赋值语句或箭头。实验输入的 AAC 包流 SHA-256 为 `2fb1866207af9fab0c672d9f8a00b0575934c3b5932e95cc7ef8ae00844edbee`。两个样本的包流可用 `.tools/bin/ffmpeg -v error -i examples/scope.mp4 -map 0:a:0 -c copy -f hash -hash sha256 -` 核对，替换文件名即可。
