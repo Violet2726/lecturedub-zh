@@ -357,7 +357,7 @@ def check_frames(movie, pages, layout, times=None):
     streams = probe(movie)["streams"]
     info = next(s for s in streams if s["codec_type"] == "video")
     w, h = info["width"], info["height"]
-    roi = min(h, 2 * round(0.30 * h))
+    roi = h if any(p.lift_pct > 20 for p in pages) else min(h, 2 * round(0.30 * h))
     if not pages:
         raise DubError("没有可验证的字幕。")
     ids = frame_numbers(movie, pages, times)
@@ -372,7 +372,7 @@ def check_frames(movie, pages, layout, times=None):
 
     def check(directory, hw):
         scores = {"zh": [], "en": []}
-        side, bottom = w, h
+        side, bottom, top = w, h, h
         with ExitStack() as stack:
             movie_reader = stack.enter_context(
                 ff_stream(
@@ -432,6 +432,7 @@ def check_frames(movie, pages, layout, times=None):
                     yy, xx = np.nonzero(white | black)
                     side = min(side, int(xx.min()), w - 1 - int(xx.max()))
                     bottom = min(bottom, roi - 1 - int(yy.max()))
+                    top = min(top, h - roi + int(yy.min()))
                     score = min(
                         float((visible[white] > 162).mean()), float((visible[black] < 125).mean())
                     )
@@ -442,12 +443,17 @@ def check_frames(movie, pages, layout, times=None):
                     scores[lang].append(score)
             if movie_reader.read(1) or any(m.read(1) for m in masks.values()):
                 raise DubError("抽帧数量与字幕屏数不同。")
-        if min(side, bottom) < 1:
+        if min(side, bottom, top) < 1:
             raise DubError("字幕碰到视频边缘。")
         return {
             k: {"checked": len(v), "min_pixel_match": round(min(v), 5) if v else None}
             for k, v in scores.items()
-        } | {"min_side_px": side, "min_bottom_px": bottom, "decoder": "NVDEC" if hw else "software"}
+        } | {
+            "min_side_px": side,
+            "min_bottom_px": bottom,
+            "min_top_px": top,
+            "decoder": "NVDEC" if hw else "software",
+        }
 
     with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as name:
         directory = Path(name)

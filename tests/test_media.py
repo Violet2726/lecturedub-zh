@@ -236,6 +236,41 @@ class Media(unittest.TestCase):
                 with self.subTest(tag=tag), self.assertRaisesRegex(DubError, "en .*实帧"):
                     render(script.replace(",EN,,0,0,0,,{", ",EN,,0,0,0,,{" + tag), background)
 
+    def test_upper_caption_fits_anamorphic_picture(self):
+        from lecturedub_zh.captions import Layout, Page, ass, prepare_files
+
+        layout = Layout(16 / 9, 360)
+        # A line spanning 80% of the display would be clipped if libass
+        # assumed the encoded 4:3 pixel grid was the display aspect ratio.
+        n = round(0.8 * layout.w / (layout.zh.width("表") * layout.cn_size))
+        pages = [Page(0, 1000, "表" * n, "A table.", 1, lift_pct=60)]
+        script, _ = ass(layout, pages)
+        (ROOT / "work/tmp").mkdir(exist_ok=True, parents=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp") as folder:
+            root = Path(folder)
+            movie = root / "wide.mp4"
+            prepare_files(root, layout, script)
+            ff(
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=gray:s=480x360:r=24:d=1",
+                "-vf",
+                "setsar=4/3,ass=filename=captions.ass:fontsdir=fonts",
+                "-c:v",
+                "libx264",
+                "-threads:v",
+                2,
+                "-crf",
+                18,
+                movie,
+                cwd=root,
+            )
+            self.assertEqual(probe(movie)["streams"][0]["sample_aspect_ratio"], "4:3")
+            pixels = check_frames(movie, pages, layout)
+            self.assertGreater(pixels["min_side_px"], 24)
+            self.assertGreater(pixels["min_bottom_px"], 180)
+
     def test_many_caption_anchors_do_not_exceed_the_filter_parser_depth(self):
         from scripts.verify import _selector
 

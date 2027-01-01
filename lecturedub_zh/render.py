@@ -619,7 +619,7 @@ def mux(job: Job):
             key=key, file=output, picture=digest(picture, output), media=media, captions=caption_key
         ),
     )
-    label = f"底部双语字幕 {len(pages)} 屏" if burn else "沿用原片字幕"
+    label = f"双语字幕 {len(pages)} 屏" if burn else "沿用原片字幕"
     return dict(
         summary=f"中文配音，{label}，{backend}",
         copied_video=backend == "copy",

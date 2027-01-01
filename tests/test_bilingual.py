@@ -13,6 +13,7 @@ from lecturedub_zh.captions import (
     ass,
     paired,
     _avoid_text,
+    _blank_strips,
     _screen_text,
     _text_bands,
 )
@@ -150,7 +151,7 @@ class Bilingual(unittest.TestCase):
     def test_video_scan_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             job = SimpleNamespace(cache=Path(tmp), cfg={"sha256": "video"}, duration=2300)
-            bands = [[[12, 110, 75, 132]], []]
+            bands = [[[[12, 110, 75, 132]], [[15, 111]]], [[], []]]
             with patch("lecturedub_zh.captions._scan", side_effect=[None, bands]) as scan:
                 self.assertEqual(_screen_text(job), bands)
                 self.assertEqual(_screen_text(job), bands)
@@ -181,6 +182,34 @@ class Bilingual(unittest.TestCase):
         changed = apply_layout(moved, [{"first": 2, "last": 2, "lift_pct": 0}])
         self.assertEqual(changed[1], pages[1])
         self.assertEqual(changed[2], moved[2])
+
+    def test_slide_uses_one_empty_band_for_all_parts_of_a_cue(self):
+        import numpy as np
+
+        layout = Layout(16 / 9)
+        pages = [Page(i * 2000, i * 2000 + 2000, "先赋值。", "Set the value.", 1) for i in range(2)]
+        # Two columns of code separated by a diagram. The small glyph
+        # detector sees only the labels, leaving an apparent gap.
+        grid = [[[72, 12, 135, 48], [630, 146, 713, 193]]] * 4
+        self.assertEqual(_avoid_text(pages, layout, grid), pages)
+        image = np.zeros((432, 768), dtype=np.uint8)
+        image[100:225, 90:-90] = 239
+        image[265:415, 90:-90] = 200
+        image[265:415, 129:713:8] = 18
+        strips = _blank_strips(image)
+        moved = _avoid_text(pages, layout, grid, [strips] * 4)
+        self.assertGreater(moved[0].lift_pct, 20)
+        self.assertEqual(moved[0].lift_pct, moved[1].lift_pct)
+        self.assertEqual([p.scale for p in moved], [1, 1])
+        self.assertEqual(apply_layout(moved, [dict(first=1, last=1, lift_pct=0)]), pages)
+        # One busy frame, or a truncated scan, rules out the high position
+        # even if only the second half of the utterance is affected.
+        image[:230, 112:128] = 143
+        busy = _blank_strips(image)
+        for evidence in ([strips] * 3 + [busy], [strips] * 3):
+            self.assertEqual(_avoid_text(pages, layout, grid, evidence), pages)
+        legend = [[[12, 40, 102, 102], [12, 138, 100, 173]]] * 4
+        self.assertEqual(_avoid_text(pages, layout, legend, [strips] * 4), pages)
 
     def test_sustained_legend_and_fleeting_clutter_have_different_costs(self):
         layout = Layout(16 / 9)

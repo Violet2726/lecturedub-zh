@@ -1,4 +1,4 @@
-"""Lay out local Chinese/English subtitles as bottom-aligned, timed pairs."""
+"""Lay out timed pairs of Chinese/English subtitles around slide content."""
 
 from __future__ import annotations
 
@@ -375,8 +375,31 @@ def _text_bands(image):
     return boxes
 
 
-# All image coordinates below refer to the lower half of a 768 by 432 preview.
+# Glyph boxes use the lower half of the preview. Blank strips use frame coordinates.
 _W, _H = 768, 432
+
+
+def _blank_strips(image):
+    """Find empty horizontal space on a slide, without assuming light paper.
+
+    Require flat rows across the *whole* picture, including regions where
+    the small-glyph detector would miss a diagram, lecturer or equation.
+    Exclude only dark pillarboxes and leave room for outlines and shadows.
+    """
+    import numpy as np
+
+    # Only discard *symmetric*, full-height black bars. A black editor
+    # margin or a person off to the side is not empty space.
+    cols = np.flatnonzero(image.max(axis=0) > 32)
+    panel = image
+    if len(cols) and cols[-1] - cols[0] > _W * 0.58 and abs(cols[0] + cols[-1] - _W + 1) <= 6:
+        panel = image[:, cols[0] + 4 : cols[-1] - 4]
+    p = panel.astype(np.int16)
+    level = p[:, ::10].mean(axis=1).astype(np.int16)
+    flat = np.count_nonzero(np.abs(p - level[:, None]) > 16, axis=1) <= 1
+    flat &= np.abs(np.diff(level, prepend=level[0])) < 10
+    spans = np.flatnonzero(np.diff(np.r_[0, flat, 0])).reshape(-1, 2)
+    return [[int(a) + 5, int(b) - 5] for a, b in spans if b - a > _H * 0.10]
 
 
 def _scan(job, hardware):
@@ -392,7 +415,7 @@ def _scan(job, hardware):
         if hardware
         else f"scale={_W}:{_H}:flags=area"
     )
-    vf = f"fps=1:start_time=0,{scale},crop=iw:ih/2:0:ih/2,format=gray"
+    vf = f"fps=1:start_time=0,{scale},format=gray"
     command = [
         "-filter_threads",
         "2",
@@ -408,14 +431,15 @@ def _scan(job, hardware):
         "rawvideo",
         "pipe:1",
     ]
-    length = _W * _H // 2
+    length = _W * _H
     frames = []
     try:
         with ff_stream(*command) as output:
             while frame := output.read(length):
                 if len(frame) != length:
                     return None
-                frames.append(_text_bands(np.frombuffer(frame, dtype=np.uint8).reshape(-1, _W)))
+                image = np.frombuffer(frame, dtype=np.uint8).reshape(_H, _W)
+                frames.append([_text_bands(image[_H // 2 :]), _blank_strips(image)])
     except CommandError as exc:
         if failure_kind(exc) != "media":
             raise
@@ -424,10 +448,10 @@ def _scan(job, hardware):
 
 
 def _screen_text(job):
-    # Cache only the rectangles. Audio edits and caption timing changes
-    # never need a second decode of the source video.
+    # Cache only the occupied rectangles and clear strips. Audio edits
+    # and caption timing changes never need a second decode.
     path = job.cache / "screen.json"
-    key = digest("screen-v2", job.cfg["sha256"])
+    key = digest("screen-v3", job.cfg["sha256"])
     old = read(path, {})
     cached = old.get("frames")
     if isinstance(cached, list) and old.get("digest") == digest(key, cached):
@@ -479,17 +503,26 @@ def _fit_page(rows, boxes, lift, min_scale):
     return best
 
 
-def _obstruction(page, rows, grid, lift):
+def _obstruction(page, rows, grid, lift, *, envelope=False, style=(1, 0)):
     """Estimate seconds of overlap. Saturate on dense texture, which can be a graph."""
     area = visible = 0.0
+    scale, dx = style
+    mid = _W / 2 + dx
     for i in range(page.start // 1000, min(len(grid), (page.end + 999) // 1000)):
         overlap = 0
+        boxes = grid[i]
+        if envelope and len(boxes) > 1:
+            # A group of labels can surround a diagram. Keep the space
+            # between them free if a fully empty strip is available.
+            left, top, right, bottom = zip(*boxes)
+            boxes = [(min(left), min(top), max(right), max(bottom))]
         for half, y, h in rows:
+            half *= scale
             y -= _H * lift / 100
-            for x0, top, x1, bottom in grid[i]:
-                height = min(y, bottom) - max(y - h * 0.91, top)
+            for x0, top, x1, bottom in boxes:
+                height = min(y, bottom) - max(y - h * scale * 0.91, top)
                 if height > 0:
-                    width = min(_W / 2 + half, x1) - max(_W / 2 - half, x0)
+                    width = min(mid + half, x1) - max(mid - half, x0)
                     overlap += height * max(0, width)
         if overlap:
             seconds = (min(page.end, (i + 1) * 1000) - max(page.start, i * 1000)) / 1000
@@ -500,7 +533,25 @@ def _obstruction(page, rows, grid, lift):
     return min(visible, area / (_W * _H * 0.005))
 
 
-def _placements(items, layout, grid):
+def _empty_lifts(items, layout, lines, strips):
+    """Require the whole bilingual group to fit, at full size, on every sample."""
+    first, stop = items[0].start // 1000, (items[-1].end + 999) // 1000
+    if stop > len(strips) or not all(strips[first:stop]):
+        return
+    top = min(y - h for rows, _ in lines for _, y, h in rows) + _H / 2
+    bottom = layout.bottom * _H / layout.h
+    for lift in range(46, 85, 2):
+        shift = _H * lift / 100
+        if top - shift < _H * 0.055:
+            break
+        if all(
+            any(a <= top - shift and bottom - shift <= b for a, b in bands)
+            for bands in strips[first:stop]
+        ):
+            yield lift
+
+
+def _placements(items, layout, grid, strips=()):
     lines = []
     for p in items:
         boxes = {tuple(r) for frame in grid[p.start // 1000 : (p.end + 999) // 1000] for r in frame}
@@ -534,6 +585,7 @@ def _placements(items, layout, grid):
     # On dense slides require a local improvement before trading off
     # continuity with neighbouring cues.
     clear = any(place for k, place in candidates.items() if k <= 12)
+    upper = list(_empty_lifts(items, layout, lines, strips))
     options = {}
     baseline = ()
     for lift, styles in candidates.items():
@@ -550,6 +602,11 @@ def _placements(items, layout, grid):
                 continue
             risk = sum(losses)
             styles = plain
+        if upper:
+            risk = sum(
+                _obstruction(p, rows, grid, lift, envelope=True, style=style)
+                for p, (rows, _), style in zip(items, lines, styles, strict=True)
+            )
         cost = risk + sum(
             p.duration / 1000 * (lift / 100 + abs(dx) / _W + 1 - scale)
             for p, (scale, dx) in zip(items, styles, strict=True)
@@ -557,10 +614,12 @@ def _placements(items, layout, grid):
         if not clear and lift and cost >= options[0][0]:
             continue
         options[lift] = cost, styles
+    for lift in upper:
+        options[lift] = 0.20 * sum(p.duration for p in items) / 1000, plain
     return options or {0: (0.0, plain)}
 
 
-def _avoid_text(pages, layout, grid):
+def _avoid_text(pages, layout, grid, strips=()):
     """Balance overlap, readability and motion over successive spoken cues."""
     if not grid:
         return pages
@@ -570,13 +629,13 @@ def _avoid_text(pages, layout, grid):
     for _, group in groupby(pages, lambda p: p.index):
         items = list(group)
         close = items[0].start - prev_end < 1300
-        choices = _placements(items, layout, grid)
+        choices = _placements(items, layout, grid, strips)
         current = {}
         for lift, (local, styles) in choices.items():
             # Penalize both switching and distance. Release the continuity
             # constraint across a pause in the narration.
             cost, prior = min(
-                (v + (1 + abs(lift - y) / 5 if close and lift != y else 0), y)
+                (v + (1 + min(abs(lift - y), 20) / 5 if close and lift != y else 0), y)
                 for y, v in costs.items()
             )
             current[lift] = cost + local, prior, styles
@@ -624,6 +683,10 @@ def ass(layout, pages):
         "ScriptType: v4.00+",
         f"PlayResX: {layout.w}",
         f"PlayResY: {layout.h}",
+        # The encoded width can differ from the display width (anamorphic
+        # video). Tell libass which aspect ratio the glyph widths assume.
+        f"LayoutResX: {layout.w}",
+        f"LayoutResY: {layout.h}",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
         "YCbCr Matrix: TV.709",
@@ -654,7 +717,7 @@ def ass(layout, pages):
                 bottom -= step
                 rows += 1
         max_lines = max(max_lines, rows)
-        if bottom < layout.h * 0.42:
+        if bottom < layout.h * (0.05 if p.lift_pct > 20 else 0.42):
             raise DubError(f"第 {p.index} 条字幕超出可读区域，请拆分文字后重试。")
     return "\n".join(result) + "\n", max_lines
 
@@ -685,7 +748,10 @@ def compose(job, zh):
         if times := entry["after_ms"]:
             i = entry["index"] - 1
             anchors[i] = dict(anchors[i], start=times[0], end=times[1])
-    pages = _avoid_text(layout.pages(zh, en, anchors), layout, _screen_text(job))
+    scan = _screen_text(job)
+    pages = _avoid_text(
+        layout.pages(zh, en, anchors), layout, [b for b, _ in scan], [s for _, s in scan]
+    )
     rules = job.path / "subtitle-layout.json"
     if rules.exists():
         pages = apply_layout(pages, read(rules))
