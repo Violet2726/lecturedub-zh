@@ -2,6 +2,7 @@
 
 import unittest
 from unittest.mock import MagicMock
+from lecturedub_zh.common import DubError
 from lecturedub_zh.translate import (
     _dictation,
     _numeral,
@@ -274,6 +275,24 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(_dictation("Print, open parenthesis,", technical), "print，左括号，")
         self.assertEqual(_dictation("quote, hello, world,", technical), "引号，hello，world，")
         self.assertIsNone(_dictation("Quote, please.", technical))
+
+    def test_preserve_repeated_output_without_permitting_extra_copies(self):
+        source = "The loop prints ping ping ping."
+        text = "循环会打印 ping ping ping。"
+        model = MagicMock()
+        model.generate.return_value = text
+        self.assertEqual(_infer(model, source, {}, None, 2.5).text, text)
+        model.generate.assert_called_once()
+        for wrong in (
+            "循环会打印 ping ping ping ping。",
+            "循环会打印 ping ping ping。然后再打印 ping ping ping。",
+            "循环会打印 ping ping ping。继续执行继续执行继续执行。",
+            "循环会打印 pong pong pong。",
+        ):
+            self.assertIn("重复或多余解释", warnings(source, wrong))
+        model.generate.return_value = "循环会打印 pong pong pong。"
+        with self.assertRaisesRegex(DubError, "重复.*未跳过"):
+            _infer(model, source, {}, None, 2.5)
 
     def test_prompt_echo_is_rejected(self):
         for text in ["〖待翻译文本〗猜猜看", "【背景信息】不应出现", "<s2>错</s2>"]:

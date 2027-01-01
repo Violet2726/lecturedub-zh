@@ -34,7 +34,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v27"
+VERSION = "hy-mt3-03e24699-q8-utterance-v28"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -352,6 +352,17 @@ def _amounts(text):
         yield value
 
 
+def _new_repetition(source, translation):
+    # Repeated program output or literal data can be intentional. Match the
+    # whole run, once per occurrence, so one example cannot license a loop.
+    for match in re.finditer(r"(.{4,}?)\1{2,}", translation):
+        run = match[0].strip()
+        if not run or run not in source:
+            return True
+        source = source.replace(run, "\n", 1)
+    return False
+
+
 def warnings(en, zh, *, evidence=None):
     if evidence is None:
         evidence = audit(_source_text(en), zh)
@@ -418,7 +429,7 @@ def warnings(en, zh, *, evidence=None):
             issues.append("可能过短")
     if not literal and size > max(14, n * 3.0 + 3):
         issues.append("可能过长")
-    if re.search(r"(.{4,})\1{2,}", zh) or re.search(
+    if _new_repetition(en, zh) or re.search(
         r"[【〖](?:背景信息|翻译任务|待翻译文本)[】〗]|翻译结果|<｜hy_|</?[sx]\d+\s*/?>", zh
     ):
         issues.append("重复或多余解释")
@@ -764,7 +775,9 @@ def _infer(model, src, terms, grouped, target_time, *, pace=5.7, context=()):
         if variant == 1 and any(not c.needs_repair for c in choices):
             break
     if not choices:
-        raise DubError(f"译文为空或超过长度限制，未跳过该句。请拆分英文字幕 {src[:80]}")
+        raise DubError(
+            f"候选译文均为空、异常重复或含多余说明，未跳过该句。请核对或拆分英文字幕 {src[:80]}"
+        )
     return _choose(model, src, [(choice,) for choice in choices])[0]
 
 
