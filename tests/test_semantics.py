@@ -13,6 +13,68 @@ from scripts.verify_translation import PAIRS
 
 
 class SemanticChecks(unittest.TestCase):
+    def test_possibility_prohibition_and_negated_modal_scope(self):
+        for en, zh, changed, label in [
+            ("The cache might be stale.", "缓存可能已经过期。", "缓存肯定过期了。", "modality"),
+            ("The test may fail.", "测试可能会失败。", "测试不可能失败。", "modality"),
+            ("A series need not converge.", "级数未必收敛。", "级数一定不收敛。", "modality"),
+            ("It doesn't have to match.", "不要求它匹配。", "它不得匹配。", "modality"),
+            (
+                "This is not always safe.",
+                "这样做并非总是安全的。",
+                "这样做必然很危险。",
+                "modality",
+            ),
+            ("No function returns a value.", "没有函数返回值。", "有函数会返回值。", "negation"),
+            (
+                "Neither argument is optional.",
+                "两个参数都不是可选的。",
+                "参数可以省略。",
+                "negation",
+            ),
+            ("Sample without replacement.", "做无放回抽样。", "有放回抽样。", "negation"),
+            ("Use at least 3 threads.", "使用三个或更多线程。", "使用三个或更少线程。", "relation"),
+            ("Two or fewer attempts.", "最多尝试两次。", "至少尝试两次。", "relation"),
+        ]:
+            with self.subTest(en=en):
+                self.assertFalse(audit(en, zh))
+                self.assertIn(label, {x["code"] for x in audit(en, changed)})
+        for en, zh in [
+            ("A crash is not impossible.", "也有可能崩溃。"),
+            ("It may have to wait.", "它可能必须等待。"),
+            ("We could use a certain value.", "我们可以使用一定的值。"),
+            ("If it fails, we may have to reboot.", "一旦失败，可能就必须重新启动。"),
+            ("Use no more than 8.", "最多用八个。"),
+            ("This is not necessarily impossible.", "这未必不可能。"),
+            ("Print `not possible`.", "打印 `not possible`。"),
+        ]:
+            with self.subTest(en=en):
+                self.assertFalse(audit(en, zh))
+
+    def test_excluded_values_are_scoped_to_the_inner_predicate(self):
+        for en, correct, changed in [
+            ("The count cannot be zero.", "计数不可能是零。", "计数不可能不是零。"),
+            ("The answer must not equal −4.", "答案不能是负四。", "答案不能不等于负四。"),
+        ]:
+            self.assertNotIn("polarity", {e["code"] for e in audit(en, correct)})
+            self.assertIn("polarity", {e["code"] for e in audit(en, changed)})
+        self.assertFalse(audit("The offset cannot be 1.", "偏移量不能为一，也不能不是二。"))
+        self.assertFalse(audit("It cannot be nonzero.", "它不可能不是零。"))
+
+    def test_converse_and_negated_converse_use_the_same_arguments(self):
+        from lecturedub_zh.semantics import _paired_claims
+
+        en = "Closure is necessary but not sufficient for compactness."
+        for zh in ("闭性是紧性的必要但非充分条件。", "紧性是闭性的充分条件，却不是必要条件。"):
+            self.assertFalse(audit(en, zh))
+            _, src, dst = _paired_claims(en, zh)
+            self.assertEqual(src, ("compactness", "Closure"))
+            self.assertEqual(dst, ("紧性", "闭性"))
+        _, _, dst = _paired_claims(
+            "If the fuse blows, the motor stops.", "电机停转，保险丝就会熔断。"
+        )
+        self.assertEqual(dst, ("电机停转", "保险丝就会熔断"))
+
     def test_minimal_contrasts_and_evidence(self):
         for source, good, bad, code in PAIRS:
             with self.subTest(source=source):
@@ -349,6 +411,71 @@ class SemanticChecks(unittest.TestCase):
         repaired = _infer(model, source, {}, None, 7)
         self.assertEqual(repaired.text, "运行 python3 train.py --seed 42。")
         self.assertFalse(repaired.notes)
+
+    def test_spoken_coefficients_and_signs_are_structural(self):
+        from lecturedub_zh.language import spoken
+
+        for source, display, reading in (
+            ("three z minus y equals zero.", "3z − y 等于 0。", "三乘以 z 减 y 等于零。"),
+            ("minus x plus two y equals three.", "−x + 2y 等于 3。", "负 x 加二乘以 y 等于三。"),
+            ("x equals minus twelve.", "x 等于 −12。", "x 等于负十二。"),
+            ("x minus negative two equals y.", "x − (−2) 等于 y。", "x 减负二等于 y。"),
+        ):
+            with self.subTest(source=source):
+                line = _infer(None, source, {}, None, 4)
+                self.assertEqual(line.text, display)
+                self.assertEqual(line.notes, [])
+                self.assertEqual(spoken(line.text), reading)
+
+    def test_embedded_equations_keep_qualifiers_without_guessing_scope(self):
+        for source, normalized in (
+            ("If two x minus y equals zero,", "If 2x − y = 0,"),
+            ("and minus a plus, say, four b equals five.", "and say, −a + 4b = 5."),
+            ("Three z plus y equals zero, let's say,", "3z + y = 0, let's say,"),
+        ):
+            self.assertEqual(_source_text(source), normalized)
+            self.assertIn("运算顺序需核对", warnings(source, "比如，3z − y = 1。"))
+        for text in (
+            "If negative x squared plus y equals zero,",
+            "Where one divided by two x equals y.",
+            "If the sum of x and y equals z.",
+            "Store `minus one and two` in a file.",
+            "x minus one and two.",
+            "One and negative two point five.",
+            "Test vector zero three.",
+            "Two minus one and three.",
+            "Take three and minus five hundredths.",
+            "Three divided by minus two x equals five.",
+            "Minus x squared equals one.",
+        ):
+            self.assertEqual(_source_text(text), text)
+        for source in ("Minus x squared equals one.", "y equals minus x squared."):
+            self.assertIn("口述公式的运算范围有歧义", warnings(source, "y = −x²。"))
+        self.assertEqual(_source_text("x minus y squared equals z."), "x minus y^2 equals z.")
+
+    def test_components_are_ordered_inside_each_list(self):
+        for src, good, bad in (
+            ("One and minus four in the second row.", "第二行是一和负四。", "第二行是一减四。"),
+            (
+                "The column vector five zero two.",
+                "列向量的分量为五、零、二。",
+                "列向量为二、零、五。",
+            ),
+            ("The coordinates are 4 and 4.", "坐标是（4，4）。", "坐标是 4。"),
+            (
+                "The first row is 1 and 2, the second row 3 and 4.",
+                "第二行是三和四，第一行是一和二。",
+                "第一行是二和一，第二行是三和四。",
+            ),
+        ):
+            with self.subTest(src=src):
+                self.assertEqual(warnings(src, good), [])
+                self.assertIn("各分量的数值与顺序需核对", warnings(src, bad))
+        self.assertEqual(_source_text("negative six and five in row two."), "−6 and 5 in row two.")
+        source = "The first row is 3 and 4, the second row 8 and 9."
+        for swapped in ("第一行 8 和 9，第二行 3 和 4。", "第一列 3 和 4，第二列 8 和 9。"):
+            self.assertIn("矩阵行列与分量需核对", warnings(source, swapped))
+        self.assertFalse(warnings(source, "第 2 行为八、九，第一行是三和四。"))
 
     def test_closed_statements_keep_display_and_pronunciation_without_mt(self):
         from lecturedub_zh.language import spoken

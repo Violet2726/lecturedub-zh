@@ -105,6 +105,7 @@ def pronunciation(text):
     text = re.sub(r"(?<=[" + _HAN + r"])(?=[A-Za-z])|(?<=[A-Za-z])(?=[" + _HAN + r"])", " ", text)
     text = re.sub(r"[（(][）)]", "，左右括号，", text)
     text = re.sub(r"[（(）)【】]", "，", text)
+    text = re.sub(r"，\s*(?=[,，。！？.!?；;：:])", "", text)
     text = re.sub(r"(?<=[" + _HAN + r"])\s+(?=[" + _HAN + r"])", "", text)
     text = re.sub(r"\s+", " ", text).strip(" ，,、；;：:…—")
     if text and text[-1] not in ".。？！!?":

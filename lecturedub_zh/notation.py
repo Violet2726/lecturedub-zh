@@ -130,6 +130,9 @@ UNITS = {
     "KiB": "K i B",
     "MiB": "M i B",
     "GiB": "G i B",
+    "KiB/s": "K i B 每秒",
+    "MiB/s": "M i B 每秒",
+    "GiB/s": "G i B 每秒",
     "MHz": "兆赫兹",
     "GHz": "吉赫兹",
     "kHz": "千赫兹",
@@ -143,13 +146,73 @@ UNITS = {
     "mm": "毫米",
     "km": "千米",
     "kg": "千克",
+    "mg": "毫克",
+    "mW": "毫瓦",
+    "kW": "千瓦",
+    "MW": "兆瓦",
+    "kWh": "千瓦时",
+    "mV": "毫伏",
+    "kV": "千伏",
+    "mA": "毫安",
     "m/s": "米每秒",
+    "m/s²": "米每二次方秒",
+    "m/s^2": "米每二次方秒",
     "km/h": "千米每小时",
+    "kbps": "千比特每秒",
+    "Mbps": "兆比特每秒",
+    "Gbps": "吉比特每秒",
+    "kb/s": "千比特每秒",
+    "Mb/s": "兆比特每秒",
+    "Gb/s": "吉比特每秒",
+    "kbit/s": "千比特每秒",
+    "Mbit/s": "兆比特每秒",
+    "Gbit/s": "吉比特每秒",
+    "KB/s": "千字节每秒",
+    "MB/s": "兆字节每秒",
+    "GB/s": "吉字节每秒",
     "°C": "摄氏度",
     "°F": "华氏度",
     "°": "度",
     "dB": "分贝",
 }
+_UNIT_SYMBOLS = "|".join(
+    re.escape(unit) for unit in sorted(UNITS, key=len, reverse=True) if not unit.isalpha()
+)
+_MEASUREMENTS = set(UNITS) | set(UNITS.values()) | {"%", "％", "米", "公里", "公斤"}
+_ENDPOINT = r"[-−]?[0-9]{1,12}(?:\.[0-9]+)?"
+_INTERVAL = re.compile(
+    rf"(?<![a-zA-Z0-9_./+−-])({_ENDPOINT})(-|\s*[–～~]\s*)({_ENDPOINT})\s*("
+    + "|".join(map(re.escape, sorted(_MEASUREMENTS, key=len, reverse=True)))
+    + r")(?![A-Za-z0-9_/²^])"
+)
+
+
+def _interval(text, start):
+    """Read compact ranges with one shared unit. Preserve minus in expressions."""
+    m = _INTERVAL.match(text, start)
+    if not m:
+        return None
+    left, separator, right, unit = m.groups()
+    if separator == "-" and (
+        not left[0].isdigit()
+        or not right[0].isdigit()
+        or float(left) >= float(right)
+        or re.search(r"[=+*/−÷×^]\s*$", text[:start])
+        or re.match(r"\s*[=+*/−÷×^]", text[m.end() :])
+    ):
+        return None
+    if unit in ("%", "％"):
+
+        def percent(n):
+            return (
+                ("负" if n.startswith(("-", "−")) else "") + "百分之" + number(n).removeprefix("负")
+            )
+
+        reading = percent(left) + "到" + percent(right)
+    else:
+        reading = number(left) + "到" + number(right) + UNITS.get(unit, unit)
+    return Span(start, m.end(), "quantity", m[0], reading)
+
 
 # File names, options and code are opaque. In particular a slash in a path
 # must never become division and a hyphen in an option is not a minus sign.
@@ -184,6 +247,7 @@ def linear_fractions(text):
 
 _LEX = re.compile(
     rf"(?P<code>{_CODE})"
+    rf"|(?P<unit>(?:{_UNIT_SYMBOLS}|[μµ]s)(?![a-zA-Z0-9_]))"
     r"|(?P<path>(?<![A-Za-z0-9_./)])(?=[A-Za-z0-9_.:@+~/\\-]*[A-Za-z])"
     r"(?:[A-Za-z]:[\\/]|(?:\.{0,2}|~)/|[A-Za-z_][A-Za-z0-9_.-]+[\\/])"
     r"(?:[A-Za-z0-9_@+.-]+[\\/])*[A-Za-z0-9_@+-]+(?:\.[A-Za-z0-9_-]+)*)"
@@ -196,7 +260,6 @@ _LEX = re.compile(
     r"|(?P<indexed>[A-Za-zα-ω][0-9]+(?![a-zA-Z0-9_]))"
     rf"|(?P<ratio>{_RATIO})"
     r"|(?P<num>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?(?:[eE][+\-−]?[0-9]{1,4}(?![0-9]))?)"
-    r"|(?P<unit>m/s|km/h|[μµ]s|°[CF])"
     r"|(?P<name>[A-Za-z][a-zA-Z0-9]*)"
     r"|(?P<super>[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(?P<sub>[₀-₉]+)"
     r"|(?P<op><=|>=|!=|==|[≤≥≠≈=<>×·*÷/+\-−±→∩∪∈∉⇒≡∝])"
@@ -337,9 +400,17 @@ class _Expression:
             child, body = self.parse(5, depth + 1)
             if child == "power" and value in ("-", "−"):
                 return "expression", body + "的相反数"
-            return "signed", {"+": "正", "±": "正负"}.get(value, "负") + body
+            sign = {"+": "正", "±": "正负"}.get(value, "负")
+            return "quantity" if child == "quantity" else "signed", sign + body
         if value == "(":
             child, body = self.bracket(depth)
+            if (
+                child == "quantity"
+                and not depth
+                and self.peek() not in _PRIORITY
+                and self.kind() != "super"
+            ):
+                return child, body
             # A numeric fraction is already a single spoken operand.
             if child in ("signed", "fraction"):
                 return "group", body
@@ -525,6 +596,11 @@ def technical_spans(text):
         token = tokens[i]
         k = token.lastgroup
         start = token.start()
+        if (k == "num" or token[0] in ("-", "−")) and (interval := _interval(text, start)):
+            spans.append(interval)
+            while i < len(tokens) and tokens[i].start() < interval.end:
+                i += 1
+            continue
         if (
             token[0] == "-"
             and i + 1 < len(tokens)
@@ -875,7 +951,10 @@ def verbal_spans(text):
                     return "P(" + arg + "|" + given + ")", end
             if arg and low[i] != "p":
                 return low[i] + group(arg), end
-        negative = low[i] == "negative"
+        negative = low[i] == "negative" or (
+            low[i] == "minus"
+            and (not i or low[i - 1] in ("if", "let", "and", "equals", "=", "times", "plus", "by"))
+        )
         base, j = atom(i + 1 if negative else i)
         if not base:
             return None
@@ -937,6 +1016,16 @@ _INFIX = {
     "equals": "=",
 }
 _SAID = re.compile(r"\s+(" + "|".join(_INFIX) + r")\s+", re.I)
+_SCALAR = r"(?:[0-9]+(?:\.[0-9]+)?|" + "|".join(CARDINAL) + r")"
+_COEFFICIENT = re.compile(rf"({_SCALAR})(?:\s+([a-zα-ω](?:_[a-z0-9]+|\^[0-9]+)?))?", re.I)
+
+
+def _coefficient(term):
+    """Render a spoken scalar or coefficient without changing a variable's case."""
+    if not (m := _COEFFICIENT.fullmatch(term)):
+        return term
+    value = m[1].lower()
+    return _NUMBER.get(value, value) + (m[2] or "")
 
 
 def arithmetic(text):
@@ -947,10 +1036,92 @@ def arithmetic(text):
     for i, term in enumerate(parts):
         if i % 2:
             parts[i] = _INFIX[term.lower()]
-        elif term.lower() in CARDINAL:
-            parts[i] = str(CARDINAL.index(term.lower()))
+        elif match := re.fullmatch(r"(?i)(minus|negative) (.+)", term):
+            # A spoken sign on a power has two plausible scopes.
+            if (
+                "^" in term
+                or any(c in _SUPER for c in term)
+                or (i and parts[i - 1] == "+" and match[1].lower() == "minus")
+            ):
+                return None
+            operand = _coefficient(match[2])
+            if i and parts[i - 1] == "÷" and re.search(r"\d[a-zα-ω]", operand, re.I):
+                # "divided by minus three x" need not put x in the denominator.
+                return None
+            signed = "−" + operand
+            parts[i] = f"({signed})" if i and parts[i - 1] != "=" else signed
+        else:
+            parts[i] = _coefficient(term)
     candidate = " ".join(parts)
     spans = technical_spans(candidate)
     if len(spans) == 1 and spans[0].kind == "formula" and spans[0].text == candidate:
         return candidate
     return None
+
+
+_SIGN = re.compile(r"^(?:minus|negative) ", re.I)
+_ENTRY = re.compile(rf"(?:minus |negative )?{_SCALAR}", re.I)
+_COORDINATES = re.compile(
+    rf"(?<![\w./])({_ENTRY.pattern})\s+and\s+({_ENTRY.pattern})"
+    r"(?=$|[,.;:!?)](?!\d)|\s+(?:in|as|on|for|respectively|are|form)\b)",
+    re.I,
+)
+_VECTOR = re.compile(
+    rf"\bvector ((?:{_ENTRY.pattern} ){{1,7}}{_ENTRY.pattern})(?=[.?!,;]?\s*$)", re.I
+)
+_EQUATION_LEAD = re.compile(
+    r"^(?:(?:and|but|or|so|then)\s+)?(?:(?:if|when|where|let|take|suppose|assume|"
+    r"consider|we (?:get|have|obtain|write)|let me (?:take|write))\s+)?",
+    re.I,
+)
+
+
+def spoken_equations(text):
+    """Only rewrite complete equations and unambiguous signed enumerations in prose."""
+
+    def render(term):
+        return ("−" if _SIGN.match(term) else "") + _coefficient(_SIGN.sub("", term))
+
+    def signed_list(match):
+        left, right = match.groups()
+        if not (_SIGN.match(left) or _SIGN.match(right)):
+            return match[0]
+        # e.g. “x minus two and three” has a binary minus, not a sign.
+        prefix = text[: match.start()].rstrip()
+        if (
+            _SIGN.match(left)
+            and prefix
+            and not re.search(r"[,;:(]$|\b(?:and|are|is|with|of|contains?|has|have)$", prefix, re.I)
+        ):
+            return match[0]
+        if re.search(r"\b(?:point|over|hundred|thousand)$", prefix, re.I):
+            return match[0]
+        return render(left) + " and " + render(right)
+
+    # Unpunctuated components are common in dictated linear algebra. Require
+    # independent context: a bare “vector zero three” could be a test case ID.
+    if match := _VECTOR.search(text):
+        if re.search(
+            r"\b(?:components?|entries|coordinates?|(?:right|left)[- ]hand sides?|"
+            r"(?:column|row) vector)\b",
+            text,
+            re.I,
+        ):
+            entries = [render(term) for term in _ENTRY.findall(match[1])]
+            values = ", ".join(entries[:-1]) + " and " + entries[-1]
+            text = text[: match.start(1)] + "with components " + values + text[match.end() :]
+    if not re.search(r"\b(?:equals|equal to)\b", text, re.I):
+        return _COORDINATES.sub(signed_list, text)
+    # Keep all explanatory text. A hesitation inside an expression must not
+    # turn a unary minus into subtraction from the preceding equation.
+    head = _EQUATION_LEAD.match(text).end()
+    body = text[head:]
+    end = re.search(r"(?:,\s*(?:let['’]s )?say)?[.,;:?!]*\s*$", body, re.I).start()
+    statement, tail = body[:end], body[end:]
+    clean = re.sub(r"(?i)\b(plus|minus|times|equals),\s*say,\s+", r"\1 ", statement)
+    if not head and clean == statement and not tail.strip(". "):
+        return text
+    equation = arithmetic(clean)
+    if not equation or "=" not in equation:
+        return text
+    return text[:head] + ("say, " if clean != statement else "") + equation + tail

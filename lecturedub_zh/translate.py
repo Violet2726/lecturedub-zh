@@ -28,12 +28,13 @@ from .notation import (
     without_code,
     ungroup,
     verbal_math,
+    spoken_equations,
     arithmetic,
 )
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v20"
+VERSION = "hy-mt3-03e24699-q8-utterance-v21"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -150,6 +151,9 @@ def suggest_terms(cues):
         r"\bcompil\w+\b",
         r"\b(?:javascript|typescript|golang|rust)\b",
         r"\btext editor\b",
+        r"\b(?:function calls?|call stack|formal parameters?|actual arguments?)\b",
+        r"\b(?:global|local|function|variable) scope\b",
+        r"\b(?:assignment|return|print) statements?\b",
         r"\b(?:pytorch|tensorflow|kubernetes|docker)\b",
         r"\b(?:data structures?|machine code|binary search|garbage collection)\b",
         r"\b(?:neural networks?|gradient descent|backpropagation)\b",
@@ -180,13 +184,20 @@ def suggest_terms(cues):
     shared = (r"\b(?:arguments|parameters)\b", r"\bvariables\b", r"\bfunctions\b")
     if code + sum(bool(re.search(p, body, re.I)) for p in shared) >= 3:
         hints.update(read(Path(__file__).with_name("programming.json")))
+        if re.search(r"\bpython(?:3)?\b|\.py\b", body, re.I) and re.search(
+            r"\b(?:returns?|returning|returned|the value|the type)\s+none\b(?!\s+of\b)|\bNoneType\b",
+            body,
+            re.I,
+        ):
+            hints.update({"NoneType": "NoneType", "None": "None"})
         # Statistics and machine learning share this vocabulary. Only
         # programming-specific evidence supports the function-call senses.
         if code < 3:
-            for term in ("argument", "arguments", "parameter", "parameters"):
+            for term in ("argument", "arguments", "parameter", "parameters", "scope"):
                 hints.pop(term, None)
     math_terms = (
         r"\b(?:matrices|matrix|vectors?)\b",
+        r"\b(?:determinants?|invertible|linear systems?|linear equations?|unknowns)\b",
         r"\b(?:eigenvalues?|eigenvectors?|linear transformation)\b",
         r"\b(?:probability|random variables?|expected value)\b",
         r"\b(?:variance|covariance|standard deviation)\b",
@@ -260,6 +271,9 @@ def terms_for(source, glossary):
             k: glossary[k]
             for k in sorted(glossary)
             if re.search(r"(?<![a-zA-Z0-9])" + re.escape(k) + r"(?![a-zA-Z0-9])", natural, re.I)
+            and (
+                k != "None" or glossary[k] != k or re.search(r"\bnone\b(?!\s+of\b)", natural, re.I)
+            )
         }
     )
 
@@ -347,7 +361,9 @@ def warnings(en, zh, *, evidence=None):
     normalized = _source_text(en).strip().rstrip(".")
     expected = arithmetic(normalized) or normalized
     literal = expected == zh.rstrip("。.").replace(" 等于 ", " = ") and any(
-        t.kind in ("formula", "scientific", "path", "code") for t in technical_spans(zh)
+        t.kind in ("formula", "scientific", "path", "code")
+        or (t.kind == "quantity" and t.text == expected)
+        for t in technical_spans(zh)
     )
     if not literal and not HAN.search(zh) and n >= 3:
         literal = comparison_only(normalized) and comparison_only(zh.strip("。. "))
@@ -408,7 +424,9 @@ def _normalize(source):
     source = re.sub(r"(?i)\b(many|very|really|much),?\s+\1\b", r"\1", source)
     source = re.sub(r"(?i)\bquote,\s*unquote,?\s+", "the quoted text ", source)
     source = re.sub(r"(?i)\b0s(\s+(?:and|or)\s+)1s\b", r"0\g<1>1", source)
-    source, _ = verbal_math(_FRACTION_WORDS.sub(_fraction_word, source))
+    source, doubts = verbal_math(_FRACTION_WORDS.sub(_fraction_word, source))
+    if not doubts:
+        source = spoken_equations(source)
     # In terminal demonstrations the speaker dictates a command followed by a path.
     source = re.sub(
         r"(?i)\b(?:type|enter|write)\s+(code|python3?|node|ruby|bash|perl|php|javac|gcc)\s+(?:and then|followed by)\s+(?:the\s+)?(?:name of (?:the )?file|file ?name)\b",
@@ -516,7 +534,7 @@ def _literal(src, terms):
     spans = technical_spans(text)
     if (
         len(spans) == 1
-        and spans[0].kind in ("formula", "scientific", "code", "path")
+        and spans[0].kind in ("formula", "scientific", "code", "path", "quantity")
         and spans[0].text == text
     ):
         return text + "。"

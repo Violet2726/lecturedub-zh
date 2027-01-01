@@ -13,7 +13,16 @@ from lecturedub_zh.gpu import engine_device
 from lecturedub_zh.mt_backend import CUDA_LIBS, Translator, present
 from lecturedub_zh.offline import deny_ip, exclusive, local_environment
 from lecturedub_zh.semantics import audit, role_check
-from lecturedub_zh.translate import _source_text, warnings
+from lecturedub_zh.subtitles import Cue
+from lecturedub_zh.translate import (
+    _literal,
+    _source_text,
+    _translate_group,
+    suggest_terms,
+    terms_for,
+    warnings,
+)
+from lecturedub_zh.language import spoken
 
 # English, faithful Chinese, deliberately altered Chinese, and the changed fact.
 PAIRS = [
@@ -507,10 +516,47 @@ def measure(engine, rows):
     )
 
 
+def generate(engine, sources):
+    """Run individual utterances without target text, neighbours or a response cache."""
+    start = time.monotonic()
+    wpm, pace = 160, 5.7
+    outputs = []
+    for source in sources:
+        duration = max(500, round(60000 * len(source.split()) / wpm))
+        cue = Cue(0, duration, source)
+        clean = _source_text(source)
+        terms = terms_for(clean, suggest_terms([cue]))
+        calls, scores = engine.calls, engine.scored
+        model = None if _literal(source, terms) else engine
+        (text,) = _translate_group(model, [cue], [terms], [], pace)
+        role = role_check(engine, clean, text) if model else None
+        outputs.append(
+            dict(
+                source=source,
+                milliseconds=duration,
+                translation=text,
+                spoken=spoken(text),
+                warnings=warnings(source, text),
+                role=role,
+                generation_calls=engine.calls - calls,
+                evaluated_candidates=engine.scored - scores,
+            )
+        )
+    return dict(
+        words_per_minute=wpm,
+        han_per_second=pace,
+        seconds=round(time.monotonic() - start, 3),
+        outputs=outputs,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description="用同一离线模型对照忠实译文和有意改错的译文。")
     parser.add_argument(
         "--device", choices=("cpu", "cuda"), default=engine_device() if present() else "cpu"
+    )
+    parser.add_argument(
+        "--generate", action="store_true", help="只按英文原句独立生成，输出真实译文和朗读稿供核对"
     )
     args = parser.parse_args()
     local_environment()
@@ -530,11 +576,14 @@ def main():
         result = dict(
             device=args.device,
             load_seconds=round(time.monotonic() - start, 3),
-            structure=measure(model, PAIRS),
-            meaning=measure(model, NATURAL),
-            paraphrase=measure(model, PARAPHRASES),
-            claims=measure(model, CLAIMS),
         )
+        groups = dict(structure=PAIRS, meaning=NATURAL, paraphrase=PARAPHRASES, claims=CLAIMS)
+        for name, rows in groups.items():
+            if args.generate:
+                result[name] = generate(model, [source for source, _, _, _ in rows])
+            else:
+                result[name] = measure(model, rows)
+            print(f"{name} {len(rows)}", file=sys.stderr, flush=True)
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

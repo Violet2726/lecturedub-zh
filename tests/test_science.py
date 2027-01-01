@@ -22,6 +22,61 @@ from lecturedub_zh.translate import (
 
 
 class Science(unittest.TestCase):
+    def test_ranges_share_the_unit_without_becoming_subtraction(self):
+        for src, zh, reading in [
+            ("2-3 km", "2-3 公里", "二到三千米。"),
+            ("10–20 ms", "十至二十毫秒", "十到二十毫秒。"),
+            ("−5–−2 °C", "负五到负二摄氏度", "负五到负二摄氏度。"),
+            ("10-20%", "百分之十到百分之二十", "百分之十到百分之二十。"),
+            ("12–15 MB/s", "每秒12到15兆字节", "十二到十五兆字节每秒。"),
+            ("100~200 mW", "100 到 200 毫瓦", "一百到二百毫瓦。"),
+        ]:
+            with self.subTest(source=src):
+                self.assertEqual(spoken(src), reading)
+                self.assertEqual(warnings(src, zh), [])
+                self.assertEqual(_infer(None, src, {}, None, 3).notes, [])
+        self.assertIn("数值区间的两端需核对", warnings("80–90 kg", "90 公斤"))
+        self.assertIn("数值区间的两端需核对", warnings("80–90 kg", "81 到 90 公斤"))
+        self.assertIn("减", spoken("2−3 kg"))
+        self.assertIn("减", spoken("3-2 kg"))
+        self.assertIn("减", spoken("x = 2-3 kg"))
+        self.assertNotIn("到", spoken("输入 `2-3 km`"))
+        self.assertNotIn("到", spoken("/tmp/2-3 kg"))
+        self.assertIn("数值与单位需核对", warnings("18 mW", "18 兆瓦"))
+        self.assertIn("数值与单位需核对", warnings("18 kW", "18 千瓦时"))
+        self.assertEqual(spoken("3 GiB/s"), "三 G i B 每秒。")
+
+    def test_parenthetical_measurements_and_compound_units(self):
+        for src, good, wrong in [
+            ("The payload is 40 kg.", "载荷为四十公斤。", "载荷为四公斤。"),
+            ("About 28 kilometers.", "约 28 公里。", "约 28 公斤。"),
+            (
+                "At top speed (30 km/h).",
+                "最高速时（每小时三十公里）。",
+                "最高速时（每秒三十公里）。",
+            ),
+            ("At 2 m/s².", "加速度为2米每平方秒。", "加速度为2米每秒。"),
+            ("At 2 m/s.", "速度为 2 米每秒。", "速度为 2 m/s^2。"),
+            ("Use 12 megabits per second.", "使用 12 Mb/s。", "使用 12 MB/s。"),
+            ("At 10MB/s.", "每秒十兆字节。", "速率是十兆比特每秒。"),
+            ("The reading is -2 °C.", "温度是零下2摄氏度。", "温度是2摄氏度。"),
+        ]:
+            with self.subTest(src=src):
+                self.assertEqual(warnings(src, good), [])
+                self.assertIn("数值与单位需核对", warnings(src, wrong))
+        for token, reading in [
+            ("10Mbps", "十兆比特每秒。"),
+            ("10 MB/s", "十兆字节每秒。"),
+            ("9.8 m/s^2", "九点八米每二次方秒。"),
+            ("9.8 m/s²", "九点八米每二次方秒。"),
+            ("距离（约 2 公里）。", "距离，约二公里。"),
+        ]:
+            self.assertEqual(spoken(token), reading)
+        self.assertNotIn("左括号", spoken("时速 (40 km/h)。"))
+        self.assertIn("左括号", spoken("1/(4 kg)"))
+        self.assertIn("左括号", spoken("(4 kg)^2"))
+        self.assertIn("斜杠", spoken("打开 `MB/s`。"))
+
     def test_big_o_and_logarithms(self):
         self.assertEqual(spoken("O(n²)"), "大 O，n 的平方。")
         self.assertEqual(spoken("O(n log n)"), "大 O，n 乘以 n 的对数。")

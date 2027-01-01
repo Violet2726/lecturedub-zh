@@ -100,6 +100,42 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(_source_text("Transform 0s and 1s."), "Transform 0 and 1.")
         self.assertIn("10s", _source_text("The delay is 10s."))
 
+    def test_technical_terms_follow_context_and_respect_literal_overrides(self):
+        cues = [
+            Cue(0, 4000, "The Python function call returns none."),
+            Cue(4000, 8000, "The formal parameter is in local scope."),
+        ]
+        terms = suggest_terms(cues)
+        self.assertEqual(terms["actual argument"], "实参")
+        self.assertEqual(terms["formal parameter"], "形参")
+        self.assertEqual(terms["global scope"], "全局作用域")
+        self.assertEqual(terms_for("It returns none.", terms)["None"], "None")
+        self.assertNotIn("None", terms_for("None of them.", terms))
+        self.assertEqual(terms_for("None of them.", terms | {"None": "无"})["None"], "无")
+        self.assertNotIn(
+            "None", suggest_terms([cues[1], Cue(8000, 9500, "Return none of them in Python.")])
+        )
+        math = suggest_terms(
+            [Cue(0, 5000, "Find the coefficient matrix for these linear equations.")]
+        )
+        self.assertEqual(math["coefficient matrix"], "系数矩阵")
+        self.assertEqual(math["right-hand side"], "右端")
+
+    def test_generation_benchmark_does_not_pass_neighbour_or_reference_text(self):
+        from scripts.verify_translation import generate
+
+        model = MagicMock(calls=0, scored=0)
+        model.generate.side_effect = ["缓存已经清空。", "保持原来的顺序。"]
+        report = generate(model, ["The cache was cleared.", "Keep the original order."])
+        self.assertEqual(
+            [r["translation"] for r in report["outputs"]], ["缓存已经清空。", "保持原来的顺序。"]
+        )
+        second = model.generate.call_args_list[1].args[0]
+        self.assertIn("Keep the original order.", second)
+        self.assertNotIn("cache", second)
+        self.assertNotIn("缓存", second)
+        model.source_loss.assert_not_called()
+
     def test_glossary_scope(self):
         regular = suggest_terms([Cue(0, 2000, "The function of a bicycle is transportation.")])
         self.assertNotIn("function", regular)
@@ -108,6 +144,7 @@ class LocalTranslation(unittest.TestCase):
         )
         self.assertNotIn("argument", statistics)
         self.assertNotIn("parameters", statistics)
+        self.assertNotIn("scope", statistics)
         learning = suggest_terms(
             [
                 Cue(

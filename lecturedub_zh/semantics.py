@@ -9,8 +9,10 @@ import re
 
 from .notation import (
     CARDINAL,
+    ORDINAL,
     UNITS,
     _GREEK,
+    _INTERVAL,
     arithmetic,
     formulas,
     linear_fractions,
@@ -44,6 +46,8 @@ _RELATIONS = {
         "greater than or equal to",
         "not less than",
         "no less than",
+        "no fewer than",
+        "no smaller than",
         "at least",
         "大于或等于",
         "大于等于",
@@ -103,13 +107,28 @@ _UNIT_NAMES = {
     "seconds": "s",
     "second": "s",
     "kilograms": "kg",
+    "kilogram": "kg",
     "kilometers": "km",
+    "kilometer": "km",
+    "kilometres": "km",
+    "kilometre": "km",
+    "kilometres per hour": "km/h",
+    "kilometers per hour": "km/h",
+    "meters per second": "m/s",
+    "metres per second": "m/s",
+    "megabits per second": "Mbps",
+    "megabytes per second": "MB/s",
     "megabytes": "MB",
     "gigabytes": "GB",
     "hertz": "Hz",
     "kilohertz": "kHz",
     "megahertz": "MHz",
     "gigahertz": "GHz",
+}
+_ALIASES = {
+    "千米": ("公里",),
+    "千克": ("公斤",),
+    "米每二次方秒": ("米每平方秒", "米每秒平方"),
 }
 _UNIT_RE = re.compile(
     r"(?<![A-Za-z0-9_.])([-−]?\d+(?:\.\d+|(?:又\d+)?/\d+)?)\s*("
@@ -121,6 +140,14 @@ _UNIT_RE = re.compile(
 _FROM_TO = re.compile(rf"\bfrom\s+({_VALUE})\s+to\s+({_VALUE})(?![A-Za-z0-9_]|\.\d)", re.I)
 _ZH_FROM_TO = re.compile(
     rf"(?:从|由)\s*({_VALUE})\s*(?:增加|减少|上升|下降|增|升|降|减|变|调整|变化)?(?:到|为|至|成)\s*({_VALUE})"
+)
+_LIMIT = rf"(?:[-−]?\d+(?:\.\d+)?|负?[{_CN}]+(?:点[{_CN}]+)?)"
+_LIMITS = re.compile(rf"({_LIMIT})\s*(?:[%％])?\s*[至到]\s*(?:百分之)?({_LIMIT})")
+_POST_BOUND = re.compile(
+    rf"(?<![\w.-])({'|'.join(CARDINAL)}|\d+(?:\.\d+)?)\s+or\s+(more|fewer|less)\b|"
+    rf"(?<![\d.负{_CN}])(\d+(?:\.\d+)?|[{_CN}]+)\s*(?:个|次|种|条|项|位)?"
+    r"(?:及以([上下])|或(?:更)?([多少]))",
+    re.I,
 )
 
 
@@ -154,7 +181,9 @@ _AXES = (
     (
         "变化方向",
         re.compile(
-            r"\b(increas(?:e[ds]?|ing)|ris(?:es?|ing)|grow(?:s|ing)?)\b|\b(?:decreas(?:e[ds]?|ing)|fall(?:s|ing)?|shrink(?:s|ing)?)\b",
+            r"\b(increas(?:e[ds]?|ing)|ris(?:es?|ing)|grow(?:s|ing)?|go(?:es)? up)\b|"
+            r"\b(?:decreas(?:e[ds]?|ing)|fall(?:s|ing)?|shrink(?:s|ing)?|"
+            r"declin(?:e[ds]?|ing)|drop(?:s|ped|ping)?|go(?:es)? down)\b",
             re.I,
         ),
         re.compile(
@@ -165,7 +194,7 @@ _AXES = (
         "充分与必要条件",
         # “A necessary for B” can become “B sufficient for A”. The two
         # operands of an implication must be assessed together.
-        re.compile(r"\b(?:(necessary)|sufficient)\b(?! (?:condition )?for\b)", re.I),
+        re.compile(r"\b(?:(necessary)|sufficient)\b(?! (?:condition )?for\b| to\b)", re.I),
         re.compile(r"(必要(?:条件|的)|只有)|充分(?:条件|的)|只要"),
     ),
 )
@@ -183,10 +212,47 @@ def _assertions(words, text):
 
 _LABEL = re.compile(r"(?<![A-Za-z0-9_])[A-Za-zα-ωΑ-Ω][A-Za-z0-9_]*")
 _SCALAR = re.compile(
-    rf"(?<![\d._A-Za-z])(?:[-−]?\d+(?:\.\d+)?|{'|'.join(CARDINAL)}\b)|负?[{_CN}]+(?:点[{_CN}]+)?",
+    rf"(?<![\d._A-Za-z])(?<!e[+-])(?:[-−]?\d+(?:\.\d+)?(?!\d|e[+-]?\d|\.\d)|"
+    rf"{'|'.join(CARDINAL)}\b)|负?[{_CN}]+(?:点[{_CN}]+)?",
     re.I,
 )
-_CLAUSE = re.compile(r"[,，;；。]|\b(?:and|but|while|whereas)\b|[而但和与]", re.I)
+_CLAUSE = re.compile(r"[,，;；。]|\b(?:and|but|while|whereas|as)\b|[而但和与]", re.I)
+_POSITION = re.compile(
+    rf"\b({'|'.join(ORDINAL)}|\d+(?:st|nd|rd|th)) (row|column)\b|"
+    rf"第\s*(\d+|[{_CN}]+)\s*([行列])",
+    re.I,
+)
+
+
+def _sequences(text):
+    """Group adjacent, explicitly enumerated values; never treat arithmetic as a list."""
+    values = []
+    stop = 0
+    for match in _SCALAR.finditer(text):
+        sep = text[stop : match.start()].strip()
+        if values and not re.fullmatch(r"(?:,\s*)?and|[,，、和与及]", sep, re.I):
+            if len(values) > 1:
+                yield tuple(values)
+            values = []
+        values.append(_value(match[0]))
+        stop = match.end()
+    if len(values) > 1:
+        yield tuple(values)
+
+
+def _components(text):
+    """When every list has an explicit matrix position, keep it attached."""
+    rows = []
+    for m in _POSITION.finditer(text):
+        if m[3]:
+            rows.append(m[4] + _value(m[3]))
+        else:
+            ordinal = m[1].lower()
+            index = str(ORDINAL.index(ordinal)) if ordinal in ORDINAL else ordinal[:-2]
+            rows.append(("行" if m[2].lower() == "row" else "列") + _value(index))
+    entries = list(_sequences(_POSITION.sub(" # ", text)))
+    indexed = Counter(zip(rows, entries)) if len(rows) == len(entries) else None
+    return Counter(entries), indexed
 
 
 def _binding_swap(en, zh):
@@ -217,60 +283,130 @@ def _binding_swap(en, zh):
     return None
 
 
+def _premise(source):
+    """Return (antecedent, consequent) independent of the order of mention."""
+    if re.search(r"\b(?:if and only if|iff|unless|whether)\b", source, re.I):
+        return None
+    # In a one-way implication, explicitly denying the converse does not
+    # change the direction. Compare the two operands even if they trade places.
+    if m := re.fullmatch(
+        r"(.+?) is (?:a )?(necessary|sufficient)(?: condition)?,? (?:but|yet) "
+        r"not (?:a )?(necessary|sufficient)(?: condition)?,? for (.+)",
+        source,
+        re.I,
+    ):
+        if m[2].lower() == m[3].lower():
+            return None
+        return (m[4], m[1]) if m[2].lower() == "necessary" else (m[1], m[4])
+    if m := re.fullmatch(
+        r"(?:(?:and|but|so|now),? )?(only )?(?:if|when|provided(?: that)?) ([^,]+), (?:then )?([^,]+)",
+        source,
+        re.I,
+    ):
+        return (m[3], m[2]) if m[1] else (m[2], m[3])
+    if m := re.fullmatch(
+        r"([^,]+?) (only (?:if|when)|implies(?: that)?|requires(?: that)?|"
+        r"provided(?: that)?|follows from|if|is implied by|"
+        r"is (?:a )?(?:sufficient|necessary)(?: condition)? (?:for|to)) ([^,]+)",
+        source,
+        re.I,
+    ):
+        link = m[2].lower()
+        reverse = (
+            link.startswith(("provided", "follows", "if", "is implied")) or "necessary" in link
+        )
+        return (m[3], m[1]) if reverse else (m[1], m[3])
+    return None
+
+
+def _zh_premise(target):
+    if re.search("当且仅当|充分必要|充要条件", target):
+        return None
+    if m := re.fullmatch(
+        r"(.+?)(?:是|为)(.+?)的(必要|充分)(?:条件)?[，,]?(?:但|却|而)?"
+        r"(?:并|也)?(?:不是|非)(必要|充分)(?:条件)?",
+        target,
+    ):
+        if m[3] == m[4]:
+            return None
+        return (m[2], m[1]) if m[3] == "必要" else (m[1], m[2])
+    if m := re.fullmatch(
+        r"(如果|假如|倘若|若|只要|只有|当)?([^，,]+?)(?:时|的话)?[，,]\s*(那么|则|就|才|便)?([^，,]+)",
+        target,
+    ):
+        # The adverb can follow the second subject ("水沸腾，温度就会…").
+        cue = re.search("(才|就)(?:会|能|可|要|不)", m[4]) if not m[3] else None
+        if not (m[1] or m[3] or cue):
+            return None
+        necessary = m[1] == "只有" or m[3] == "才" or (cue and cue[1] == "才")
+        return (m[4], m[2]) if necessary else (m[2], m[4])
+    if m := re.fullmatch(r"(只有|只要|如果|若)(.+?)(?:时|的话)?(才|就|则|便)(.+)", target):
+        return (m[4], m[2]) if m[1] == "只有" or m[3] == "才" else (m[2], m[4])
+    if m := re.fullmatch(r"(.+?)(?:是|为)(.+?)的(必要|充分)条件", target):
+        return (m[2], m[1]) if m[3] == "必要" else (m[1], m[2])
+    if m := re.fullmatch(r"(.+?)(?:可(?:以)?|能)?由(.+?)推出", target):
+        return m[2], m[1]
+    if m := re.fullmatch(
+        r"(?:由|从)?(.+?)(?:(?:就)?(?:可(?:以)?|能)?推出|蕴含|意味着)(.+)", target
+    ):
+        return m[1], m[2]
+    return None
+
+
 def _paired_claims(en, zh):
-    """Order two simple clauses by logical role or by a shared quantity."""
+    """Pair comparable arguments using a role found independently in both languages."""
     source = en.strip(" .,!?")
     target = zh.strip("，。 ？！；")
     if re.search(r"[;!?]|\.\s|\bif and only if\b", source, re.I) or re.search("[；。？！]", target):
         return None
-    condition = re.fullmatch(
-        r"(?:(?:and|but|so|now),? )?(?:if|when) ([^,]+), (?:then )?([^,]+)", source, re.I
-    )
-    implication = re.fullmatch(
-        r"([^,]+?) (only if|implies|is (?:a )?(?:sufficient|necessary)(?: condition)? for) ([^,]+)",
-        source,
-        re.I,
-    )
-    if condition or implication:
-        if condition:
-            a, b = condition.groups()
-        else:
-            a, link, b = implication.groups()
-            if "necessary" in link.lower():
-                a, b = b, a
-        if m := re.fullmatch(
-            r"(如果|若|只要|只有|当)?([^，,]+?)(?:时|的话)?[，,]\s*(那么|则|就|才|便)?([^，,]+)",
-            target,
-        ):
-            if not (m[1] or m[3]):
-                return None
-            x, y = m[2], m[4]
-            if m[1] == "只有" or m[3] == "才":
-                x, y = y, x
-        elif m := re.fullmatch(r"(.+?)(?:是|为)(.+?)的(必要|充分)条件", target):
-            x, y = (m[2], m[1]) if m[3] == "必要" else (m[1], m[2])
-        elif m := re.fullmatch(r"(.+?)可(?:以)?由(.+?)推出", target):
-            x, y = m[2], m[1]
-        elif m := re.fullmatch(r"(.+?)(?:可(?:以)?推出|蕴含|意味着)(.+)", target):
-            x, y = m[1], m[2]
-        else:
-            return None
-        return "条件与结论", (a, b), (x.strip(), y.strip())
+    if claim := _premise(source):
+        if translated := _zh_premise(target):
+            return "条件与结论", claim, tuple(part.strip() for part in translated)
+        return None
 
-    def slots(text):
+    def slots(text, pattern, key):
         result = {}
         for part in _CLAUSE.split(text):
-            values = list(_SCALAR.finditer(part))
+            if not part.strip():
+                continue
+            values = [(m, k) for m in pattern.finditer(part) if (k := key(m)) is not None]
             if len(values) != 1:
                 return {}
-            n = values[0]
-            result[_value(n[0])] = (part[: n.start()] + "_" + part[n.end() :]).strip()
+            n, value = values[0]
+            if value in result:
+                return {}
+            result[value] = (part[: n.start()] + "_" + part[n.end() :]).strip()
+        # "contains 4 capacitors and 7 resistors": the shared verb belongs
+        # to both objects. Leaving it only on the first favours mention order.
+        if any(v.startswith("_") for v in result.values()):
+            return {k: v.partition("_")[2].strip() for k, v in result.items()}
         return result
 
-    if len(_SCALAR.findall(source)) == len(_SCALAR.findall(target)) == 2:
-        left, right = slots(source), slots(target)
-        if len(left) == 2 and left.keys() == right.keys() and not _binding_swap(source, target):
-            return "数值归属", tuple(left.values()), tuple(right[k] for k in left)
+    def arguments(name, left, right):
+        if len(left) == 2 and left.keys() == right.keys():
+            return name, tuple(left.values()), tuple(right[k] for k in left)
+        return None
+
+    shared = set(map(_value, _SCALAR.findall(source))) & set(map(_value, _SCALAR.findall(target)))
+    if len(shared) == 2 and not _binding_swap(source, target):
+        # An ordinal, an English pronoun "one" or the 一 in 一共 need not
+        # denote a third quantity. Ignore only unpaired occurrences of one.
+        def scalar(m):
+            n = _value(m[0])
+            if n in shared:
+                return n
+            return None if n == "一" else n
+
+        return arguments("数值归属", slots(source, _SCALAR, scalar), slots(target, _SCALAR, scalar))
+    name, first, second = _AXES[0]
+    if len(_assertions(first, source)) == len(_assertions(second, target)) == 2:
+
+        def pole(m):
+            if not _DENIAL.search(m.string, 0, m.start()):
+                return m[1] is not None
+            return None
+
+        return arguments(name, slots(source, first, pole), slots(target, second, pole))
     return None
 
 
@@ -317,6 +453,9 @@ def _relations(text):
         yield (op, lhs, rhs)
     for m in _COMPARATIVE.finditer(text):
         yield ("<" if m[3] in "小少" else ">", _value(m[1]), _value(m[2]))
+    for m in _POST_BOUND.finditer(text):
+        lower = m[2] and m[2].lower() == "more" or m[4] == "上" or m[5] == "多"
+        yield (">=" if lower else "<=", "", _value(m[1] or m[3]))
 
 
 def _tight(text):
@@ -346,6 +485,10 @@ def _without_literals(text, spans, *, quantities=False):
         ):
             pieces.extend((text[start : span.start], " "))
             start = span.end
+        elif span.kind == "quantity" and (m := _INTERVAL.fullmatch(span.text)):
+            # Preserve the second endpoint as a positive quantity after a dash.
+            pieces.extend((text[start : span.start], m[1] + "至" + m[3] + m[4]))
+            start = span.end
     return "".join(pieces) + text[start:]
 
 
@@ -369,6 +512,84 @@ def _relation_mismatch(expected, actual):
         else:
             return True
     return False
+
+
+def _polarity(en, zh, add):
+    """Check explicit changes of scope without requiring word-for-word negation."""
+    # A negative determiner in a comparison is handled by _relations.
+    plain = re.sub(
+        r"\b(?:not (?:only|just|equal to|less than|greater than)|"
+        r"no (?:more|less|fewer|smaller|greater) than)\b",
+        "",
+        en,
+        flags=re.I,
+    )
+    # "Not impossible" permits an affirmative paraphrase, but not certainty.
+    possibility = re.search(r"\b(?:not|never|\w+n['’]t) impossible\b", plain, re.I)
+    if possibility and re.search("可能|有机会|未必|有希望", zh):
+        if "不可能" in zh and not re.search("(?:不是|并非|未必|不一定|不能说)不可能", zh):
+            add("polarity", "双重否定需核对", possibility[0], zh[:80])
+        plain = plain[: possibility.start()] + plain[possibility.end() :]
+    if re.search("(?:直|要|等)到[^。；]*才", zh):
+        plain = re.sub(r"\b(?:not|\w+n['’]t)\b(?=[^,.;]*\buntil\b)", "", plain, flags=re.I)
+    if "是否" in zh:
+        plain = re.sub(r"\bor not\b", "", plain, flags=re.I)
+    neg = re.search(r"\b(?:never|cannot|not|\w+n['’]t|neither|without|no(?= [a-z]))\b", plain, re.I)
+    if neg and not re.search("没|不|未|非|无|别|莫|勿|难以|免|严禁|禁止|≠|!=", zh):
+        add("negation", "否定含义需核对", neg[0], zh[:80])
+
+    # Negating both the modal and the equality asserts the excluded value.
+    # Require an explicit shared operand, not just two 不 anywhere in the cue.
+    for excluded in re.finditer(
+        rf"\b(?:can ?not|can['’]t|must not|mustn['’]t) (?:be (?:equal to )?|equal )({_VALUE})(?!\w)",
+        en,
+        re.I,
+    ):
+        for double in re.finditer(
+            rf"(?:不可能|不能|绝不会|不可以)不(?:是|为|等于)\s*({_VALUE})", zh
+        ):
+            if _value(excluded[1]) == _value(double[1]):
+                add("polarity", "否定范围与排除的值需核对", excluded[0], double[0])
+
+    # Check the scope of a negated modal separately from its predicate.
+    modal = re.search(
+        r"\b(?:not|\w+n['’]t)\b(?:\s+\w+){0,3}\s+(?:necessarily|always)\b|"
+        r"\b(?:need not|not required to|do(?:es)?n['’]t have to|do(?:es)? not have to)\b",
+        plain,
+        re.I,
+    )
+    flexible = re.search(
+        "不一定|未必|不见得|并非一定|不必|无需|不需要|没必要|不强制|不要求|不总是|并非总是|不必然",
+        zh,
+    )
+    if modal and flexible:
+        clause = re.split(r"[,.;!?]", plain[modal.end() :], maxsplit=1)[0]
+        predicate = re.split("[，。；！？,.;!?]", zh[flexible.end() :], maxsplit=1)[0]
+        if not re.search(
+            r"\b(?:not|never|without|impossible|\w+n['’]t)\b", clause, re.I
+        ) and re.search("不能|不会|没有|不再|无法|不起|不成", predicate):
+            add("polarity", "情态词后的否定范围需核对", modal[0] + clause, flexible[0] + predicate)
+    elif modal and re.search("禁止|不得|不能|必须|不准|不可|一定|必然", zh):
+        prohibition = not re.search("necessarily|always", modal[0], re.I) and re.search(
+            "禁止|不得|不能|必须|不准", zh
+        )
+        add("modality", "非必需、禁止和必然需区分", modal[0], zh[:80], bool(prohibition))
+    # Do not compare modalities across separate propositions.
+    if re.search(r"[,;!?]|\.\s|\b(?:but|and|if|or)\b", plain, re.I) or re.search(
+        "[，；？！]|。.", zh
+    ):
+        return
+    weak = possibility or re.search(r"\b(?:may|might|could|possibly|perhaps)\b", plain, re.I)
+    if (
+        weak
+        and not flexible
+        and not re.search(r"\b(?:must|always|necessarily|have to)\b", plain, re.I)
+        and not re.search(
+            "也许|或许|(?<!不)可能|可以|有时|有机会|有希望|大概|不是不可能|并非不可能", zh
+        )
+        and (strong := re.search("一定|必须|必然|肯定|务必|不可能|绝对", zh))
+    ):
+        add("modality", "可能性与确定性需区分", weak[0], strong[0])
 
 
 @lru_cache(maxsize=512)
@@ -424,33 +645,7 @@ def audit(source, target):
     ):
         if not re.search(r"(?<![a-zA-Z_])" + var + r"(?![a-zA-Z0-9_])", target, re.I):
             add("variable", "变量需核对", var, zh[:80])
-    negated = re.sub(r"\bnot (?:only|just|equal to|less than|greater than)\b", "", en, flags=re.I)
-    if (neg := re.search(r"\b(?:never|cannot|not|\w+n['’]t)\b", negated, re.I)) and not re.search(
-        "没|不|未|非|无|别|莫|勿|难以|免|严禁|禁止|≠|!=", zh
-    ):
-        add("negation", "否定含义需核对", neg[0], zh[:80])
-    # Compare the scope of a negated modal with the polarity of its predicate.
-    # Non-necessity, for example, cannot license negating the predicate again.
-    modal = re.search(
-        r"\b(?:not|\w+n['’]t)\b(?:\s+\w+){0,3}\s+necessarily\b|"
-        r"\b(?:need not|not required to|don['’]t have to|do not have to)\b",
-        negated,
-        re.I,
-    )
-    if modal:
-        clause = re.split(r"[,.;!?]", negated[modal.end() :], maxsplit=1)[0]
-        zh_modal = re.search("不一定|未必|不见得|并非一定|不必|无需|不需要|没必要", zh)
-        if zh_modal:
-            predicate = re.split("[，。；！？,.;!?]", zh[zh_modal.end() :], maxsplit=1)[0]
-            if re.search(
-                r"\b(?:not|never|without|\w+n['’]t)\b", clause, re.I
-            ) is None and re.search("不能|不会|没有|不再|无法|不起|不成", predicate):
-                add(
-                    "polarity",
-                    "情态词后的否定范围需核对",
-                    modal[0] + clause,
-                    zh_modal[0] + predicate,
-                )
+    _polarity(en, zh, add)
     for span in src:
         if span.kind == "decade":
             year = span.text[:4]
@@ -482,6 +677,8 @@ def audit(source, target):
                 "relation", "比较符号需核对", format_rel(expected), format_rel(actual), bool(actual)
             )
     for axis, source_terms, target_terms in _AXES:
+        if axis == "充分与必要条件" and _premise(en.strip(" .,!?")):
+            continue
         left = _assertions(source_terms, en)
         if left and (right := _assertions(target_terms, zh)):
             if left.keys() - right.keys() and {n for _, n in left} == {n for _, n in right}:
@@ -493,6 +690,24 @@ def audit(source, target):
                 )
     if not expected and (swapped := _binding_swap(en, zh)):
         add("binding", "数量与对象的对应需核对", *swapped)
+    # A row can be explained before or after another row. The order and
+    # multiplicity of the entries within each one are part of the claim.
+    if re.search(r"\b(?:vector|tuple|ordered pair|coordinates|row|column)\b", en, re.I):
+        sequences, positions = _components(en)
+        values, labels = _components(zh)
+        if missing := sequences - values:
+            add("sequence", "各分量的数值与顺序需核对", "、".join(next(iter(missing))), zh[:80])
+        elif positions and labels and (missing := positions - labels):
+            pos, group = next(iter(missing))
+            add("sequence", "矩阵行列与分量需核对", pos + " → " + "、".join(group), zh[:80])
+    if "至" in en:
+        limits = Counter(tuple(map(_value, pair)) for pair in _LIMITS.findall(zh))
+        for m in _LIMITS.finditer(en):
+            pair = tuple(map(_value, m.groups()))
+            if not limits[pair]:
+                add("range", "数值区间的两端需核对", m[0], zh[:80])
+            else:
+                limits[pair] -= 1
     for m in _FROM_TO.finditer(en):
         actual = _ZH_FROM_TO.search(zh)
         if actual and tuple(map(_value, m.groups())) != tuple(map(_value, actual.groups())):
@@ -507,18 +722,36 @@ def audit(source, target):
             if amounts[1].startswith("负"):
                 candidates.append("负百分之" + amounts[1][1:])
         else:
-            candidates = [
-                s + suffix for s in amounts for suffix in (unit, _tight(UNITS.get(unit, unit)))
-            ]
-            if unit in ("m/s", "km/h"):
-                distance, time = UNITS[unit].split("每")
-                candidates.extend("每" + time + s + distance for s in amounts)
-                candidates.extend(s + distance + "/" + time for s in amounts)
+            reading = _tight(UNITS.get(unit, unit))
+            names = {unit, reading, *_ALIASES.get(reading, ())}
+            names.update(sym for sym, words in UNITS.items() if _tight(words) == reading)
+            if unit in ("°C", "°F") and amounts[1].startswith("负"):
+                amounts.extend(["零下" + amounts[0][1:], "零下" + amounts[1][1:]])
+            candidates = [s + suffix for s in amounts for suffix in names]
+            if "每" in reading:
+                numerator, denominator = reading.split("每", 1)
+                for noun in (numerator, *_ALIASES.get(numerator, ())):
+                    for bounds in _LIMITS.finditer(compact):
+                        if _value(bounds[2]) == _value(m[1]):
+                            candidates.append("每" + denominator + bounds[0] + noun)
+                    for s in amounts:
+                        candidates.extend(
+                            (
+                                "每" + denominator + s + noun,
+                                s + noun + "/" + denominator,
+                                s + noun + "每" + denominator,
+                            )
+                        )
         # A second measurement can contain the first as a suffix. Match
         # whole quantities, including the sign and the end of 百分之三.
         options = "|".join(map(re.escape, candidates))
-        end = rf"(?![\d{_CN}]|[.点][\d{_CN}])" if unit in ("%", "％") else "(?![A-Za-z])"
-        if not re.search(rf"(?<![负\d{_CN}-])(?<![\d{_CN}][.点又])(?:{options}){end}", compact):
+        end = (
+            rf"(?![\d{_CN}]|[.点][\d{_CN}])" if unit in ("%", "％") else r"(?![A-Za-z/²^]|每|平方)"
+        )
+        if unit == "kW":
+            end += "(?!时)"
+        prefix = rf"(?:(?<![负\d{_CN}-])|(?<=\d-))(?<![\d{_CN}][.点又])"
+        if not re.search(rf"{prefix}(?:{options}){end}", compact):
             add("unit", "数值与单位需核对", m[0], zh[:80])
     _, ambiguous = verbal_math(en)
     if ambiguous:
@@ -560,13 +793,6 @@ def audit(source, target):
             r"[-+]?\d+(?:[./]\d+)?", value.strip("()")
         ):
             add("expression", "运算顺序需核对", span.text, zh[:80])
-    if re.search(
-        r"\b(?:not required to|need not|do not have to|don['’]t have to)\b", en, re.I
-    ) and (
-        re.search("禁止|不得|不能|必须|不准", zh)
-        and not re.search("不必|不一定|不需要|无需|没必要|不强制|不要求", zh)
-    ):
-        add("modality", "非必需与禁止需区分", "并非必须", zh[:80], True)
     if re.search(r"\bif and only if\b", en, re.I):
         if not re.search("当且仅当|充要|等价", zh):
             add("iff", "充要条件需核对", "当且仅当", zh[:80])
