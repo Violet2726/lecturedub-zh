@@ -202,6 +202,31 @@ class Science(unittest.TestCase):
         self.assertFalse(compare("C plus plus。", "C++。")["suspect"])
         self.assertFalse(compare("x 的平方。", "x²。")["suspect"])
 
+    def test_marker_spelling_needs_audible_evidence(self):
+        result = compare("这里改变的是步幅。", "这里改变的是不服。")
+        self.assertFalse(result["suspect"])
+        self.assertEqual(result["transcript"], "这里改变的是不服。")
+        self.assertFalse(compare("这一步无需排序。", "这一步无须排序。")["suspect"])
+        # Identical toneless syllables are insufficient. A transcription can
+        # also preserve the suspect word but drop a different syllable.
+        for script, heard in [
+            ("这是第二个未知数。", "这是第二个位置数。"),
+            ("每次移动一个步幅。", "每次移动个不服。"),
+        ]:
+            self.assertIn("回听否定词有差异", compare(script, heard)["critical"])
+        self.assertIn("回听单位有差异", compare("十毫秒", "十毫妙")["critical"])
+
+    def test_negation_must_stay_aligned_with_its_clause(self):
+        script = "在这个例子里，我们不交换左侧的元素，交换右侧的元素。"
+        changed = "在这个例子里，我们交换左侧的元素，不交换右侧的元素。"
+        result = compare(script, changed)
+        self.assertLess(result["error"], 0.095)
+        self.assertIn("回听否定词有差异", result["critical"])
+        nearby = script.replace("我们", "我们就")
+        self.assertFalse(compare(script, nearby)["suspect"])
+        self.assertFalse(compare(script, script.replace("的元素", "元素"))["suspect"])
+        self.assertIn("回听否定词有差异", compare("不用移动。", "没用移动。")["critical"])
+
     def test_scientific_notation_and_operator_scope(self):
         self.assertEqual(spoken("-2²"), "二的平方的相反数。")
         self.assertEqual(spoken("(−2)²"), "负二的平方。")

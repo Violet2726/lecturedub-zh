@@ -69,11 +69,35 @@ def _quantities(s):
     return re.findall(rf"[{_DIGITS}十百千万亿]+(?:点[{_DIGITS}]+)?", s)
 
 
+def _negation_changed(a, b, edits):
+    """Can the best syllable alignment keep every negation in place?"""
+    from rapidfuzz.distance import Levenshtein
+
+    pattern = r"(不|没|未|无需|并非|而非|禁止|别把|勿)"
+    left, right = re.split(pattern, a), re.split(pattern, b)
+    if left[1::2] != right[1::2]:
+        return True
+    if len(left) == 1 or not edits:
+        return False
+    # Constraining the alignment to identical anchors cannot increase its
+    # cost unless a cheaper edit moves a marker across other syllables.
+    anchored = sum(
+        Levenshtein.distance(_tokens(x), _tokens(y))
+        for x, y in zip(left[::2], right[::2], strict=True)
+    )
+    return anchored > edits
+
+
 def _critical(a, b, edits):
     """One short substitution can reverse a result even with a small edit rate."""
     flags = []
-    negation = r"不|没|未|无需|并非|而非|禁止|不能|别把|勿"
-    if len(re.findall(negation, a)) != len(re.findall(negation, b)):
+
+    def different_reading():
+        # ASR spelling alone cannot distinguish homophones. Require agreement
+        # including lexical tones over the entire line, not just one word.
+        return edits or _tokens(a, tones=True) != _tokens(b, tones=True)
+
+    if _negation_changed(a, b, edits) and different_reading():
         flags.append("回听否定词有差异")
 
     def identifiers(s):
@@ -88,13 +112,12 @@ def _critical(a, b, edits):
     ):
         flags.append("回听数字有差异")
 
-    # A homophonic ASR spelling provides no evidence of a different unit.
-    if edits and _MEASURE.findall(a.replace(" ", "")) != _MEASURE.findall(b.replace(" ", "")):
-        flags.append("回听单位有差异")
-    # Recheck tones before dismissing an operator difference as a homophone.
-    if _operators(a) != _operators(b) and (
-        edits or _tokens(a, tones=True) != _tokens(b, tones=True)
+    if (
+        _MEASURE.findall(a.replace(" ", "")) != _MEASURE.findall(b.replace(" ", ""))
+        and different_reading()
     ):
+        flags.append("回听单位有差异")
+    if _operators(a) != _operators(b) and different_reading():
         flags.append("回听数学运算有差异")
     return flags
 
