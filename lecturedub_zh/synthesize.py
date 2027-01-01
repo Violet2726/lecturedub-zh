@@ -102,8 +102,8 @@ def _abrupt(pcm):
     return bool(edge > peak * 0.01)
 
 
-def metadata(job, item):
-    """One recording identity check for reuse, listening and alignment."""
+def load_take(job, item) -> tuple[dict, bytes] | None:
+    """Return the verified metadata and PCM16 bytes of just this take."""
     import wave
 
     path = wav(job, item)
@@ -130,14 +130,14 @@ def metadata(job, item):
             ):
                 pcm = audio.readframes(n)
                 if len(pcm) == 2 * n:
-                    return dict(old, abrupt=_abrupt(pcm))
+                    return dict(old, abrupt=_abrupt(pcm)), pcm
     except (DubError, FileNotFoundError, EOFError, wave.Error):
         return None
     return None
 
 
 def available(job, item):
-    return metadata(job, item) is not None
+    return load_take(job, item) is not None
 
 
 def trim(x, pad_ms=42):

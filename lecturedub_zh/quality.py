@@ -12,7 +12,7 @@ from .semantics import math_key
 
 from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, read, write
 from . import speech_backend as speech
-from .synthesize import metadata, pieces, recording, wav
+from .synthesize import load_take, pieces, recording, wav
 
 VERSION = "whisper-v2-17a1b1d4-zh-7"
 SENSE_VERSION = VERSION + "-sensevoice-c71f0ce0-1"
@@ -434,9 +434,19 @@ def _assess(job, rows, stats=None, *, timeline=None):
     other_ctc = alternate and speech.use_sensevoice(other)
     pending, results, links = {}, {}, []
     for item in rows:
-        info = metadata(job, item)
-        if not info:
+        take = load_take(job, item)
+        if not take:
             raise DubError(f"第 {item['index']} 句录音与朗读稿不符，请重新生成。", kind="cache")
+        info, pcm = take
+        timing = None
+        if timeline:
+            from .render import projected_timing
+
+            # A retry list is sparse. Always use the full edit to find the next cue.
+            i = item["index"]
+            following = timeline[i]["start"] if i < len(timeline) else job.duration
+            timing = projected_timing(item, pcm, following)
+        del pcm, take
         # A full-window formula or long utterance keeps its verified cache
         # across CPU upgrades, even when a second recognizer was installed.
         candidate = (
@@ -446,7 +456,7 @@ def _assess(job, rows, stats=None, *, timeline=None):
         )
         version = SENSE_VERSION if ctc and candidate else VERSION
         key = digest(version, info["audio"], item["spoken"], device)
-        links.append((key, info))
+        links.append((key, info, timing))
         if key in results or key in pending:
             continue
         result = _saved(folder, key, item["spoken"], ctc=ctc and candidate)
@@ -483,7 +493,7 @@ def _assess(job, rows, stats=None, *, timeline=None):
     use_source = ref_pitch and not job.cfg.get("reference") and job.asr_wav.is_file()
     if use_source:
         checked_audio(job.asr_wav, read(job.cache / "separate.json", {}).get("speech16"))
-    for item, (key, info) in zip(rows, links, strict=True):
+    for item, (key, info, timing) in zip(rows, links, strict=True):
         result = results[key]
         item["qc"] = {
             "recognizer": "Whisper large-v2",
@@ -495,15 +505,8 @@ def _assess(job, rows, stats=None, *, timeline=None):
         if info.get("abrupt"):
             item["qc"]["critical"] = [*result["critical"], "录音起止处音量偏高，可能截断发音"]
             item["qc"]["suspect"] = True
-        if timeline and info["ms"] > FAST_TEMPO * (item["end"] - item["start"]):
-            from .render import projected_timing
-
-            # A retry list is sparse. The following line is in the full plan.
-            # Estimate compression only where it affects ranking. Padding a
-            # short line with silence cannot improve the actual delivery.
-            i = item["index"]
-            following = timeline[i]["start"] if i < len(timeline) else job.duration
-            item["qc"]["timing"] = projected_timing(job, item, info, following)
+        if timing:
+            item["qc"]["timing"] = timing
         pitch = result.get("pitch_hz")
         # median_pitch already requires enough voiced frames. A duration
         # threshold would let a faster rendition evade the comparison.
@@ -555,7 +558,7 @@ def _rank(item, *, compare_pitch=True):
 
 
 def _alternate(item):
-    """Change rhythm only for an accurately read, underfilled equation."""
+    """Change rhythm only for an accurately read, underfilled expression."""
     alt = dict(item, take=1, key=digest(item["key"], "reread"))
     if (
         not item.get("raw_ms")
@@ -568,16 +571,21 @@ def _alternate(item):
     text = item["text"]
     if item["spoken"] != spoken(text):
         return alt
-    # Work only inside one verified flat expression. Pausing inside a
-    # denominator or parentheses could change the scope the listener hears.
-    formulas = [
-        span.text
-        for span in technical_spans(text.replace(" 等于 ", " = "))
-        if span.kind == "formula"
-    ]
-    if len(formulas) != 1 or not re.fullmatch(r"[\w.+−*× -]+=[\w.+−*× -]+", formulas[0]):
+    # In a flat sum, pause *before* each new term. This keeps the factors
+    # together. A parenthesized signed scalar is still a single operand,
+    # unlike a denominator or a group containing a sum.
+    text = text.replace(" 等于 ", " = ")
+    spans = technical_spans(text)
+    if len(spans) != 1 or spans[0].kind != "formula":
         return alt
-    expr = spoken(formulas[0]).removesuffix("。")
+    span = spans[0]
+    # An unparsed integral, bracket or other operator can govern this sum.
+    if re.search(r"[^\w\s，。！？；：、,.!?:;'’]", text[: span.start] + text[span.end :]):
+        return alt
+    flat = re.sub(r"\(\s*([−+-]\s*\d+(?:\.\d+)?)\s*\)", r"\1", span.text)
+    if not re.fullmatch(r"[\w.+−*× -]+(?:=[\w.+−*× -]+)?", flat):
+        return alt
+    expr = spoken(span.text).removesuffix("。")
     spaced, count = re.subn(r"(?<=\w)\s*(加|减|等于)", r"……\1", expr)
     if not 2 <= count <= 3 or item["spoken"].count(expr) != 1:
         return alt

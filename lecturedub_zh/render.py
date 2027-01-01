@@ -31,7 +31,7 @@ from .common import (
 )
 from .captions import compose, prepare_files
 from .subtitles import Cue, read_srt
-from .synthesize import metadata, recording, wav
+from .synthesize import load_take, recording
 from .review import annotate
 from .translate import read_origin
 
@@ -224,30 +224,30 @@ def _budget(item, next_start, raw_ms):
     return length + min(max(0, raw_ms - length), slack)
 
 
-def _prepare(job, item, audio, budget):
-    import soundfile as sf
+def _prepare(pcm, budget):
+    import numpy as np
 
-    raw, rate = sf.read(recording(wav(job, item), audio), dtype="float32")
-    if rate != SR or raw.ndim != 1:
-        raise DubError("配音音频格式不匹配。")
+    raw = np.frombuffer(pcm, dtype="<i2").astype("float32")
+    raw *= 1 / 32768
     samples = round(budget * SR / 1000)
-    prepared = shorten_pauses(raw, samples)
-    return prepared, samples, len(raw)
+    return shorten_pauses(raw, samples), samples, len(raw)
 
 
-def projected_timing(job, item, meta, next_start):
-    """Measure pauses against this edit without stretching or caching the take."""
-    budget = _budget(item, next_start, meta["ms"])
-    prepared, _, _ = _prepare(job, item, meta["audio"], budget)
+def projected_timing(item, pcm, next_start):
+    """Use the same verified waveform and pause cuts as the final edit."""
+    frames = len(pcm) // 2  # Mono PCM16
+    budget = _budget(item, next_start, round(frames * 1000 / SR))
+    prepared, _, _ = _prepare(pcm, budget)
     return dict(prepared_ms=round(len(prepared) * 1000 / SR), budget_ms=budget)
 
 
 def _line(job, item, next_start):
     import soundfile as sf
 
-    meta = metadata(job, item)
-    if not meta or item.get("qc") and item["qc"].get("recording") != meta["audio"]["sha256"]:
+    take = load_take(job, item)
+    if not take or item.get("qc") and item["qc"].get("recording") != take[0]["audio"]["sha256"]:
         raise DubError("录音与朗读稿或回听结果不符，请重新生成。", kind="cache")
+    meta, pcm = take
     budget = _budget(item, next_start, meta["ms"])
     key = digest(FIT, meta["audio"]["sha256"], budget)
     folder = job.cache_dir("aligned")
@@ -256,7 +256,7 @@ def _line(job, item, next_start):
     checksum = prev.pop("digest", None)
     if prev.get("key") == key and checksum == digest(prev) and valid(out, prev.get("audio")):
         return out, prev, False
-    prepared, samples, original = _prepare(job, item, meta["audio"], budget)
+    prepared, samples, original = _prepare(pcm, budget)
     if len(prepared) == original:
         prepared = _lengthen_pauses(prepared, samples)
     y, ratio = fit(prepared, samples)

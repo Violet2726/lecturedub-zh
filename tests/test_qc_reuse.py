@@ -12,7 +12,7 @@ class AutoAssessmentReuse(unittest.TestCase):
 
         from lecturedub_zh import render
         from lecturedub_zh.common import SR, record, write
-        from lecturedub_zh.synthesize import wav
+        from lecturedub_zh.synthesize import load_take, wav
 
         with tempfile.TemporaryDirectory() as tmp:
             job = Job(dict(input="test", output=tmp, run=tmp, media={"duration": 6000}))
@@ -27,7 +27,8 @@ class AutoAssessmentReuse(unittest.TestCase):
                 sf.write(path, samples, SR)
                 meta["audio"] = record(path)
                 write(path.with_suffix(".json"), meta)
-                timing = render.projected_timing(job, item, meta, 3900)
+                _, pcm = load_take(job, item)
+                timing = render.projected_timing(item, pcm, 3900)
                 self.assertEqual(timing["budget_ms"], 3280)
                 row = dict(
                     item,
@@ -46,7 +47,41 @@ class AutoAssessmentReuse(unittest.TestCase):
                 self.assertAlmostEqual(quality._timing(row)[0], fitted["speed"], delta=0.04)
                 row["qc"]["suspect"] = True
                 self.assertTrue(quality._bad(row))
-                self.assertEqual(render.projected_timing(job, item, meta, 3100)["budget_ms"], 3000)
+                self.assertEqual(render.projected_timing(item, pcm, 3100)["budget_ms"], 3000)
+
+    def test_paced_retry_cannot_win_on_silence_removed_in_the_final_fit(self):
+        import numpy as np
+        import soundfile as sf
+
+        from lecturedub_zh.common import SR, record, write
+        from lecturedub_zh.synthesize import wav
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="test", output=tmp, run=tmp, media={"duration": 7000}))
+            job.cache_dir("tts")
+            item = dict(
+                key="retry",
+                take=1,
+                index=1,
+                start=0,
+                end=7000,
+                spoken="二加三加四。",
+                delivery="二……加三……加四。",
+            )
+            path = wav(job, item)
+            samples = np.sin(np.arange(5 * SR) * (2 * np.pi * 161 / SR)) * 0.2
+            samples[: SR // 20] = samples[-SR // 20 :] = 0
+            samples[2 * SR : 3 * SR] = 0
+            sf.write(path, samples, SR)
+            write(path.with_suffix(".json"), dict(item, ms=5000, audio=record(path), limit=False))
+            with (
+                patch.object(quality.speech, "model", return_value=object()),
+                patch.object(quality, "transcribe", return_value=item["spoken"]),
+            ):
+                quality._assess(job, [item], timeline=[item])
+            first = dict(item, raw_ms=4600, qc=dict(limit=False, suspect=False, error=0))
+            self.assertEqual(item["qc"]["timing"]["prepared_ms"], 4360)
+            self.assertLess(quality._rank(first), quality._rank(item))
 
     def test_long_gap_and_natural_short_pause(self):
         first = dict(
@@ -75,8 +110,8 @@ class AutoAssessmentReuse(unittest.TestCase):
             )
             rows = [dict(index=i + 1, spoken=f"第{i + 1}句", key=str(i)) for i in range(60)]
 
-            def metadata(job, item):
-                return dict(audio={"sha256": item["key"], "bytes": 1000}, limit=False, ms=900)
+            def load_take(job, item):
+                return dict(audio={"sha256": item["key"], "bytes": 1000}, limit=False, ms=900), None
 
             import numpy as np
 
@@ -84,7 +119,7 @@ class AutoAssessmentReuse(unittest.TestCase):
                 return f"第{int(audio[0]) + 1}句"
 
             with (
-                patch.object(quality, "metadata", side_effect=metadata),
+                patch.object(quality, "load_take", side_effect=load_take),
                 patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(
@@ -126,11 +161,13 @@ class StableVoice(unittest.TestCase):
 
             recording = iter(["first", "unvoiced", "voiced"])
 
-            def metadata(job, row):
-                return dict(audio={"sha256": next(recording), "bytes": 32044}, limit=False, ms=1000)
+            def load_take(job, row):
+                return dict(
+                    audio={"sha256": next(recording), "bytes": 32044}, limit=False, ms=1000
+                ), bytes(48000 * 2)
 
             with (
-                patch.object(quality, "metadata", side_effect=metadata),
+                patch.object(quality, "load_take", side_effect=load_take),
                 patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(quality.speech, "device", return_value="cpu"),
@@ -184,12 +221,42 @@ class StableVoice(unittest.TestCase):
                 self.assertEqual(repeat["key"], digest(first["key"], "reread"))
                 self.assertNotEqual(paced["key"], repeat["key"])
 
-    def test_pauses_only_inside_one_flat_equation(self):
+    def test_sum_retry_preserves_products_and_signed_factors(self):
+        from lecturedub_zh.language import spoken
+
+        for formula, delivery in [
+            ("2 × 3 + 4 × (−5) − 6 × 7", "二乘以三……加四乘以负五……减六乘以七。"),
+            ("−a + 2b + 3c", "负 a……加二乘以 b……加三乘以 c。"),
+        ]:
+            item = dict(
+                key="take",
+                start=0,
+                end=6800,
+                raw_ms=2600,
+                text=formula,
+                spoken=spoken(formula),
+                qc=dict(limit=False, suspect=False, edits=0),
+            )
+            alt = quality._alternate(item)
+            self.assertEqual(alt["delivery"], delivery)
+            self.assertEqual(
+                delivery.replace("……", "").replace(" ", ""), alt["spoken"].replace(" ", "")
+            )
+            self.assertNotIn("delivery", quality._alternate({**item, "end": 3000}))
+
+    def test_pauses_only_inside_one_flat_expression(self):
         from lecturedub_zh.language import spoken
 
         for text in (
             "x = a / b + c。",
             "x = a - (b + c)。",
+            "a - (b + c) + d。",
+            "2 × (−3 + 1) + 4。",
+            "∫a+b+c dx",
+            "∑a+b+c",
+            "|x−y−z|",
+            "3 + 4 × 5 + 7，另一项是 16 Hz。",
+            "a + b + c + d + e。",
             "x + y = 2，x - y = 4。",
             "算完再加上总数，减去重复项。",
             "好。" * 45 + "a + b = c。",
@@ -420,7 +487,7 @@ class BatchAssessment(unittest.TestCase):
         import numpy as np
         import soundfile as sf
         from lecturedub_zh.common import SR, record, write
-        from lecturedub_zh.synthesize import metadata, wav
+        from lecturedub_zh.synthesize import load_take, wav
 
         with tempfile.TemporaryDirectory() as tmp:
             job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=2000)))
@@ -455,12 +522,12 @@ class BatchAssessment(unittest.TestCase):
             x[-SR // 20 :] = 0
             sf.write(path, x, SR)
             save()
-            self.assertFalse(metadata(job, item)["abrupt"])
+            self.assertFalse(load_take(job, item)[0]["abrupt"])
             # Even a matching file digest cannot prove that PCM agrees with
             # the duration declared in a truncated WAV header.
             path.write_bytes(path.read_bytes()[:-400])
             save()
-            self.assertIsNone(metadata(job, item))
+            self.assertIsNone(load_take(job, item))
 
     def test_recheck_uses_verified_bytes_after_the_second_model_load(self):
         import numpy as np
@@ -544,7 +611,7 @@ class BatchAssessment(unittest.TestCase):
             info = dict(audio={"sha256": "voice", "bytes": 120}, limit=False, ms=3000)
             stats = {}
             with (
-                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality, "load_take", return_value=(info, None)),
                 patch.object(quality.speech, "device", return_value="cpu"),
                 patch.object(quality.speech, "use_sensevoice", return_value=True) as route,
                 patch.object(quality.speech, "model") as whisper,
@@ -653,7 +720,7 @@ class BatchAssessment(unittest.TestCase):
             row = dict(index=1, spoken="计算机。", key="sample")
             info = dict(audio={"sha256": "wav", "bytes": 122}, limit=False, ms=3000)
             with (
-                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality, "load_take", return_value=(info, None)),
                 patch.object(quality.speech, "device", return_value="cpu"),
                 patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()),
@@ -700,7 +767,7 @@ class BatchAssessment(unittest.TestCase):
             row = dict(index=1, spoken="取二的平方根。", key="asset")
             info = dict(audio={"sha256": "a", "bytes": 122}, limit=False, ms=3000)
             with (
-                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality, "load_take", return_value=(info, None)),
                 patch.object(quality.speech, "device", return_value="cuda"),
                 patch.object(quality.speech, "model", return_value=object()),
                 patch.object(quality, "_batch_size", return_value=1),
@@ -728,7 +795,7 @@ class BatchAssessment(unittest.TestCase):
             import numpy as np
 
             with (
-                patch.object(quality, "metadata", return_value=info),
+                patch.object(quality, "load_take", return_value=(info, None)),
                 patch.object(quality.speech, "use_sensevoice", return_value=False),
                 patch.object(quality.speech, "model", return_value=object()) as model,
                 patch.object(quality, "_wave", return_value=np.zeros(8000)),
