@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import importlib.util
 import json
 import os
 import signal
@@ -124,6 +125,12 @@ def finalize_config(args):
         for exe in ("ffmpeg", "ffprobe")
     ):
         raise DubError("找不到项目内 FFmpeg，请先执行 ./install.sh。")
+    if (
+        not args.stop_after
+        and args.subtitles == "bilingual"
+        and not importlib.util.find_spec("rjieba")
+    ):
+        raise DubError("缺少字幕分词组件 rjieba，请按原设备类型更新引擎依赖。", kind="dependency")
     from .subtitles import supplied_tracks
 
     source_stat = file_identity(src)

@@ -34,8 +34,12 @@ def main():
     if b" ass " not in filters:
         raise SystemExit("FFmpeg 缺少双语字幕所需的 libass。请恢复项目内的 FFmpeg。")
     try:
+        from rjieba import tokenize
+
+        if not tokenize("双语字幕"):
+            raise DubError("分词组件未返回词界。")
         print("双语字幕字体", Face("zh").family, "/", Face("en").family)
-    except DubError as exc:
+    except (DubError, ImportError) as exc:
         raise SystemExit(f"双语字幕暂不可用。{exc}") from exc
     print("翻译后端", "CUDA" if device == "cuda" and mt_backend.present() else "CPU")
     import ctranslate2

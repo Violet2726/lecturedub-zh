@@ -15,6 +15,8 @@
 | 合成 | [FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#atempo)、[FFmpeg-Builds 构建](https://github.com/FFmpeg-Builds/FFmpeg-Builds) | 项目只调用独立程序。使用 atempo 调速及 libass 压字。当前 FFmpeg 构建附 GPLv3 许可，见 `.tools/LICENSE.txt`。如另行分发二进制，请先阅读 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。 |
 | 可选验收 | [sherpa-onnx 说话人模型发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)、[3D-Speaker](https://github.com/modelscope/3D-Speaker) | 使用 CAM++ 中英双语声纹，比较原片与成片对应片段。只做相对参考，不判断身份，不把余弦值换成相似度百分比。 |
 
+字幕换行和分页使用 [rjieba 0.2.2](https://pypi.org/project/rjieba/0.2.2/)，词典随锁定的原生扩展安装，无需另行联网。[Python 扩展](https://github.com/messense/rjieba-py)、[jieba-rs](https://github.com/messense/jieba-rs) 和 [jieba](https://github.com/fxsjy/jieba) 采用 MIT 许可，见 [NOTICE](NOTICE)。分词只影响版面，不用于改写字幕和朗读稿。
+
 ## 实测带来的取舍
 
 - 先用有权使用的英文字幕。无字幕时，用同一份人声和独立课程对照稿测试 [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) 与 large-v2。后者在两段计算机讲课中词错误更少，起点误差的高分位略大。[实测方法与数值](BENCHMARKS.md)列出范围。

@@ -309,6 +309,21 @@ class Bilingual(unittest.TestCase):
         fixed = apply_layout(moved, [{"first": 3, "last": 3, "lift_pct": 0}])
         self.assertEqual(fixed, moved[:2] + [pages[2]] + moved[3:])
 
+    def test_chinese_breaks_prefer_words_but_can_fit_a_narrow_column(self):
+        from lecturedub_zh.captions import _options
+
+        font = Layout(4 / 3, 480).zh
+        # The midpoint lies inside 计算结果. The same preference applies
+        # to timed page breaks and within-page line breaks.
+        text = "取计算结果作为输入"
+        for balanced in (False, True):
+            options = _options(text, font, True, ideal=0.4, balanced=balanced)
+            _, _, left, right = options[0]
+            self.assertEqual(left + right, text)
+            self.assertTrue("计算结果" in left or "计算结果" in right)
+            self.assertTrue(any(a.endswith("结") and b.startswith("果") for _, _, a, b in options))
+        self.assertEqual(_options("向量", font, True, balanced=False)[0][2:], ("向", "量"))
+
     def test_no_page_breaks_inside_common_math_notation(self):
         from lecturedub_zh.captions import _options
 

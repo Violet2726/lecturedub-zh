@@ -189,7 +189,14 @@ def _options(text, face, zh, ideal=0.5, *, balanced=True):
         return []
     width = max(0.001, face.width(text))
     protected = {i for m in technical_spans(text) for i in range(m.start + 1, m.end)}
-    if not zh:
+    inside = set()
+    if zh:
+        from rjieba import tokenize
+
+        # Word boundaries are estimates. Prefer them at both line and page
+        # breaks, but allow a narrow column to split an unfamiliar name.
+        inside = {i for word, a, b in tokenize(text) if HAN.search(word) for i in range(a + 1, b)}
+    else:
         for start, end, _ in verbal_spans(text):
             protected.update(range(start + 1, end))
     options = []
@@ -205,7 +212,7 @@ def _options(text, face, zh, ideal=0.5, *, balanced=True):
         f = face.width(a) / width
         if balanced and not 0.17 <= f <= 0.83:
             continue
-        options.append((cost + 3.75 * (f - ideal) ** 2, f, a, b))
+        options.append((cost + 2 * (k in inside) + 3.75 * (f - ideal) ** 2, f, a, b))
     return sorted(options, key=lambda item: item[0])[:16]
 
 

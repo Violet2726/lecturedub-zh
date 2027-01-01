@@ -479,6 +479,7 @@ def health(verify):
             "torch",
             "llama_cpp",
             "PIL",
+            "rjieba",
             "soundfile",
             "numpy",
         ):

@@ -12,6 +12,18 @@ from lecturedub_zh.common import DubError
 
 
 class Installer(unittest.TestCase):
+    def test_missing_subtitle_dependency_is_reported_before_an_expensive_dub(self):
+        from lecturedub_zh import cli
+
+        args = cli.parser().parse_args([__file__])
+        with (
+            patch.object(cli.importlib.util, "find_spec", return_value=None),
+            patch.object(cli, "source_info") as probe,
+            self.assertRaisesRegex(DubError, "rjieba"),
+        ):
+            cli.finalize_config(args)
+        probe.assert_not_called()
+
     def test_linux_profiles_pin_exactly_one_runtime(self):
         for backend in ("cpu", "cuda"):
             selected = assets.selected_assets({"tools", backend, "models"})

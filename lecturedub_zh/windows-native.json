@@ -1,5 +1,5 @@
 {
-  "digest": "1629d3876d67070bc5bb4f2ee4fa0e5fe1c924c8f4f72a429ffd4c2eb75b0b64",
+  "digest": "88f9c767d367b2e24dd5dc9166433bee84fe867c9eb2eba4763d1eeb363be3fe",
   "files": {
     ".tools/audio/audiocpp.dll": [38364672, "46fd83fc0ec5686ec0c1719f10a2f7f1020c3e79aaad067fb89311d23f19760d"],
     ".tools/audio/ggml-base.dll": [696832, "af2c57fde06eabdfba8db25d302f075f891125f915a1c363a9dde55b66a96268"],
@@ -134,6 +134,7 @@
     "packages/rapidfuzz/fuzz_cpp_x86_64_v3.cp312-win_amd64.pyd": [732672, "f5aa601233e43dc5a30238fa5a440bd43ede9dd6995f862fab3c0981c8307fd7"],
     "packages/rapidfuzz/process_cpp_impl.cp312-win_amd64.pyd": [673280, "874888ba69a385e3e6794656620baa3ec79e2e66b196c9c855d907f83d63cc0d"],
     "packages/rapidfuzz/utils_cpp.cp312-win_amd64.pyd": [184832, "41b257ca4e984b1980e7f16bdba769b2ecf4824cd6a3250cb7b7d68815a7d4f5"],
+    "packages/rjieba/rjieba.pyd": [4381696, "d9f1b86c85b99f259a9f071b177854f7ac65a48b6e0ef57e6e5ff8aee6dd96f5"],
     "packages/safetensors/_safetensors_rust.pyd": [734720, "80a2b3f7658854ade855c5fb6192ee38fe2c7fbfd38d1c7c1f4d2c44f67125e4"],
     "packages/scipy.libs/libscipy_openblas-197ee2fc9b4d071f7e048078cac74115.dll": [20262912, "197ee2fc9b4d071f7e048078cac741151a6585d871061cf5f88c0c73e31963a5"],
     "packages/scipy/_cyutility.cp312-win_amd64.pyd": [192512, "5d31b649995f6e9fb95e15f2ba35de18618347c33aee07b9b3eab506a2fdbd8f"],
