@@ -128,7 +128,7 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
     # Only remove weak punctuation before a prompt lower-case continuation.
     for i, (left, right) in enumerate(zip(words, words[1:])):
         if (
-            right["start"] - left["end"] < 350
+            (right.get("inferred_pause") or right["start"] - left["end"] < 350)
             and re.fullmatch(r"(?i)(?:not|cannot|[a-z]+n['’]t)\.", left["text"])
             and re.match(r"(?!(?:and|but|or|so|well|then|now|yet)\b)[a-z]", right["text"])
         ):
@@ -142,7 +142,8 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
         for i, w in enumerate(words)
     ]
     result = []
-    for part in reversed(_partition(cues, supplied=False)):
+    inferred = {i for i, w in enumerate(words) if i and w.get("inferred_pause")}
+    for part in reversed(_partition(cues, supplied=False, inferred=inferred)):
         text = clean_english(" ".join(c.text for c in part))
         next_start = result[-1].start if result else duration
         end = min(next_start, max(part[-1].end + 95, part[0].start + 200))
@@ -153,7 +154,7 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
     return result[::-1]
 
 
-def _partition(cues: list[Cue], *, supplied: bool):
+def _partition(cues: list[Cue], *, supplied: bool, inferred=()):
     """Pick whole spans of timed words or captions. No timestamps inside a cue are inferred."""
     # Unlike ASR words, caption blocks already span pauses within a phrase.
     # A new block of speech costs as much as joining two full sentences so
@@ -177,6 +178,10 @@ def _partition(cues: list[Cue], *, supplied: bool):
         for i, w in enumerate(cues)
     ]
     pauses = [cues[i + 1].start - cues[i].end if i + 1 < n else 0 for i in range(n)]
+    # A dip in level alone should not split a sentence or defeat a grammatical
+    # boundary. Its benefit never pays more than the cost of one new cue.
+    for j in inferred:
+        pauses[j - 1] = 0
     # Preserve scalar tokens and connected bounds in an ASR word stream.
     # A break before "and" is desirable between clauses but not inside an interval.
     numeric_edges = set()
@@ -283,6 +288,8 @@ def _partition(cues: list[Cue], *, supplied: bool):
             if j in numeric_edges:
                 br += 16
             br *= max(0.1, 1 - pauses[last] / 480)
+            if j in inferred:
+                br = max(0.0, br - start_cost)
         extra = 0.0
         for i in range(last, -1, -1):
             seconds = (cues[last].end - cues[i].start) / 1000

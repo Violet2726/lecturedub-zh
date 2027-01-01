@@ -29,6 +29,8 @@ class Subtitles(unittest.TestCase):
             w["end"] += 1050
         words[4]["text"] = "necessarily"
         self.assertIn("not. necessarily", " ".join(c.text for c in sentences(words, 5000)))
+        words[4]["inferred_pause"] = True
+        self.assertIn("not necessarily", " ".join(c.text for c in sentences(words, 5000)))
 
     def test_spoken_extension_spacing(self):
         self.assertEqual(clean_english("It ends in.py ."), "It ends in .py.")
@@ -329,6 +331,60 @@ if __name__ == "__main__":
 
 
 class PauseTiming(unittest.TestCase):
+    def test_short_break_inside_a_word_needs_speech_after_it(self):
+        import numpy as np
+        from lecturedub_zh.recognize import _recover_pauses
+
+        audio = np.full(16 * 3000, 0.1, dtype="float32")
+        audio[16 * 1090 : 16 * 1480] = 0
+        audio[16 * 1310] = 0.6
+        audio[16 * 2450 :] = 0
+        words = [
+            dict(text="Ready.", start=0, end=1000),
+            dict(text="Begin", start=1000, end=1980),
+            dict(text="now.", start=1980, end=3000),
+        ]
+        _recover_pauses(audio, words)
+        self.assertTrue(1090 <= words[0]["end"] <= 1160)
+        self.assertTrue(1400 <= words[1]["start"] <= 1480)
+        self.assertEqual(words[1]["end"], 1980)
+        self.assertEqual(words[2], dict(text="now.", start=1980, end=3000))
+        self.assertTrue(words[1]["inferred_pause"])
+        self.assertEqual([w["text"] for w in words], ["Ready.", "Begin", "now."])
+
+    def test_quiet_onset_requires_more_than_a_transient_on_either_side(self):
+        import numpy as np
+        from lecturedub_zh.recognize import _recover_pauses
+
+        for start, end, click in [(630, 1030, 1010), (1390, 1860, 1390)]:
+            with self.subTest(start=start):
+                audio = np.full(16 * 2000, 0.1, dtype="float32")
+                audio[16 * 1030 : 16 * 1390] = 0
+                audio[16 * start : 16 * end] = 0
+                audio[16 * click : 16 * (click + 20)] = 0.3
+                words = [
+                    dict(text="Any", start=0, end=1000),
+                    dict(text="questions?", start=1000, end=1800),
+                ]
+                previous = [w.copy() for w in words]
+                _recover_pauses(audio, words)
+                self.assertEqual(words, previous)
+
+    def test_inferred_break_is_weaker_than_an_explicit_interval(self):
+        from lecturedub_zh.subtitles import sentences
+
+        text = "Keep this number somewhere between 12 and 15 per second."
+        words = []
+        t = 0
+        for token in text.split():
+            if token == "and":
+                t += 590
+            words.append(dict(text=token, start=t, end=t + 620))
+            t += 620
+        self.assertEqual(len(sentences(words, t)), 2)
+        words[6]["inferred_pause"] = True
+        self.assertEqual([v.text for v in sentences(words, t)], [text])
+
     def test_trim_token_pause(self):
         import numpy as np
         from lecturedub_zh.recognize import trim_word_pauses

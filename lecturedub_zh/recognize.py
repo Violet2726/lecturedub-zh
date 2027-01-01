@@ -77,6 +77,15 @@ def _words(segments, a, b, *, origin=None):
     return result
 
 
+def _quiet_frames(rms, level):
+    import numpy as np
+
+    # Ignore isolated clicks, but not a run of active speech frames.
+    quiet = rms < max(0.00025, min(0.007, level * 0.055))
+    quiet = np.convolve(quiet.astype("int32"), np.ones(7, dtype="int32"), "same") >= 6
+    return np.flatnonzero(np.diff(np.r_[0, quiet, 0])).reshape(-1, 2)
+
+
 def trim_word_pauses(audio, words):
     """Recover a long silence attributed to a word before sentence grouping."""
     import numpy as np
@@ -95,17 +104,44 @@ def trim_word_pauses(audio, words):
         )
         if level < 0.001:
             continue
-        quiet = rms < max(0.00025, min(0.007, level * 0.055))
-        # Ignore very short clicks during a demonstration pause.
-        quiet = np.convolve(quiet.astype("int32"), np.ones(7, dtype="int32"), "same") >= 6
-        spans = np.flatnonzero(np.diff(np.r_[0, quiet, 0])).reshape(-1, 2)
         onset = word["start"]
-        for left, right in spans:
+        for left, right in _quiet_frames(rms, level):
             if left <= 3 and right - left >= 50 and len(rms) - right >= 7:
                 word["start"] = min(word["end"] - 1, word["start"] + int(right) * 10 - 50)
             elif left >= 10 and right - left >= 40:
                 word["end"] = min(word["end"], onset + int(left) * 10 + 40)
                 break
+
+
+def _recover_pauses(audio, words):
+    """Find a pause swallowed by the next word on an otherwise continuous clock."""
+    import numpy as np
+
+    step = RATE // 100
+    for left, right in zip(words, words[1:]):
+        origin = right["start"]
+        if right["end"] - origin < 320 or not 0 <= origin - left["end"] <= 100:
+            continue
+        start = max(0, origin - 500)
+        clip = samples(audio, start * 16, (min(right["end"], origin + 1350) + 500) * 16)
+        rms = np.sqrt(np.mean(clip[: len(clip) // step * step].reshape(-1, step) ** 2, axis=1))
+        if len(rms) < 32 or (level := np.percentile(rms, 95)) < 0.001:
+            continue
+        for i, j in _quiet_frames(rms, level):
+            a, b = start + int(i) * 10, start + int(j) * 10
+            if not (24 <= j - i and origin - 80 <= a <= origin + 350):
+                continue
+            if a < left["start"] + 50 or not origin < b <= right["end"] - 70:
+                continue
+            # Require 30 ms of activity on both sides, close to the gap.
+            # A click or a breath well before the next word is insufficient.
+            before = rms[max(0, i - 30) : i]
+            after = rms[j : min(j + 30, (right["end"] - start) // 10)]
+            if any(np.count_nonzero(side > level * 0.1) < 3 for side in (before, after)):
+                continue
+            left["end"], right["start"] = a + 40, b - 40
+            right["inferred_pause"] = True
+            break
 
 
 def _windows(audio):
@@ -437,6 +473,7 @@ def _recognize(job, key, stats=None):
                 decode_seconds += time.monotonic() - start
             split = bounds[1] // 16 if bounds else None
             gaps.append(dict(interval_ms=region, split_ms=split, added=added))
+        _recover_pauses(audio, words)
     if stats is not None:
         stats.update(
             batch_size=width,
@@ -613,7 +650,7 @@ def asr(job: Job):
         return _import(job, tag, old, supplied)
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
     raw = digest(VERSION, speech_id)
-    key = digest(raw, "speech-coverage-v5")
+    key = digest(raw, "speech-coverage-v6")
     stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
