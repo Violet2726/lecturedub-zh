@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 
-from .common import Job, DubError, checked_audio, digest, progress, read, samples, write
+from .common import Job, DubError, activity, checked_audio, digest, progress, read, samples, write
 from . import speech_backend as speech
 from .subtitles import Cue, accept_track, join_phrases, read_srt, sentences, srt
 
@@ -56,6 +56,7 @@ def _decode(model, pcm, a, b):
 def _words(segments, a, b, *, origin=None):
     lower, upper = round(a * 1000 / RATE), round(b * 1000 / RATE)
     offset = lower if origin is None else round(origin * 1000 / RATE)
+    through = lower
     result = []
     for segment in segments:
         if segment.text.strip() and not segment.words:
@@ -74,6 +75,11 @@ def _words(segments, a, b, *, origin=None):
                 result[-1]["end"] = max(result[-1]["end"], end)
             else:
                 result.append(dict(text=text, start=start, end=end))
+        # A single CPU window can span several minutes of speech. Signal
+        # progress as Whisper yields it, without publishing a partial window.
+        if result and result[-1]["end"] > through:
+            through = result[-1]["end"]
+            activity()
     return result
 
 

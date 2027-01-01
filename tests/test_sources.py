@@ -233,6 +233,22 @@ and y &gt; 0.
 
 
 class AcousticWindows(unittest.TestCase):
+    def test_activity_only_when_decoded_speech_advances_within_the_window(self):
+        from types import SimpleNamespace as Obj
+        from lecturedub_zh.recognize import RATE, _words
+
+        def segments():
+            for end, calls in [(1, 1), (1, 1), (4, 2), (7, 3), (8, 3)]:
+                yield Obj(text="a", words=[Obj(word=" a", start=end - 1, end=end)])
+                # The last two ends both clamp to the 15 s window boundary.
+                self.assertEqual(activity.call_count, calls)
+            yield Obj(text="", words=[])
+
+        with patch("lecturedub_zh.recognize.activity") as activity:
+            words = _words(segments(), 10 * RATE, 15 * RATE)
+            self.assertEqual(activity.call_count, 3)
+        self.assertEqual([w["end"] for w in words], [11000, 11000, 14000, 15000, 15000])
+
     def test_cover_every_sample_and_respect_long_and_short_inputs(self):
         import numpy as np
         from lecturedub_zh.recognize import _windows, RATE
