@@ -41,11 +41,11 @@ from lecturedub_zh.captions import compose, prepare_files, ass
 
 
 def official_cues(example):
-    from scripts.sample import DOWNLOADS, CUTS, SRT_SUM, MIT
+    from scripts.sample import DOWNLOADS, CUTS, SRT_SUM, LECTURES
 
     _, start, length = next(s for s in CUTS if s[0] == example)
-    lecture = MIT.get(example)
-    path = DOWNLOADS / (f"{example}.vtt" if lecture else "cs50.srt")
+    lecture = LECTURES.get(example)
+    path = lecture.captions(example) if lecture else DOWNLOADS / "cs50.srt"
     if not path.is_file() or sha(path) != (lecture.checksum if lecture else SRT_SUM):
         raise DubError("参考字幕版本与测试基准不符。")
     texts = []
@@ -62,7 +62,8 @@ def official_cues(example):
                 if not row.strip():
                     break
                 body.append(row.strip())
-            text = re.sub(r"\[[^]]*\]|^[A-Z ]+:\s*", "", " ".join(body))
+            line = " ".join(body).removeprefix(">>").lstrip()
+            text = re.sub(r"\[[^]]*\]|^[A-Z ]+:\s*", "", line).strip()
             if text:
                 texts.append((max(0, round(a - start * 1000)), text))
     return texts
@@ -78,10 +79,10 @@ def _tokens(text):
 
 def example_info(job, example):
     """Catch mismatched cuts before comparing to a perfectly valid, unrelated transcript."""
-    from scripts.sample import CUTS, MIT, SRT_SUM
+    from scripts.sample import CUTS, LECTURES, SRT_SUM
 
     _, start, length = next(cut for cut in CUTS if cut[0] == example)
-    lecture = MIT.get(example)
+    lecture = LECTURES.get(example)
     title = probe(job.source)["format"].get("tags", {}).get("title", "")
     # The two 600 s CS50P excerpts have distinct reference clocks. Earlier
     # inputs and independent re-encodes may have no title identifying the cut.

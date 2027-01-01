@@ -81,3 +81,32 @@ done
 核对[讲稿](https://ocw.mit.edu/courses/6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/TluTv5V0RmE_captions.webvtt)与板书。已知 B 发生，分子是 A 与 B 的交集概率 2/6，分母是 B 的概率 3/6，比值为 2/3。B 的概率为零时该比值没有定义。实验输入的 AAC 包流 SHA-256 为 `d25eaf2c6e751bccbff17179116f73db72d262d05a04a9202df64a627d83f46b`。
 
 各样本的包流可用 `.tools/bin/ffmpeg -v error -i examples/bayes.mp4 -map 0:a:0 -c copy -f hash -hash sha256 -` 核对，替换文件名即可。
+
+## Harvard CS50 二分查找
+
+Doug Lloyd 在 [CS50 Binary Search](https://cs50.harvard.edu/x/shorts/binary_search/) 中用动画同步演示伪代码、数组和四个状态变量。[原片](https://cdn.cs50.net/2017/fall/shorts/binary_search/binary_search-1080p.mp4)选取 179.700 至 310.700 秒，从有序前提讲到成功查找，保留 2560×1080 超宽画面及约 23.976 fps 的帧率。[官方英文 SRT](https://cdn.cs50.net/2017/fall/shorts/binary_search/lang/en/binary_search.srt) 仅供独立核验。Harvard University，[课程许可](https://cs50.harvard.edu/x/license/)。裁切、重编码、AI 中文配音与双语字幕按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 进行本地非商业实验。无讲者或学校背书，媒体不随源码发布。
+
+```bash
+.venv/bin/python scripts/sample.py --download --only binary --encoder cpu
+./dub examples/binary.mp4 -o jobs/binary --keep-original
+.venv/bin/python scripts/verify.py jobs/binary --example binary
+.venv/bin/python scripts/verify_mix.py jobs/binary
+```
+
+第一遍只听中文，逐轮写下目标值、上下界和中间下标。第二遍对照上方表格及数组高亮。目标值 19，范围从下标 0 到 14，中点 7 的值是 15，故更新左端至 8。中点 11 的值大于目标，更新右端至 10。最后在下标 9 找到 19。检查每一步的比较方向和除法范围，尤其注意底部字幕是否挡住右下角的伪代码。
+
+实验输入含 3141 帧，AAC 包流 SHA-256 为 `dcd45a61996c7baa08f1e010d324b89076366580cfe77234bb587ed4b7930d94`。
+
+## 观看参照
+
+以下链接仅供观看与对照。准备样例的脚本不会下载、配音或分发这些内容。
+
+| 主题 | 片源与复核问题 |
+| --- | --- |
+| 矩阵变换 | 3Blue1Brown [线性变换](https://www.3blue1brown.com/lessons/linear-transformations/)和[矩阵乘法](https://www.3blue1brown.com/lessons/matrix-multiplication/)。先旋转还是先错切？右边的矩阵对应哪一步？ |
+| 条件概率 | [StatQuest 条件概率](https://youtu.be/_IgyaD7vOOA)与 3Blue1Brown [贝叶斯定理](https://www.3blue1brown.com/lessons/bayes-theorem/)。已知条件变了，画面中作为分母的区域怎样变化？ |
+| 卷积与代码 | 3Blue1Brown [卷积](https://www.3blue1brown.com/lessons/convolutions/)与 [MIT 18.S191 图像处理与动态规划](https://computationalthinking.mit.edu/Fall20/lecture3/)。能否跟上数组位置、滤波器和代码的变化？ |
+| 注意力 | 3Blue1Brown [注意力机制](https://www.3blue1brown.com/lessons/attention/)与 [StatQuest 的讲解](https://youtu.be/PSs6nxngL6k)。谁发出查询、谁提供键和值？箭头和公式的读法是否对应？ |
+| 离散傅里叶变换 | [MIT 18.S191](https://computationalthinking.mit.edu/Fall20/lecture26/) 与 [The Coding Train 的绘图实现](https://thecodingtrain.com/challenges/130-drawing-with-fourier-transform-and-epicycles)。从数学符号切换到程序时，变量名、复数和图像能否一一对应？ |
+
+3Blue1Brown [作者说明](https://www.3blue1brown.com/about/)列有短片引用条件、翻译合作与授权方式，另有[中文团队](https://space.bilibili.com/88461692/)。引用片段、改编完整视频和使用讲者声音应分别核实许可。动画源码、成片与音轨可能适用不同条款。

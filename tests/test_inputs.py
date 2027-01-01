@@ -11,6 +11,26 @@ from lecturedub_zh.inputs import import_pair, track_files, track_input
 
 
 class ReferenceInputs(unittest.TestCase):
+    def test_short_lecture_srt_uses_its_own_clock_and_speaker_markup(self):
+        from scripts import sample, verify
+
+        captions = (
+            b"1\r\n00:02:58,000 --> 00:02:59,000\r\nOutside\r\n\r\n"
+            b"2\r\n00:03:00,000 --> 00:03:03,000\r\n>> SPEAKER: Shift x >> 1.\r\n\r\n"
+            b"3\r\n00:03:03,500 --> 00:03:05,000\r\n>> Then compare.\r\n"
+        )
+        lecture = sample.LECTURES["binary"]._replace(checksum=sha256(captions).hexdigest())
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(sample, "DOWNLOADS", Path(directory)),
+            patch.dict(sample.LECTURES, binary=lecture),
+        ):
+            (Path(directory) / "binary.srt").write_bytes(captions)
+            self.assertEqual(
+                verify.official_cues("binary"), [(300, "Shift x >> 1."), (3800, "Then compare.")]
+            )
+            self.assertEqual(sample.LECTURES["bayes"].captions("bayes").suffix, ".vtt")
+
     def test_verified_sparse_sample_and_reference_use_the_same_time_origin(self):
         from scripts import sample, verify
 
@@ -21,7 +41,7 @@ class ReferenceInputs(unittest.TestCase):
             b"00:02:28.125 --> 00:02:31.000 align:middle line:90%\nSecond\n\n"
             b"00:03:33.000 --> 00:03:34.000\nAfter\n"
         )
-        lecture = sample.MIT["linear"]._replace(
+        lecture = sample.LECTURES["linear"]._replace(
             total=len(data),
             regions=tuple((a, b, sha256(data[a:b]).hexdigest()) for a, b in [(0, 5), (16, 21)]),
             checksum=sha256(captions).hexdigest(),
@@ -34,7 +54,7 @@ class ReferenceInputs(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(sample, "DOWNLOADS", Path(directory)),
-            patch.dict(sample.MIT, linear=lecture),
+            patch.dict(sample.LECTURES, linear=lecture),
             patch.object(sample, "segment", side_effect=segment) as read,
         ):
             vtt = Path(directory) / "linear.vtt"

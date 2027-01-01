@@ -36,6 +36,7 @@ CUTS = [
     ("linear", 145.110, 67.830),
     ("scope", 1150.330, 147.160),
     ("bayes", 912.400, 140.000),
+    ("binary", 179.700, 131.000),
 ]
 # Speech-only cuts need the MP4 boxes and the corresponding media bytes.
 # Include the preceding keyframe; don't force a short test to fetch the entire section.
@@ -62,16 +63,23 @@ class Lecture(NamedTuple):
     video: str
     total: int
     regions: tuple[tuple[int, int, str], ...]
-    course: str
+    publisher: str
     page: str
     speaker: str
     transcript: str
     checksum: str
     frames: int
 
+    def captions(self, name):
+        return DOWNLOADS / (name + (".srt" if self.transcript.endswith(".srt") else ".vtt"))
+
 
 OCW = "https://ocw.mit.edu/courses/"
-MIT = {
+LINEAR = OCW + "18-06-linear-algebra-spring-2010/"
+SCOPE = OCW + "6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/"
+BAYES = OCW + "6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/"
+BINARY = "https://cdn.cs50.net/2017/fall/shorts/binary_search/"
+LECTURES = {
     "linear": Lecture(
         "https://archive.org/download/MIT18.06S05_MP4/01.mp4",
         92409278,
@@ -84,10 +92,10 @@ MIT = {
             ),
             (5113405, 7927429, "7278bb6ad559f259905d1ed82745aada23abcb97d2a4df14cfdf191531bb3f35"),
         ),
-        "18-06-linear-algebra-spring-2010/",
-        "lecture-1-the-geometry-of-linear-equations/",
+        "MIT OpenCourseWare",
+        LINEAR + "resources/lecture-1-the-geometry-of-linear-equations/",
         "Gilbert Strang, 18.06 Lecture 1",
-        "d292ec07b3ed5124ae1409dc520e61fe_J7DzL2_Na80.vtt",
+        LINEAR + "d292ec07b3ed5124ae1409dc520e61fe_J7DzL2_Na80.vtt",
         "9fa6200af463b9e099735faf930e08ff55d4f9e13e09e107be19fe870d6e3d93",
         2033,
     ),
@@ -102,10 +110,10 @@ MIT = {
                 "6fb6e05815277ba277b847669c4558df8d8908747f940e62f522b95753eebfc7",
             ),
         ),
-        "6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/",
-        "lecture-4-decomposition-abstraction-and-functions/",
+        "MIT OpenCourseWare",
+        SCOPE + "resources/lecture-4-decomposition-abstraction-and-functions/",
         "Ana Bell, 6.0001 Lecture 4",
-        "89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt",
+        SCOPE + "89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt",
         "28abb23043ebb5aaf7a69d0aeff05d24a7604a91cdb60dbf30ccbc679300e85d",
         4411,
     ),
@@ -120,12 +128,30 @@ MIT = {
                 "c8ec19a7922bdf50c78964adef35efcba8fb26a1a15796e389b1f1ba46c3bf46",
             ),
         ),
-        "6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/",
-        "lecture-2-video/",
+        "MIT OpenCourseWare",
+        BAYES + "resources/lecture-2-video/",
         "John Tsitsiklis, 6.041SC Lecture 2",
-        "TluTv5V0RmE_captions.webvtt",
+        BAYES + "TluTv5V0RmE_captions.webvtt",
         "866801c0e16b470b7e013f64e3a24a382c366b40d62f799d330d76e521af3f10",
         4196,
+    ),
+    "binary": Lecture(
+        BINARY + "binary_search-1080p.mp4",
+        728928632,
+        (
+            (0, 399295, "36f0d440c07ae3a52ab98e65c656836915f9a14a92aa31f193c8855925eed4da"),
+            (
+                231473756,
+                416261851,
+                "98e04a08bca58bc5f5c22815752a0d84b5891b9eee6bddbc32aa56851be5ecf5",
+            ),
+        ),
+        "Harvard University",
+        "https://cs50.harvard.edu/x/shorts/binary_search/",
+        "Doug Lloyd, CS50 Binary Search",
+        BINARY + "lang/en/binary_search.srt",
+        "21e36f12e32fe6bd847a99877d8172b07df7fddbebc6b5c8a484d8a7bb97f611",
+        3141,
     ),
 }
 
@@ -208,7 +234,7 @@ def _media_hash(start, end, path=None):
     return checksum.hexdigest()
 
 
-def _ocw_download(name, lecture):
+def _download_lecture(name, lecture):
     path = DOWNLOADS / f"{name}-raw.mp4"
     for a, b, checksum in lecture.regions:
         if path.is_file() and _media_hash(a, b, path) == checksum:
@@ -217,12 +243,12 @@ def _ocw_download(name, lecture):
             part = Path(directory) / "bytes"
             segment(a, b, part, lecture)
             if sha(part) != checksum:
-                raise RuntimeError("MIT 视频区间校验失败。")
+                raise RuntimeError("课程视频区间校验失败。")
             with path.open("r+b" if path.exists() else "w+b") as out:
                 out.truncate(lecture.total)
                 out.seek(a)
                 out.write(part.read_bytes())
-    captions = DOWNLOADS / f"{name}.vtt"
+    captions = lecture.captions(name)
     if not captions.exists() or sha(captions) != lecture.checksum:
         with atomic(captions) as tmp:
             subprocess.run(
@@ -238,17 +264,17 @@ def _ocw_download(name, lecture):
                     "1000000",
                     "--max-time",
                     "90",
-                    OCW + lecture.course + lecture.transcript,
+                    lecture.transcript,
                     "-o",
                     str(tmp),
                 ],
                 check=True,
             )
             if sha(tmp) != lecture.checksum:
-                raise RuntimeError("MIT 官方字幕校验失败。")
+                raise RuntimeError("课程官方字幕校验失败。")
 
 
-def _ocw_clip(name, lecture, start, duration, destination):
+def _packet_clip(name, lecture, start, duration, destination):
     """Select exactly the verified packet span, starting at a video keyframe.
 
     Do not decode the sparse holes or let the full lecture's other video,
@@ -262,7 +288,7 @@ def _ocw_clip(name, lecture, start, duration, destination):
         or path.stat().st_size != lecture.total
         or any(_media_hash(a, b, path) != checksum for a, b, checksum in lecture.regions)
     ):
-        raise RuntimeError(f"MIT 素材缺失或损坏，请使用 --download --only {name}。")
+        raise RuntimeError(f"课程素材缺失或损坏，请使用 --download --only {name}。")
     lo, hi, _ = lecture.regions[-1]
     with (
         av.open(str(path), options={"analyzeduration": "0", "probesize": "32"}) as src,
@@ -283,19 +309,19 @@ def _ocw_clip(name, lecture, start, duration, destination):
                 and index == video.index
                 and not packet.is_keyframe
             ):
-                raise RuntimeError("MIT 视频包不在已验证的关键帧区间。")
+                raise RuntimeError("课程视频包不在已验证的关键帧区间。")
             seen.add(index)
             packet.stream = streams[index]
             out.mux(packet)
         if seen != streams.keys():
-            raise RuntimeError("缺少 MIT 音视频轨。")
+            raise RuntimeError("缺少 课程音视频轨。")
     return start - float(probe(destination)["format"]["start_time"])
 
 
 def download(only=None):
     DOWNLOADS.mkdir(exist_ok=True, parents=True)
-    if only in MIT:
-        return _ocw_download(only, MIT[only])
+    if only in LECTURES:
+        return _download_lecture(only, LECTURES[only])
     start, end, expected_media = SPEECH.get(only, (4 * M, END, None))
     head = (
         ("cs50-box.bin", 0, 48, BOX_SUM)
@@ -366,20 +392,16 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
         with ExitStack() as stack:
             tmp = stack.enter_context(atomic(dest))
             source, seek, credit, title = RAW, start, CREDIT, "CS50P"
-            lecture = MIT.get(name)
+            lecture = LECTURES.get(name)
             if lecture:
                 directory = stack.enter_context(tempfile.TemporaryDirectory(dir=dest.parent))
                 source = Path(directory) / "clip.mp4"
-                seek = _ocw_clip(name, lecture, start, duration, source)
+                seek = _packet_clip(name, lecture, start, duration, source)
                 title = lecture.speaker
                 credit = (
-                    f"{title}, MIT OpenCourseWare. Excerpt {start:.3f}-{start + duration:.3f} s, "
+                    f"{title}, {lecture.publisher}. Excerpt {start:.3f}-{start + duration:.3f} s, "
                     "re-encoded for noncommercial evaluation. CC BY-NC-SA 4.0 "
-                    "https://creativecommons.org/licenses/by-nc-sa/4.0/ "
-                    + OCW
-                    + lecture.course
-                    + "resources/"
-                    + lecture.page
+                    "https://creativecommons.org/licenses/by-nc-sa/4.0/ " + lecture.page
                 )
 
             def encode(gpu):
