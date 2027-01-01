@@ -97,6 +97,23 @@ Doug Lloyd 在 [CS50 Binary Search](https://cs50.harvard.edu/x/shorts/binary_sea
 
 实验输入含 3141 帧，AAC 包流 SHA-256 为 `dcd45a61996c7baa08f1e010d324b89076366580cfe77234bb587ed4b7930d94`。
 
+## Harvard CS50 AI 图像卷积
+
+Brian Yu 在 [CS50 AI 第 5 讲](https://cs50.harvard.edu/ai/weeks/5/)中逐格移动卷积核，高亮当前像素块，再把结果填入特征图。截取[原片](https://cdn.cs50.net/ai/2020/spring/lectures/5/lecture5-720p.mp4) 3546.375 至 3689.750 秒，保留 1280×720、24 fps 及原声，第一句和最后一句在停顿处裁切。[官方英文字幕](https://cdn.cs50.net/ai/2020/spring/lectures/5/lang/en/lecture5.srt)只供验收。遵守 Harvard University [课程许可](https://cs50.harvard.edu/ai/license/)，本地非商业剪辑、转码和 AI 配音按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。中文声音由 AI 生成，不代表讲者或学校。
+
+```bash
+.venv/bin/python scripts/sample.py --download --only convolution --encoder cpu
+./dub examples/convolution.mp4 -o jobs/convolution --keep-original
+.venv/bin/python scripts/verify.py jobs/convolution --example convolution --speaker
+.venv/bin/python scripts/verify_mix.py jobs/convolution --device cpu
+```
+
+* 只听配音，区分 4×4 图像、实际使用的 3×3 核和举例用的 5×5 核。逐项相乘后求和，第一次取左上角九个像素，下一次向右滑动一个像素。讲者还提到允许更大的步长。
+* 配合画面复查两次乘加。第一处从 `10 × 0 + 20 × (−1) + 30 × 0` 开始。第二处从 `20 × 0 + 30 × (−1) + 40 × 0` 开始，稍后提到 `30 × 5`。注意负号、乘数和高亮窗口是否同步。省略的算项不应凭空补读。
+* 核中心是 5，上下左右为 −1，四角为 0。由此可独立算出特征图上排是 10、20，下排是 40、50。讲者只明确说出前三个值，第四个出现在画面中。检查字幕有无挡住结果。
+
+实验输入含 3441 帧，AAC 包流 SHA-256 为 `09c9003bf838d249b6fe1d86712204aec4da1b6a405e53674e2a0b8f26a162bb`。
+
 ## 观看参照
 
 以下链接仅供观看与对照。准备样例的脚本不会下载、配音或分发这些内容。

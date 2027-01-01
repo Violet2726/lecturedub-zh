@@ -37,6 +37,7 @@ CUTS = [
     ("scope", 1150.330, 147.160),
     ("bayes", 912.400, 140.000),
     ("binary", 179.700, 131.000),
+    ("convolution", 3546.375, 143.375),
 ]
 # Speech-only cuts need the MP4 boxes and the corresponding media bytes.
 # Include the preceding keyframe; don't force a short test to fetch the entire section.
@@ -79,6 +80,7 @@ LINEAR = OCW + "18-06-linear-algebra-spring-2010/"
 SCOPE = OCW + "6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/"
 BAYES = OCW + "6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/"
 BINARY = "https://cdn.cs50.net/2017/fall/shorts/binary_search/"
+CNN = "https://cdn.cs50.net/ai/2020/spring/lectures/5/"
 LECTURES = {
     "linear": Lecture(
         "https://archive.org/download/MIT18.06S05_MP4/01.mp4",
@@ -152,6 +154,24 @@ LECTURES = {
         BINARY + "lang/en/binary_search.srt",
         "21e36f12e32fe6bd847a99877d8172b07df7fddbebc6b5c8a484d8a7bb97f611",
         3141,
+    ),
+    "convolution": Lecture(
+        CNN + "lecture5-720p.mp4",
+        1621932820,
+        (
+            (0, 4195715, "ee801fefa16747dbeb26b001dc71b1911d6e9cae713731f801832bae06d90421"),
+            (
+                935187589,
+                968450817,
+                "fa93c33561197ca9e780029178808f7d3791baf942923a0e2a24370667a4f2c1",
+            ),
+        ),
+        "Harvard University",
+        "https://cs50.harvard.edu/ai/weeks/5/",
+        "Brian Yu, CS50 AI Neural Networks",
+        CNN + "lang/en/lecture5.srt",
+        "ebfe80b415ba72290cb945dbb98f0e75feba2d05ef272b74875dc34093d9a9eb",
+        3441,
     ),
 }
 
