@@ -502,6 +502,7 @@ def math_key(text):
     """Compare rendered operator/operand sequences rather than character prefixes."""
     text = _tight(text).replace("的二次方", "的平方").replace("的三次方", "的立方")
     text = text.replace("减去", "减").replace("加上", "加").replace("圆周率", "派")
+    text = re.sub(rf"(?<=[{_CN}\d])乘(?=[{_CN}\d])", "乘以", text)
     text = _ROOT.sub(r"根号\1", text)
     return re.sub("的(?=平方|立方)", "", text)
 
@@ -843,6 +844,15 @@ def audit(source, target):
             rf"(?<![{_CN}点\d])" + re.escape(reading) + rf"(?![{_CN}点\d])", target_math
         ):
             continue
+        if (dims := re.fullmatch(r"(\d+)×(\d+)", value)) and re.search(
+            r"\b(?:matrix|matrices|array|grid|table)\b", en, re.I
+        ):
+            rows, columns = map(_value, dims.groups())
+            if re.search(
+                rf"(?<![第{_CN}点]){rows}行[、，,和]?{columns}列",
+                target_math.replace("两", "二"),
+            ):
+                continue
         if re.search(r"\b(?:P|Pr)\(.*\|", value):
             add("conditional", "条件概率方向需核对", span.text, zh[:80])
         elif re.search(r"\b[fgh]\(", value):

@@ -20,6 +20,78 @@ from lecturedub_zh.synthesize import spoken
 
 
 class LocalTranslation(unittest.TestCase):
+    def test_grid_dimensions_keep_order_and_distinguish_sizes_from_arithmetic(self):
+        for source, expected in (
+            ("We begin with a four-by-three image.", "We begin with a 4×3 image."),
+            ("The kernel is 2 by 4.", "The kernel is 2×4."),
+            ("Use a 28-by-28 pixel grid.", "Use a 28×28 pixel grid."),
+            ("The next two by three section.", "The next 2×3 section."),
+            ("A one-by-one filter.", "A 1×1 filter."),
+            ("The resolution is 1280 by 720.", "The resolution is 1280×720."),
+        ):
+            self.assertEqual(_source_text(source), expected)
+        for source in (
+            "Divide 120 by 4 rows.",
+            "Multiply 20 by 8.",
+            "They move one by one.",
+            "Increase 3 by 4.",
+            "Read a three-by-three-dimensional label.",
+            "Inspect a twenty-three by five matrix.",
+            "The step size is 3.5 by 4.",
+            "The input shape is 3 by 8 by 8.",
+            "The size is 7 by 1/2.",
+            "The grid is two by four hundred.",
+            "The array is two by three point five.",
+        ):
+            self.assertEqual(_source_text(source), source)
+        en = "Consider a two by five matrix."
+        for zh in ("看一个 2×5 矩阵。", "看这个两行五列的矩阵。", "考虑一个二乘五矩阵。"):
+            self.assertEqual(warnings(en, zh), [])
+        for zh in ("看一个 5×2 矩阵。", "它是五行两列。", "矩阵的第二行五列。"):
+            self.assertIn("运算顺序需核对", warnings(en, zh))
+        self.assertEqual(spoken("一个 2×5 矩阵。"), "一个二乘五矩阵。")
+        self.assertEqual(spoken("分辨率为 1280×720。"), "分辨率为一千二百八十乘七百二十。")
+        self.assertEqual(spoken("2×5 = 10。"), "二乘以五等于十。")
+
+    def test_reconstruct_only_a_whole_spoken_product_or_sum(self):
+        source = "7 times zero plus 13 times negative 1 plus 5 times two,"
+        formula = "7 × 0 + 13 × (−1) + 5 × 2"
+        line = _infer(None, source, {}, None, 6)
+        self.assertEqual(line.text, formula + "，")
+        self.assertEqual(line.notes, [])
+        self.assertEqual(spoken(line.text), "七乘以零加十三乘以负一加五乘以二。")
+        lead = "For this patch, I'll say "
+        self.assertEqual(_source_text(lead + source), lead + formula + ",")
+        self.assertIn("运算顺序需核对", warnings(lead + source, "比如 7×0 + 13 + 5×2。"))
+        self.assertEqual(_source_text("and so on, plus 30 times 5."), "and so on, plus 30 × 5.")
+        for text in (
+            "It is at least 3 times 4 percent.",
+            "Now compute 3 times 4 over x.",
+            "It was, say, three times more than two.",
+        ):
+            self.assertEqual(_source_text(text), text)
+        same = "Use x + 1 in this position."
+        self.assertIn("未见中文", warnings(same, same))
+
+    def test_specialized_terms_follow_the_lecture_domain(self):
+        def terms(text):
+            return suggest_terms([Cue(0, 1000, text)])
+
+        algebra = terms("Compare linear equations, coefficients and the matrix form.")
+        self.assertEqual(algebra["column picture"], "列视角")
+        self.assertEqual(algebra["row picture"], "行视角")
+        self.assertNotIn("column picture", terms("Edit the column picture for this article."))
+        active = terms("In image convolution we apply a kernel to neighboring pixels.")
+        self.assertEqual(active["kernel"], "卷积核")
+        self.assertEqual(active["feature map"], "特征图")
+        self.assertEqual(active["stride length"], "步幅")
+        for src in (
+            "The operating system kernel loads an image and handles pixels.",
+            "This matrix has a nontrivial kernel.",
+            "A kernel function for convolution of signals.",
+        ):
+            self.assertNotIn("kernel", terms(src))
+
     def test_exponent_values_survive_translation(self):
         text = "It will be two to the power four hundred."
         self.assertEqual(_source_text(text), "It will be 2^400.")

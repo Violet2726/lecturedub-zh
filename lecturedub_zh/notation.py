@@ -665,6 +665,14 @@ def technical_spans(text):
             kind = "formula"
         elif kind not in ("quantity", "scientific", "symbol", "ambiguous"):
             kind = "formula"
+        if re.fullmatch(r"\d+\s*×\s*\d+", value) and (
+            re.match(
+                r"\s*(?:的\s*)?(?:矩阵|卷积核|图像|网格|像素|区域|窗口|数组|滤波器|方程组|张量)",
+                text[end:],
+            )
+            or re.search(r"(?:大小|尺寸|分辨率|形状|矩阵|卷积核)\s*(?:为|是)?\s*$", text[:start])
+        ):
+            reading = reading.replace("乘以", "乘")
         spans.append(Span(start, end, kind, value, reading))
         i = parser.pos
     return tuple(spans)
@@ -1018,6 +1026,13 @@ _INFIX = {
 _SAID = re.compile(r"\s+(" + "|".join(_INFIX) + r")\s+", re.I)
 _SCALAR = r"(?:[0-9]+(?:\.[0-9]+)?|" + "|".join(CARDINAL) + r")"
 _COEFFICIENT = re.compile(rf"({_SCALAR})(?:\s+([a-zα-ω](?:_[a-z0-9]+|\^[0-9]+)?))?", re.I)
+_SIZE = r"(?:[1-9]\d{0,5}|" + "|".join(CARDINAL[1:]) + r")"
+_SHAPE = re.compile(rf"(?<![\w./-])({_SIZE})([ -])by\2({_SIZE})(?![\w-]|\.\d)", re.I)
+_GRID = (
+    r"(?:matrix|matrices|images?|kernels?|arrays?|grids?|filters?|tensors?|windows?|regions?|"
+    r"sections?|systems?|equations?|patch(?:es)?|blocks?|pixels?|inputs?|outputs?|"
+    r"problems?|examples?|cases?|(?:max |average )?pools?)"
+)
 
 
 def _coefficient(term):
@@ -1026,6 +1041,36 @@ def _coefficient(term):
         return term
     value = m[1].lower()
     return _NUMBER.get(value, value) + (m[2] or "")
+
+
+def _dimensions(m):
+    """A size, not a calculation such as 'divide 12 by 3' or the idiom 'one by one'."""
+    before, after = m.string[: m.start()], m.string[m.end() :]
+    # A noun or a clause boundary must close the second dimension. The
+    # first digits of a fraction, longer spoken number or 3-D shape cannot.
+    noun = re.match(rf" (?:{_GRID}|part of an? image)\b", after, re.I)
+    if not noun and not re.match(r"\s*(?:$|[,;:!?.)])", after):
+        return m[0]
+    shape = re.search(
+        rf"\b(?:{_GRID} (?:is|are|of)|(?:size|shape|resolution|dimensions?)(?: is| are| of)?) $",
+        before,
+        re.I,
+    )
+    adjective = noun and (
+        not before
+        or m[2] == "-"
+        or re.search(
+            r"\b(?:the|that|this|first|next|last|every|each|an?|in|same|its|of|from|to|another) $",
+            before,
+            re.I,
+        )
+    )
+    if not (shape or adjective):
+        return m[0]
+    left, right = _coefficient(m[1]), _coefficient(m[3])
+    if left == right == "1" and m[2] == " " and not shape:
+        return m[0]
+    return left + "×" + right
 
 
 def signed_sequence(text):
@@ -1070,6 +1115,11 @@ def arithmetic(text):
 
 _SIGN = re.compile(r"^(?:minus|negative) ", re.I)
 _ENTRY = re.compile(rf"(?:minus |negative )?{_SCALAR}", re.I)
+_NUMERIC_TAIL = re.compile(
+    rf"(?:^|\b(?:say|calculate|compute|evaluate|write) |[,;:] (?:plus )?)"
+    rf"(?P<expr>{_ENTRY.pattern}(?:{_SAID.pattern}{_ENTRY.pattern})+)[,.?!;:]*\s*$",
+    re.I,
+)
 _ITEM = rf"(?:an? )?{_ENTRY.pattern}"
 _LIST = re.compile(
     rf"(?<![\w./-]){_ITEM}(?:(?:,\s+(?:and\s+)?|\s+and\s+){_ITEM}){{1,15}}"
@@ -1143,6 +1193,13 @@ def spoken_equations(text):
         # Keep the original punctuation, especially before a continuation.
         return _ENTRY.sub(lambda m: render(m[0]), match[0])
 
+    text = _SHAPE.sub(_dimensions, text)
+    # Leave the lecturer's lead-in, continuation and punctuation intact.
+    # Parse all factors together, including the sign of each multiplier.
+    if tail := _NUMERIC_TAIL.search(text):
+        expr = arithmetic(tail["expr"])
+        if expr and "=" not in expr:
+            return text[: tail.start("expr")] + expr + text[tail.end("expr") :]
     text = _LIST.sub(signed_list, text)
     text = _SIGNED_VALUE.sub(lambda m: m[1] + " " + render(m[2]), text)
     # Unpunctuated components are common in dictated linear algebra. Require

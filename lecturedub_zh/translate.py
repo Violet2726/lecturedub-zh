@@ -34,7 +34,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v23"
+VERSION = "hy-mt3-03e24699-q8-utterance-v24"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -216,6 +216,24 @@ def suggest_terms(cues):
     )
     if sum(bool(re.search(t, body, re.I)) for t in math_terms) >= 3:
         hints.update(read(Path(__file__).with_name("math.json")))
+    # Signal convolution and the null space of a matrix share vocabulary
+    # with image processing. Require evidence of an image grid.
+    if all(
+        re.search(r"\b" + pattern + r"\b", body, re.I)
+        for pattern in ("convolution(?:s|al)?", "pixels?", "(?:images?|filters?)")
+    ):
+        hints.update(
+            {
+                "kernel": "卷积核",
+                "kernels": "卷积核",
+                "feature map": "特征图",
+                "feature maps": "特征图",
+                "stride length": "步幅",
+                "filter matrix": "滤波矩阵",
+                "filters": "滤波器",
+                "max pool": "最大池化",
+            }
+        )
     return hints
 
 
@@ -358,12 +376,11 @@ def warnings(en, zh, *, evidence=None):
         size = units(spoken(zh))
     if not size:
         issues.append("空译")
-    normalized = _source_text(en).strip().rstrip(".")
+    normalized = _source_text(en).strip().rstrip(".,")
     expected = arithmetic(normalized) or normalized
-    literal = expected == zh.rstrip("。.").replace(" 等于 ", " = ") and any(
-        t.kind in ("formula", "scientific", "path", "code")
-        or (t.kind == "quantity" and t.text == expected)
-        for t in technical_spans(zh)
+    literal = expected == zh.rstrip("。.,，").replace(" 等于 ", " = ") and any(
+        t.kind in ("formula", "scientific", "path", "code", "quantity") and t.text == expected
+        for t in technical_spans(expected)
     )
     if not literal and not HAN.search(zh) and n >= 3:
         literal = comparison_only(normalized) and comparison_only(zh.strip("。. "))
@@ -526,9 +543,11 @@ def _display(text):
 
 
 def _literal(src, terms):
-    text = _source_text(src).strip().rstrip(".")
+    raw = _source_text(src).strip()
+    text = raw.rstrip(".,")
+    end = "，" if raw.endswith(",") else "。"
     if equation := arithmetic(text):
-        return equation.replace(" = ", " 等于 ") + "。"
+        return equation.replace(" = ", " 等于 ") + end
     if value := _dictation(src, terms):
         return value
     spans = technical_spans(text)
@@ -537,7 +556,7 @@ def _literal(src, terms):
         and spans[0].kind in ("formula", "scientific", "code", "path", "quantity")
         and spans[0].text == text
     ):
-        return text + "。"
+        return text + end
     return None
 
 
