@@ -72,7 +72,23 @@ def _draft(job, *, origin=None):
 
 
 def _source_timing(job, report):
-    checks = read(job.run / "asr.json", {}).get("timing")
+    source = read(job.run / "asr.json", {})
+    checks = source.get("timing")
+    if report["lines"] and (gaps := source.get("speech_gaps")):
+        # A gap can fall entirely between two captions. Send the reviewer
+        # to the preceding cue so the original words are audible in context.
+        lines = report["lines"]
+        first = 0
+        for gap in gaps:
+            start, stop = gap["interval_ms"]
+            while first + 1 < len(lines) and lines[first + 1]["start"] <= start:
+                first += 1
+            status = f"自动补回 {gap['added']} 词" if gap["added"] else "疑似漏词"
+            message = f"英文识别{status}，请核对 {start / 1000:.2f}–{stop / 1000:.2f} 秒原声"
+            if message not in lines[first]["notes"]:
+                lines[first]["notes"].append(message)
+        report["speech_gaps"] = gaps
+        report["review"] = [r["index"] for r in lines if r["notes"]]
     if not checks:
         return
     from .subtitles import Cue, overlaps

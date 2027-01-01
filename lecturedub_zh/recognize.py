@@ -136,18 +136,22 @@ def _width():
         gpu.close()
 
 
-def _uncertain(segment, data):
-    """The batched decoder omits Whisper's fallback and no-speech checks."""
-    import numpy as np
-
+def _unreliable(segment):
     if not segment or not segment.words or not segment.text.strip():
         return True
-    if (
+    return (
         not segment.avg_logprob >= -1
         or not segment.no_speech_prob <= 0.6
         or not segment.compression_ratio <= 2.4
         or len(segment.tokens) >= 440
-    ):
+    )
+
+
+def _uncertain(segment, data):
+    """The batched decoder omits Whisper's fallback and no-speech checks."""
+    import numpy as np
+
+    if _unreliable(segment):
         return True
     # A fluent but prematurely terminated transcript may score highly. Find
     # sustained voiced energy left uncovered on either side of the words.
@@ -192,7 +196,7 @@ def _owned_words(words, data, origin, lo, hi):
         yield word
 
 
-def _batch(model, audio, intervals, pcm):
+def _unprompted(model, intervals, pcm):
     from faster_whisper import BatchedInferencePipeline
 
     origin = intervals[0][0]
@@ -215,6 +219,12 @@ def _batch(model, audio, intervals, pcm):
     by_seek = {}
     for segment in segments:
         by_seek.setdefault(segment.seek, []).append(segment)
+    return by_seek
+
+
+def _batch(model, audio, intervals, pcm):
+    origin = intervals[0][0]
+    by_seek = _unprompted(model, intervals, pcm)
     words, rescanned = [], []
     for a, b in intervals:
         seek = int((a - origin) / RATE * 100)
@@ -236,6 +246,109 @@ def _batch(model, audio, intervals, pcm):
     return words, rescanned
 
 
+def _gaps(audio, words):
+    """Look for substantial speech inside an apparent pause, after trimming.
+
+    A deletion can leave seconds of active speech aligned to one short word.
+    A relative floor measured *outside* the hole rejects keyboard noise during
+    a quiet demonstration. Use at most two small, disjoint decoding windows.
+    """
+    import numpy as np
+
+    # Work backwards so inserting words never shifts an earlier boundary.
+    for i in range(len(words) - 2, -1, -1):
+        left, right = words[i : i + 2]
+        a, b = left["end"] // 10, right["start"] // 10
+        if not 100 <= b - a <= 1200:
+            continue
+        offset = max(0, a - 800)
+        stop = min(len(audio) // 160, b + 800)
+        x = samples(audio, offset * 160, stop * 160)
+        power = np.mean(x.reshape(-1, 160) ** 2, axis=1)
+        a, b = a - offset, b - offset
+        around = np.r_[power[:a], power[b:]]
+        if not len(around):
+            continue
+        floor = max(1e-6, float(np.percentile(around, 90)) * 0.15**2)
+        active = power > floor
+        if active[a + 10 : b - 10].sum() < 75:
+            continue
+
+        def cut(start, end):
+            energy = np.convolve(power[start:end], np.ones(20) / 20, mode="valid")
+            return start + 10 + int(np.argmin(energy))
+
+        middle = cut(a + 10, b - 10)
+        if i < 2 or i + 3 >= len(words) or active[middle - 10 : middle + 10].sum() >= 10:
+            # No safe split or no context to check it against. Report only.
+            yield i, [], active, offset
+        else:
+            start = 0 if a <= 620 else cut(0, a - 600)
+            end = len(power) if b + 620 >= len(power) else cut(b + 600, len(power))
+            bounds = [(offset + pos) * 160 for pos in (start, middle, end)]
+            yield i, bounds, active, offset
+
+
+def _insert_words(words, i, candidate, active, offset):
+    """Require two unique timed anchors and retain every existing spoken token."""
+
+    def key(word):
+        # Case at a sentence start and terminal punctuation can change.
+        # A sign, decimal point, apostrophe or token such as C++ cannot.
+        text = word["text"].rstrip(".,;:!?").replace("’", "'")
+        return text.lower() if len(text) > 1 and text.istitle() else text
+
+    def locate(idx):
+        matches = [
+            n
+            for n in range(len(candidate) - 1)
+            if all(
+                key(u) and key(u) == key(v) and abs(u["end"] - v["end"]) <= 360
+                for u, v in zip(words[idx : idx + 2], candidate[n : n + 2], strict=True)
+            )
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    # The two words touching the gap may themselves have been misaligned.
+    lo, hi = locate(i - 2), locate(i + 2)
+    if lo is None or hi is None or hi <= lo + 4:
+        return 0
+    block = candidate[lo + 2 : hi]
+    a, b = words[i - 1]["end"], words[i + 2]["start"]
+    if block[0]["start"] < a or block[-1]["end"] > b:
+        return 0
+    old = words[i : i + 2]
+    tokens = iter(map(key, block))
+    if not all(key(w) in tokens for w in old):
+        return 0
+    if a // 10 < offset or b // 10 > offset + len(active):
+        return 0
+    covered = active.copy()
+    end = a
+    for w in block:
+        u, v = w["start"] // 10 - offset, w["end"] // 10 - offset
+        if w["start"] < end or not (0 <= u < v <= len(covered)) or active[u:v].sum() < 3:
+            return 0
+        covered[u:v] = False
+        end = w["end"]
+    if covered[a // 10 - offset : b // 10 - offset].sum() >= 25:
+        return 0
+    words[i : i + 2] = block
+    return len(block) - 2
+
+
+def _recover_gap(model, audio, words, i, bounds, active, offset):
+    """Decode each side separately, without the possibly faulty prior text."""
+    candidate = []
+    for a, b in zip(bounds, bounds[1:]):
+        parts = _unprompted(model, [(a, b)], samples(audio, a, b)).get(0, [])
+        if len(parts) != 1 or _unreliable(parts[0]):
+            return 0
+        candidate.extend(_words(parts, a, b))
+    trim_word_pauses(audio, candidate)
+    return _insert_words(words, i, candidate, active, offset)
+
+
 def _recognize(job, key, stats=None):
     import soundfile as sf
     import numpy as np
@@ -244,6 +357,16 @@ def _recognize(job, key, stats=None):
     words, model, count = [], None, 0
     load_seconds = decode_seconds = 0.0
     rescanned = []
+    gaps = []
+
+    def decoder():
+        nonlocal model, load_seconds
+        if model is None:
+            start = time.monotonic()
+            model = speech.model()
+            load_seconds = time.monotonic() - start
+        return model
+
     with sf.SoundFile(job.asr_wav) as audio:
         if audio.samplerate != RATE or audio.channels != 1:
             raise DubError("识别音轨格式应为单声道 16 kHz。")
@@ -264,15 +387,12 @@ def _recognize(job, key, stats=None):
                 part = samples(audio, a, b)
                 chunk, review = [], []
                 if max(np.max(part, initial=0), -np.min(part, initial=0)) > 0.0004:
-                    if model is None:
-                        start = time.monotonic()
-                        model = speech.model()
-                        load_seconds = time.monotonic() - start
+                    engine = decoder()
                     start = time.monotonic()
                     if width == 1:
-                        chunk = _decode(model, part, a, b)
+                        chunk = _decode(engine, part, a, b)
                     else:
-                        chunk, review = _batch(model, audio, group, part)
+                        chunk, review = _batch(engine, audio, group, part)
                     decode_seconds += time.monotonic() - start
                 del part
                 write(tag, dict(digest=digest(cut, chunk, review), words=chunk, rescanned=review))
@@ -281,11 +401,22 @@ def _recognize(job, key, stats=None):
             rescanned.extend(review)
             progress("识别窗", min(idx + width, len(intervals)), len(intervals))
         trim_word_pauses(audio, words)
+        for i, bounds, active, offset in _gaps(audio, words):
+            region = [words[i]["end"], words[i + 1]["start"]]
+            added = 0
+            if bounds:
+                engine = decoder()
+                start = time.monotonic()
+                added = _recover_gap(engine, audio, words, i, bounds, active, offset)
+                decode_seconds += time.monotonic() - start
+            split = bounds[1] // 16 if bounds else None
+            gaps.append(dict(interval_ms=region, split_ms=split, added=added))
     if stats is not None:
         stats.update(
             batch_size=width,
             windows=len(intervals),
             rescanned_ms=rescanned,
+            speech_gaps=list(reversed(gaps)),
             load_seconds=round(load_seconds, 3),
             decode_seconds=round(decode_seconds, 3),
         )
@@ -456,13 +587,22 @@ def asr(job: Job):
         return _import(job, tag, old, supplied)
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
     raw = digest(VERSION, speech_id)
-    key = digest(raw, "pause-aware-segmentation-v3")
+    key = digest(raw, "speech-coverage-v4")
     stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
-        return dict(summary=f"已复用英文字幕 {len(cues)} 条", cached=True, total=len(cues))
+        gaps = old.get("speech_gaps", [])
+        if gaps and digest([c.json() for c in cues], gaps) != old.get("coverage"):
+            gaps = []
+        return dict(
+            summary=f"已复用英文字幕 {len(cues)} 条",
+            cached=True,
+            total=len(cues),
+            speech_gaps=gaps,
+        )
     if old.get("key") == key and old.get("words"):
         words, count = old["words"], 0
+        stats["speech_gaps"] = old.get("speech_gaps", [])
     else:
         checked_audio(job.asr_wav, speech_id)
         words, count = _recognize(job, raw, stats)
@@ -471,24 +611,32 @@ def asr(job: Job):
     existing = job.en.exists()
     original = old.get("original") if existing else None
     cues = sentences(words, job.duration)
+    baseline = [c.json() for c in cues]
+    gaps = stats.get("speech_gaps", [])
     write(
         tag,
         {
             "key": key,
             "words": words,
-            "backend": speech.device() if count else old.get("backend"),
-            "original": original or [c.json() for c in cues],
+            "speech_gaps": gaps,
+            "coverage": digest(baseline, gaps) if gaps else None,
+            "backend": speech.device() if count or gaps else old.get("backend"),
+            "original": original or baseline,
         },
     )
     if not existing:
         job.save_user_file(job.en, srt(cues))
     else:
-        cues = read_srt(job.en, job.duration)
+        retained = read_srt(job.en, job.duration)
+        if cues != retained:
+            # Do not claim an insertion in a protected working transcript.
+            stats["speech_gaps"] = []
+        cues = retained
     return dict(
         summary=f"{len(words)} 词，{len(cues)} 条字幕，新识别 {count} 块",
         words=len(words),
         total=len(cues),
         generated=count,
         **stats,
-        cached=count == 0,
+        cached=count == 0 and not stats.get("decode_seconds"),
     )

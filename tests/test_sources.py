@@ -298,6 +298,86 @@ class AcousticWindows(unittest.TestCase):
         self.assertTrue(pipeline.transcribe.call_args.kwargs["without_timestamps"])
 
 
+class SpeechCoverage(unittest.TestCase):
+    @staticmethod
+    def utterance():
+        return [
+            dict(text=text, start=t * 200, end=(t + 1) * 200)
+            for t, text in enumerate("Now we take the derivative and then divide by two.".split())
+        ]
+
+    def test_internal_voice_requires_sustained_energy(self):
+        import numpy as np
+        from lecturedub_zh.recognize import _gaps
+
+        words = self.utterance()
+        del words[3:8]
+        signal = np.full(32000, 0.2, dtype="float32")
+        signal[9600:25600] = 0.01
+        signal[12000:12200] = 0.6
+        self.assertFalse(list(_gaps(signal, words)))
+        signal[9600:25600] = 0.1
+        self.assertEqual([(i, bounds) for i, bounds, *_ in _gaps(signal, words)], [(2, [])])
+
+    def test_repair_preserves_words_and_requires_time_anchors_and_speech(self):
+        import numpy as np
+        from lecturedub_zh.recognize import _insert_words
+
+        complete = self.utterance()
+        partial = complete[:3] + complete[7:]
+        active = np.ones(200, dtype=bool)
+        restored = partial.copy()
+        self.assertEqual(_insert_words(restored, 2, complete, active, 0), 4)
+        self.assertEqual(restored, complete)
+        for bad in (
+            complete[:2] + complete[3:],  # loses an existing word
+            complete[1:],  # no complete left anchor
+            complete + complete[-2:],  # ambiguous right anchor
+            complete[:5] + complete[4:],  # overlapping timing
+            [dict(w, end=w["end"] + 390) for w in complete],
+            [dict(w, text="different") for w in complete],
+        ):
+            self.assertFalse(_insert_words(partial, 2, bad, active, 0))
+        for original, replacement in (("−5", "5"), ("2.4", "24"), ("C++", "C")):
+            baseline = [*partial[:2], dict(partial[2], text=original), *partial[3:]]
+            alternative = [*complete[:2], dict(complete[2], text=replacement), *complete[3:]]
+            self.assertFalse(_insert_words(baseline, 2, alternative, active, 0))
+        active[80:100] = False
+        self.assertFalse(_insert_words(partial, 2, complete, active, 0))
+        self.assertEqual(partial, complete[:3] + complete[7:])
+
+    def test_gap_review_survives_cache_hit_and_never_moves_to_an_edit(self):
+        from lecturedub_zh.review import _source_timing
+
+        gaps = [dict(interval_ms=[600, 1400], split_ms=1000, added=4)]
+
+        def decode(job, raw, stats):
+            stats["speech_gaps"] = gaps
+            return self.utterance(), 1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="src", output=tmp, run=tmp, media=dict(duration=2200)))
+            job.asr_wav.write_bytes(b"source")
+            write(job.cache / "separate.json", dict(speech16=record(job.asr_wav)))
+            with patch("lecturedub_zh.recognize._recognize", side_effect=decode):
+                asr(job)
+            stat = asr(job)
+            self.assertEqual(stat["speech_gaps"], gaps)
+            write(job.run / "asr.json", stat)
+            report = dict(
+                lines=[
+                    dict(index=1, start=0, notes=[]),
+                    dict(index=2, start=1500, notes=[]),
+                ]
+            )
+            _source_timing(job, report)
+            self.assertEqual(report["review"], [1])
+            self.assertIn("补回 4 词", report["lines"][0]["notes"][0])
+            job.en.write_text(srt([Cue(0, 2200, "Manual correction.")]))
+            self.assertFalse(asr(job)["speech_gaps"])
+            self.assertIn("Manual", job.en.read_text())
+
+
 class SubtitleTiming(unittest.TestCase):
     def test_unique_verbatim_match_required(self):
         from lecturedub_zh.recognize import _matched_times
