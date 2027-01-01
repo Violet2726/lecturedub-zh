@@ -388,6 +388,34 @@ class Media(unittest.TestCase):
             self.assertEqual(len(result), 16 * 16 * len(ids))
             self.assertEqual(result, expected)
 
+    def test_speaker_windows_retain_original_cue_ids_and_unrounded_statistics(self):
+        from scripts.verify import _speaker_report
+
+        rows = [
+            dict(index=3, start=7600, end=9600, fitted_ms=2070),
+            dict(index=6, start=19500, end=22000, fitted_ms=2450),
+        ]
+        scores = [(0.74996, 0.6, 0.4), (0.82006, 0.58, 0.3)]
+        data = _speaker_report(rows, scores)
+        self.assertEqual(data["segments"], 2)
+        self.assertEqual(data["original_to_reference"]["p50"], 0.785)
+        self.assertEqual(data["dubbed_to_reference"]["p50"], 0.59)
+        self.assertEqual([r["index"] for r in data["lines"]], [3, 6])
+        self.assertEqual(
+            data["lines"][1],
+            dict(
+                index=6,
+                start_ms=19500,
+                original_ms=2500,
+                fitted_ms=2450,
+                original_to_reference=0.8201,
+                dubbed_to_reference=0.58,
+                paired=0.3,
+            ),
+        )
+        with self.assertRaises(ValueError):
+            _speaker_report(rows, scores[:1])
+
     def test_audio_windows_overlap_skip_and_run_past_the_final_frame(self):
         from lecturedub_zh.common import DubError
         from scripts.verify import audio_windows

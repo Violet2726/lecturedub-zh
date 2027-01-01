@@ -232,7 +232,7 @@ node tests/test_export.cjs
 * `verify_mix.py` 回听最终 AAC 音轨，记录为 `mix-check.json`。请结合原声、画面和中文实听判断读法、遗漏与同步。
 * `verify_translation.py` 用固定英中对照句检验候选排序，列出评分未能区分的反例。加 `--generate` 后仅向引擎提供独立英文原句，以估算时长生成译文和朗读稿。两者均需另用连续课程检验上下文效果。
 
-可选的声纹评估需在联网准备阶段先执行 `.venv/bin/python scripts/assets.py --groups evaluation`，然后为 `verify.py` 增加 `--speaker`。声纹余弦只能用于比较，不能换算成真人相似百分比。
+可选的声纹评估需在联网准备阶段先执行 `.venv/bin/python scripts/assets.py --groups evaluation`，然后为 `verify.py` 增加 `--speaker`。当原声和对齐后的配音都至少有两秒时，`verification.json` 的 `voice_similarity.lines` 会按原句号列出起点、两段时长和三组余弦相似度，可据此定位到成片复听。结果包含背景音、变速和编码的影响，不能换算成真人相似百分比。
 
 贡献前请运行测试，功能修改补充回归用例。普通问题请提供版本、发行版、GPU 型号、触发步骤与脱敏错误。涉及隐私的问题请通过维护者的非公开渠道联系。不要在公开问题、源码或测试中提交个人视频、录音、声纹、真实字幕、账号信息或整份任务目录。
 

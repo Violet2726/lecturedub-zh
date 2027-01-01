@@ -725,7 +725,10 @@ def speaker_similarity(job):
         stream.accept_waveform(16000, x)
         stream.input_finished()
         e = np.array(model.compute(stream))
-        return e / np.linalg.norm(e)
+        norm = np.linalg.norm(e)
+        if not 0 < norm < math.inf:
+            raise DubError("声纹提取失败，请检查参考音和待检音轨。")
+        return e / norm
 
     reference = embed(
         np.frombuffer(
@@ -756,8 +759,12 @@ def speaker_similarity(job):
     for en, zh in zip(english, mandarin, strict=True):
         original, dub = embed(en), embed(zh)
         samples.append((float(original @ reference), float(dub @ reference), float(original @ dub)))
+    return _speaker_report(rows, samples)
+
+
+def _speaker_report(rows, samples):
     if not samples:
-        raise DubError("没有超过两秒的有效片段。")
+        raise DubError("没有至少两秒的有效片段。")
     x, y, z = zip(*samples)
     return dict(
         model="3D-Speaker CAM++ zh_en",
@@ -765,6 +772,18 @@ def speaker_similarity(job):
         original_to_reference=describe(x, 4),
         dubbed_to_reference=describe(y, 4),
         paired=describe(z, 4),
+        lines=[
+            dict(
+                index=row["index"],
+                start_ms=row["start"],
+                original_ms=row["end"] - row["start"],
+                fitted_ms=row["fitted_ms"],
+                original_to_reference=round(original, 4),
+                dubbed_to_reference=round(dub, 4),
+                paired=round(pair, 4),
+            )
+            for row, (original, dub, pair) in zip(rows, samples, strict=True)
+        ],
     )
 
 
