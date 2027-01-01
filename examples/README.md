@@ -109,4 +109,10 @@ Doug Lloyd 在 [CS50 Binary Search](https://cs50.harvard.edu/x/shorts/binary_sea
 | 注意力 | 3Blue1Brown [注意力机制](https://www.3blue1brown.com/lessons/attention/)与 [StatQuest 的讲解](https://youtu.be/PSs6nxngL6k)。谁发出查询、谁提供键和值？箭头和公式的读法是否对应？ |
 | 离散傅里叶变换 | [MIT 18.S191](https://computationalthinking.mit.edu/Fall20/lecture26/) 与 [The Coding Train 的绘图实现](https://thecodingtrain.com/challenges/130-drawing-with-fourier-transform-and-epicycles)。从数学符号切换到程序时，变量名、复数和图像能否一一对应？ |
 
+[Grant Sanderson 的推荐](https://www.3blue1brown.com/blog/recommendations/)还包括下列不同讲者。可从中选取难度和呈现方式不同的观看参照。
+
+* [Welch Labs 的虚数系列](https://www.youtube.com/watch?v=T647CGsuOVU&list=PLiaHhY2iBX9g6KIvZ_703G3KJXapKkNaF)适合跟踪复数运算与几何图像的对应，尤其留意负号、平方和平方根。
+* [Mathologer 讲 π 的超越性](https://youtu.be/WyoH_vgiqXM)适合检验证明中引入的假设、反证步骤和结论，区分无理数与超越数。
+* [Looking Glass Universe 讲自旋](https://youtu.be/cd2Ua9dKEl8)适合检查物理术语、类比的适用范围和画面指代。
+
 3Blue1Brown [作者说明](https://www.3blue1brown.com/about/)列有短片引用条件、翻译合作与授权方式，另有[中文团队](https://space.bilibili.com/88461692/)。引用片段、改编完整视频和使用讲者声音应分别核实许可。动画源码、成片与音轨可能适用不同条款。
