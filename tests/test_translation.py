@@ -430,6 +430,30 @@ class SemanticReuse(unittest.TestCase):
         result = translate(self.job)
         return result["generated"], read_srt(self.job.zh, self.job.duration)
 
+    def test_numbered_turns_keep_the_dialogue_as_context_without_speaking_the_label(self):
+        from lecturedub_zh.subtitles import srt
+        from lecturedub_zh.translate import translation_notes
+
+        cues = [
+            Cue(0, 2150, "SPEAKER 1: And the result"),
+            Cue(2150, 5100, "SPEAKER 2: We get 8."),
+        ]
+        self.assertEqual(self.run_track(cues)[0], 2)
+        self.assertEqual(
+            [c.args[1] for c in self.single.call_args_list], ["And the result", "We get 8."]
+        )
+        self.assertEqual(
+            [q.text for q in self.single.call_args.kwargs["context"]], ["And the result"]
+        )
+        self.assertEqual(self.job.en.read_text(), srt(cues))
+        self.assertEqual(self.run_track(cues)[0], 0)
+        for text in ("得到八。", "得到九。"):
+            self.assertEqual(
+                translation_notes(cues[1].text, text, {}),
+                translation_notes("We get 8.", text, {}),
+            )
+        self.assertTrue(translation_notes(cues[1].text, "得到九。", {})[0])
+
     def test_spoken_literal_is_only_restored_in_the_automatic_translation_request(self):
         from lecturedub_zh.subtitles import srt
 

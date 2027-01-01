@@ -154,6 +154,62 @@ and y &gt; 0.
         bye = Cue(16900, 17300, "Bye!")
         self.assertEqual(join_phrases([*cues, bye])[-1], bye)
 
+    def test_speaker_marks_separate_answers_even_beside_a_timing_diagnostic(self):
+        from lecturedub_zh.subtitles import dialogue, turns
+
+        lines = [
+            "JANE SMITH: Could you",
+            "give an example?",
+            "STUDENT: Why?",
+            "JANE SMITH: Consider",
+            "the left edge.",
+        ]
+        cues = [Cue(i * 900, (i + 1) * 900, text) for i, text in enumerate(lines)]
+        grouped = join_phrases(cues, isolated=[2])
+        self.assertEqual([c.start for c in grouped], [0, 1800, 2700])
+        self.assertEqual(" ".join(c.text for c in grouped), " ".join(lines))
+        question = Cue(0, 2700, "AUDIENCE: What should I do?")
+        self.assertEqual(turns([question, cues[3]]), {0: "AUDIENCE: ", 1: "JANE SMITH: "})
+        steps = [question, Cue(2700, 4300, "STEP 1: Load the table."), question]
+        self.assertNotIn(1, turns(steps * 2))
+        self.assertEqual(
+            [c.text for c in dialogue(grouped, turns(grouped))],
+            ["Could you give an example?", "Why?", "Consider the left edge."],
+        )
+        technical = ["API: a common interface", "API: a second interface", ">> 2", "a >> b"]
+        self.assertEqual(turns([Cue(0, 1000, t) for t in technical]), {})
+        self.assertFalse(turns([Cue(0, 1000, ">> Result")]))
+        marked = [Cue(0, 700, ">> Is it linear?"), Cue(700, 2000, ">> No.")]
+        self.assertEqual(join_phrases(marked), marked)
+        self.assertEqual(
+            [c.text for c in dialogue(marked, turns(marked))], ["Is it linear?", "No."]
+        )
+
+    def test_auto_regroup_of_same_sidecar_preserves_a_working_edit_and_detects_new_conflicts(self):
+        source = [Cue(0, 1400, "A question?"), Cue(1400, 3000, "STUDENT: Why?")]
+        edited = [Cue(0, 3000, "A question? Why now?")]
+        rows = [c.json() for c in source]
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(
+                dict(input="in", run=tmp, output=tmp, media=dict(duration=3000), english=rows)
+            )
+            job.en.write_text(srt(edited))
+            old = [Cue(0, 3000, "A question? STUDENT: Why?").json()]
+            write(job.asr, dict(submitted=rows, paired=False, imported=old, original=old))
+            with (
+                patch("lecturedub_zh.recognize.checked_audio"),
+                patch("lecturedub_zh.recognize._check_track", return_value=(rows, [])) as check,
+            ):
+                asr(job)
+                self.assertTrue(asr(job)["cached"])
+                check.assert_called_once()
+                job.cfg["english"] = [Cue(0, 3000, "Replaced track.").json()]
+                check.return_value = job.cfg["english"], []
+                with self.assertRaisesRegex(DubError, "同时被修改"):
+                    asr(job)
+            self.assertEqual(read_srt(job.en, 3000), edited)
+            self.assertEqual(read(job.asr)["original"], old)
+
     def test_group_only_unpaired_english_and_preserve_original_clocks(self):
         import numpy as np
         import soundfile as sf

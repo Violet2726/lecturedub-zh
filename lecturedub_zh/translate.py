@@ -32,7 +32,17 @@ from .notation import (
     arithmetic,
 )
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
-from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
+from .subtitles import (
+    Cue,
+    compact,
+    dialogue,
+    has_text,
+    overlaps,
+    read_srt,
+    srt,
+    turns,
+    without_role,
+)
 
 VERSION = "hy-mt3-03e24699-q8-utterance-v30"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
@@ -822,9 +832,11 @@ def _ends_sentence(cues, i):
 def _sentence_groups(cues):
     """Translate incomplete clauses together, stopping before a long gap."""
     group = []
+    labels = turns(cues)
     for i, cue in enumerate(cues):
         if group and (
-            cue.start - cues[i - 1].end > 1350
+            i in labels
+            or cue.start - cues[i - 1].end > 1350
             or len(group) >= 5
             or sum(len(cues[j].text) for j in group) + len(cue.text) > 610
         ):
@@ -1071,11 +1083,12 @@ def _load(
     load_seconds = 0.0
     start = time.monotonic()
     rows = []
+    speech = dialogue(cues, turns(cues))
     for group in _sentence_groups(cues):
-        members = [_python_cue(cues[j], glossary, suggestions) for j in group]
+        members = [_python_cue(speech[j], glossary, suggestions) for j in group]
         # A bounded request can end mid-sentence. Carry its tail forward
         # as background without translating it again or adding target tags.
-        context = _context(cues, group[0])
+        context = _context(speech, group[0])
         if len(group) > 1 and context and _ends_sentence(cues, group[0] - 1):
             context = []
         terms = [terms_for(_source_text(c.text), glossary) for c in members]
@@ -1237,7 +1250,8 @@ def read_origin(job, expected=None):
 def translation_notes(source, text, glossary, checks=None):
     if not source:
         return ["未对应英文"], []
-    evidence = audit(_source_text(source), text)
+    body = without_role(source)
+    evidence = audit(_source_text(body), text)
     if checks and (role := checks.get(digest(source, text))):
         evidence = [
             *evidence,
@@ -1249,8 +1263,8 @@ def translation_notes(source, text, glossary, checks=None):
                 observed=text,
             ),
         ]
-    notes = warnings(source, text, evidence=evidence)
-    notes.extend(terminology_notes(source, text, glossary))
+    notes = warnings(body, text, evidence=evidence)
+    notes.extend(terminology_notes(body, text, glossary))
     return notes, evidence
 
 
@@ -1298,6 +1312,8 @@ def translate(job: Job):
     reference = read(job.run / "reference.json", {}).get("reference") or {}
     pace = _reference_pace(reference)
     key = digest(VERSION, device, sources, glossary, user, pace, CONTEXT_PROMPT)
+    if labels := turns(en):
+        key = digest(key, labels)
     if target and old.get("key") == key:
         return dict(
             summary=f"复用可编辑中文字幕 {len(target)} 条",

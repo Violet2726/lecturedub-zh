@@ -20,7 +20,7 @@ from .common import (
     valid,
     write,
 )
-from .subtitles import Cue
+from .subtitles import Cue, dialogue, turns
 
 
 RATE = 16000
@@ -88,10 +88,11 @@ def _representative(vectors):
     return int(np.flatnonzero(distances <= typical)[0])
 
 
-def _pick(job, cues, speech16):
+def _pick(job, cues, speech16, labels):
     import numpy as np
     import soundfile as sf
 
+    cues = dialogue(cues, labels)
     candidates = []
     with sf.SoundFile(job.voice) as audio:
         rate = audio.samplerate
@@ -99,7 +100,7 @@ def _pick(job, cues, speech16):
             for j in range(i, min(i + 4, len(cues))):
                 last = cues[j]
                 length = last.end - c.start
-                if j > i and (last.start - cues[j - 1].end > 550 or length > 9000):
+                if j > i and (j in labels or last.start - cues[j - 1].end > 550 or length > 9000):
                     break
                 if length < 2900 or length > 9000:
                     continue
@@ -206,7 +207,11 @@ def reference(job: Job):
         stems = read(job.cache / "separate.json", {})
         voice, speech16 = stems.get("voice"), stems.get("speech16")
         original = read(job.asr)["original"]
+        cues = [Cue(**x) for x in original]
+        labels = turns(cues)
         key = digest("select-vocal-campplus-53cab20b-v3", voice, speech16, original)
+        if labels:
+            key = digest(key, labels)
     if old.get("key") == key and valid(job.reference, old.get("file")):
         return dict(summary="已复用参考音频", cached=True, reference=old)
     import soundfile as sf
@@ -219,8 +224,7 @@ def reference(job: Job):
         window = proposal.get("window")
         reused = isinstance(window, dict) and proposal.get("digest") == digest(key, window)
         if not reused:
-            cues = [Cue(**x) for x in original]
-            start, end, text, review = _pick(job, cues, speech16)
+            start, end, text, review = _pick(job, cues, speech16, labels)
             window = dict(start=start, end=end, text=text, external=False, **review)
     if job.cfg.get("stop_after") == "translate":
         # A silent source with supplied captions can still be translated.

@@ -7,7 +7,7 @@ import time
 
 from .common import Job, DubError, activity, checked_audio, digest, progress, read, samples, write
 from . import speech_backend as speech
-from .subtitles import Cue, accept_track, join_phrases, read_srt, sentences, srt
+from .subtitles import Cue, accept_track, dialogue, join_phrases, read_srt, sentences, srt, turns
 
 RATE = 16000
 VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v5"
@@ -622,13 +622,13 @@ def _quiet(audio, cue):
     return True
 
 
-def _matched_times(cues, words, lower, upper):
+def _matched_times(cues, words, lower, upper, *, labels=None):
     """Move only a complete, unique transcript match, never just equal cue counts."""
 
     def tokens(text):
         return re.findall("[a-z0-9]+", text.lower().replace("’", "").replace("'", ""))
 
-    lines = [tokens(c.text) for c in cues]
+    lines = [tokens(c.text) for c in dialogue(cues, turns(cues) if labels is None else labels)]
     wanted = [token for line in lines for token in line]
     if len(wanted) < 4 or not all(lines):
         return None
@@ -661,6 +661,7 @@ def _check_track(job, rows):
     model = None
     evidence = []
     cues = [Cue(**r) for r in rows]
+    labels = turns(cues)
     with sf.SoundFile(job.asr_wav) as audio:
         missing = [i for i, c in enumerate(cues) if _quiet(audio, c)]
         regions = []
@@ -690,6 +691,7 @@ def _check_track(job, rows):
                     heard,
                     cues[left - 1].end if left else 0,
                     cues[right].start if right < len(cues) else job.duration,
+                    labels={i - left: labels[i] for i in range(left, right) if i in labels},
                 )
                 if fixed and not any(_quiet(audio, item) for item in fixed):
                     cues[left:right] = fixed
@@ -707,14 +709,7 @@ def _check_track(job, rows):
                 )
     # Keep each timing diagnostic attached to its exact source caption.
     # A voiced neighbour must not hide a caption placed over silence.
-    joined = []
-    first = 0
-    for record in evidence:
-        i = record["index"] - 1
-        joined.extend(join_phrases(cues[first:i]))
-        joined.append(cues[i])
-        first = i + 1
-    joined.extend(join_phrases(cues[first:]))
+    joined = join_phrases(cues, isolated=(record["index"] - 1 for record in evidence))
     return [c.json() for c in joined], evidence
 
 
@@ -725,6 +720,8 @@ def _import(job, tag, old, supplied):
     paired = bool(old.get("paired") or (job.cfg.get("english") and job.cfg.get("chinese")))
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
     key = digest("caption-spans-v2", speech_id, supplied, paired)
+    if not paired and (labels := turns([Cue(**r) for r in supplied])):
+        key = digest(key, labels)
     baseline, evidence = old.get("imported"), old.get("timing")
     cached = baseline and old.get("clock") == digest(key, baseline, evidence)
     if not cached:
@@ -733,6 +730,16 @@ def _import(job, tag, old, supplied):
         else:
             checked_audio(job.asr_wav, speech_id)
             baseline, evidence = _check_track(job, supplied)
+    if (
+        previous != baseline
+        and old.get("submitted") == supplied
+        and old.get("paired") == paired
+        and job.en.exists()
+        and [c.json() for c in read_srt(job.en, job.duration)] != previous
+    ):
+        # A new grouping of unchanged captions is not an external edit.
+        # Keep the working copy, using the new grouping as the next baseline.
+        previous = baseline
     cues = accept_track(job, job.en, baseline, previous)
     write(
         tag,

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import asdict, dataclass
 from html import unescape
+from itertools import pairwise
 from pathlib import Path
 
 from .common import DubError
@@ -66,6 +68,70 @@ def compact(text: str):
 def has_text(text: str):
     """A caption needs a letter or number, including non-Latin symbols such as π."""
     return any(c.isalnum() for c in text)
+
+
+_SPEAKER = re.compile(
+    r"^(?:(>>)\s+)?([A-Z][A-Z.'-]+(?: [A-Z][A-Z.'-]*){0,3}(?: \d+)?) *: +|^>> +(?=[A-Z][a-z'’])"
+)
+_ROLE = re.compile(
+    r"(?:AUDIENCE|PROFESSOR|INSTRUCTOR|LECTURER|STUDENTS?|(?:GUEST )?SPEAKER|NARRATOR)(?: \d+)?"
+)
+
+
+def turns(cues):
+    """Identify speaker changes without rewriting any editable English cue."""
+    labels = {
+        i: m
+        for i, c in enumerate(cues)
+        if (m := _SPEAKER.match(c.text)) and has_text(c.text[m.end() :])
+    }
+    if not labels:
+        return {}
+    # Capitalization alone isn't enough. Look for alternating turns with
+    # explicit roles or a full name answering a labelled question. Keep
+    # numbered headings and isolated shift operators in technical speech.
+    names = [m[2] for m in labels.values()]
+    counts = Counter(names)
+    roles = {name for name in counts if name and _ROLE.fullmatch(name)}
+    before = {a for a, b in pairwise(names) if b in roles}
+    after = {b for a, b in pairwise(names) if a in roles}
+    trusted = roles.copy()
+    for name in before | after:
+        if not name or name[-1].isdigit():
+            continue
+        if counts[name] >= 2 and (" " in name or name in before & after):
+            trusted.add(name)
+    for (_, a), (i, b) in pairwise(labels.items()):
+        if (
+            a[2] in roles
+            and b[2]
+            and " " in b[2]
+            and not b[2][-1].isdigit()
+            and cues[i - 1].text.endswith("?")
+        ):
+            trusted.add(b[2])
+    if counts[None] >= 2:
+        trusted.add(None)
+    return {
+        i: m[0]
+        for i, m in labels.items()
+        if m[2] in trusted or m[1] and " " in m[2] and not m[2][-1].isdigit()
+    }
+
+
+def without_role(text):
+    """A numbered speaker ID is not a quantity in the lecture."""
+    m = _SPEAKER.match(text)
+    if m and m[2] and _ROLE.fullmatch(m[2]) and has_text(text[m.end() :]):
+        return text[m.end() :]
+    return text
+
+
+def dialogue(cues, labels):
+    return [
+        Cue(c.start, c.end, c.text[len(labels[i]) :]) if i in labels else c
+        for i, c in enumerate(cues)
+    ]
 
 
 def _check_interval(n, start, end, previous_end, duration):
@@ -158,7 +224,7 @@ def sentences(words: list[dict], duration: int) -> list[Cue]:
     return result[::-1]
 
 
-def _partition(cues: list[Cue], *, supplied: bool, inferred=()):
+def _partition(cues: list[Cue], *, supplied: bool, inferred=(), boundaries=()):
     """Pick whole spans of timed words or captions. No timestamps inside a cue are inferred."""
     # Unlike ASR words, caption blocks already span pauses within a phrase.
     # A new block of speech costs as much as joining two full sentences so
@@ -186,6 +252,9 @@ def _partition(cues: list[Cue], *, supplied: bool, inferred=()):
     # boundary. Its benefit never pays more than the cost of one new cue.
     for j in inferred:
         pauses[j - 1] = 0
+    for j in boundaries:
+        if j:
+            pauses[j - 1] = max(max_gap, pauses[j - 1])
     # Preserve scalar tokens and connected bounds in an ASR word stream.
     # A break before "and" is desirable between clauses but not inside an interval.
     numeric_edges = set()
@@ -365,7 +434,7 @@ def import_subtitles(data: str, duration: int) -> list[Cue]:
             raise DubError(f"字幕第 {n} 块含时间分隔符，请检查条目间空行。")
         if not line or line == "--":
             continue
-        if re.fullmatch(r"(?:\[[^\]]+\]|\([^)]*\)|[♪♫\s]+)", line) and re.search(
+        if re.fullmatch(r"(?:>> )?(?:\[[^\]]+\]|\([^)]*\)|[♪♫\s]+)", line) and re.search(
             r"(?i)\b(?:applause|laughter|music|silence|cheering|laughs|sighs)\b|[♪♫]", line
         ):
             continue
@@ -377,11 +446,14 @@ def import_subtitles(data: str, duration: int) -> list[Cue]:
     return cues
 
 
-def join_phrases(cues: list[Cue]) -> list[Cue]:
+def join_phrases(cues: list[Cue], *, isolated=()) -> list[Cue]:
     """Join incomplete caption lines without fabricating word timestamps."""
+    boundaries = set(turns(cues))
+    for i in isolated:
+        boundaries.update((i, i + 1))
     return [
         Cue(part[0].start, part[-1].end, " ".join(c.text for c in part))
-        for part in _partition(cues, supplied=True)
+        for part in _partition(cues, supplied=True, boundaries=boundaries)
     ]
 
 
