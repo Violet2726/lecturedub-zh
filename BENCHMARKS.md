@@ -152,6 +152,14 @@ VoxCPM2 Q8_0，CPU、种子 42、10 步。用 `linear` 的 42.720–50.315 秒�
 
 以 `3902ef8` 为基线，在前述 6,965 段中，32 段的模型输入改变。再取 MIT OpenCourseWare 的 [6.006 第 3、9、10 讲](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/video_galleries/lecture-videos/)、[18.065 第 7、13、32 讲](https://ocw.mit.edu/courses/18-065-matrix-methods-in-data-analysis-signal-processing-and-machine-learning-spring-2018/video_galleries/video-lectures/)及 [RES.6-007 第 4、12 讲](https://ocw.mit.edu/courses/res-6-007-signals-and-systems-spring-2011/video_galleries/video-lectures/)的英文 VTT，拼接后按句末标点和空白切分。按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 做本地研究。4,097 段中只新改写了 `4 + 4`、`2×2 matrix` 各一处。缺少明确对象的 `2 by 2` 等仍留给模型。项目正误对照、额外 32 组和 FLORES-101 开发集的既有结构检查结果不变。
 
+### 字母 x 与尺寸
+
+以 `eeb0f6c` 为基线，取 [OpenCV 4.x](https://github.com/opencv/opencv/tree/4.x/modules) 的 calib3d.hpp、imgproc.hpp、mat.hpp 和 [TorchVision 0.23 的 ResNet 源码](https://github.com/pytorch/vision/blob/v0.23.0/torchvision/models/resnet.py) 中 14 段含整数尺寸、术语提示会改变的短注释。保留句子片段，去重，最长 105 个字符。两组共用同一台本地 Hy-MT3 1.8B Q8_0，单线程、无前文、无额外词表、每词 375 毫秒（至少 2 秒）、每秒 5.7 字，逐条交换两组调用顺序。
+
+旧版 13 条读稿把尺寸中的 `x` 留作字母，另 1 条只保留了模板参数，漏了 `2x3`。新提示下 14 条均写明整数尺寸，朗读稿使用“乘”或“乘以”。两组对最终译文都没有给出警告。其中一条还含小数 `1.5x1.5`，两组均未正确处理。这里核对的是筛选过的技术文本及读稿，没有合成这 14 段，也不能由此估算一般课程的准确率。
+
+另用 10 个物体或单位语境、4 组不相等的整数、6 种乘号和空格写法组成 240 对正反例。轴顺序颠倒时，给出“运算顺序需核对”的从 40 增至 240，给出任意警告的从 92 增至 240。两版均未标记正确的 240 条。用同一份卷积课混音回听转写重新计分，`5×5` 和 `3x3` 不再因书写形式被多计 3 个编辑。音轨没有变化，“核”和“盒”的同音问题也不会被这种比较检出。
+
 ### 讲解中的年份和日期
 
 旧版会把 1755 年读成“一千七百五十五年”。核听 Google [FLEURS 普通话开发集](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/cmn_hans_cn)（CC BY 4.0）编号 1593、1606、1637 的 8 段真人录音，三处年份 1767、1755、1789 都逐位念。它们是三句的不同录音，文本与 FLORES 有重合。按此读法处理年份和共用“年”字的起止区间，“持续了 2000 年”这类时长仍用基数。

@@ -519,6 +519,10 @@ def _without_literals(text, spans, *, quantities=False):
         ):
             pieces.extend((text[start : span.start], " "))
             start = span.end
+        elif span.kind == "formula" and span.translation:
+            # In a confirmed "3 x 4 matrix", x isn't a variable.
+            pieces.extend((text[start : span.start], span.translation))
+            start = span.end
         elif span.kind == "quantity" and (m := _INTERVAL.fullmatch(span.text)):
             # Preserve the second endpoint as a positive quantity after a dash.
             pieces.extend((text[start : span.start], m[1] + "至" + m[3] + m[4]))
@@ -845,7 +849,7 @@ def audit(source, target):
     elif signs := signed_sequence(en):
         add("scope", "口述正负号与加减运算有歧义", signs[0], zh[:80])
     for span in src:
-        value = _tight(span.text)
+        value = _tight(span.translation or span.text)
         if (
             span.kind == "scientific"
             and math_key(span.reading) not in target_readings

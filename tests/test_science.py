@@ -23,6 +23,16 @@ from lecturedub_zh.translate import (
 
 
 class Science(unittest.TestCase):
+    def test_listening_recognizes_grid_sizes_but_still_checks_both_axes(self):
+        script = "这里使用三乘四矩阵。"
+        for transcript in ("这里使用3x4矩阵。", "这里使用3 × 4矩阵。"):
+            score = compare(script, transcript)
+            self.assertEqual(score["transcript"], transcript)
+            self.assertEqual(score["edits"], 0)
+            self.assertFalse(score["suspect"])
+        for wrong in ("4x3", "3x5", "3除4", "3x"):
+            self.assertTrue(compare(script, f"这里使用{wrong}矩阵。")["suspect"])
+
     def test_ranges_share_the_unit_without_becoming_subtraction(self):
         for src, zh, reading in [
             ("2-3 km", "2-3 公里", "二到三千米。"),

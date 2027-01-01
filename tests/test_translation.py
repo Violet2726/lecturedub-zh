@@ -28,6 +28,7 @@ class LocalTranslation(unittest.TestCase):
             ("The next two by three section.", "The next 2×3 section."),
             ("A one-by-one filter.", "A 1×1 filter."),
             ("The resolution is 1280 by 720.", "The resolution is 1280×720."),
+            ("A 36 by 24 mm negative.", "A 36×24 mm negative."),
         ):
             self.assertEqual(_source_text(source), expected)
         for source in (
@@ -42,6 +43,8 @@ class LocalTranslation(unittest.TestCase):
             "The size is 7 by 1/2.",
             "The grid is two by four hundred.",
             "The array is two by three point five.",
+            "Reduce 6 by 3 mm.",
+            "Increase the speed from 40 by 4 km/h.",
         ):
             self.assertEqual(_source_text(source), source)
         en = "Consider a two by five matrix."
@@ -52,6 +55,35 @@ class LocalTranslation(unittest.TestCase):
         self.assertEqual(spoken("一个 2×5 矩阵。"), "一个二乘五矩阵。")
         self.assertEqual(spoken("分辨率为 1280×720。"), "分辨率为一千二百八十乘七百二十。")
         self.assertEqual(spoken("2×5 = 10。"), "二乘以五等于十。")
+
+    def test_ascii_dimensions_keep_axes_attached_to_their_object(self):
+        for source in ("A 3x4 matrix.", "The matrix is 3 X 4.", "Use 3 x4 matrices."):
+            with self.subTest(source=source):
+                self.assertIn("3×4", terms_for(source, {}).values())
+                for zh in ("一个3x4矩阵。", "使用三行四列的矩阵。"):
+                    self.assertFalse(warnings(source, zh))
+                for zh in ("一个4x3矩阵。", "使用四行三列的矩阵。", "这是3加4。"):
+                    self.assertIn("运算顺序需核对", warnings(source, zh))
+        self.assertEqual(spoken("一个3X4卷积层"), "一个三乘四卷积层。")
+        self.assertEqual(spoken("图像的3 x 4区域"), "图像的三乘四区域。")
+        self.assertEqual(spoken("分辨率是 320x240。"), "分辨率是三百二十乘二百四十。")
+        self.assertEqual(spoken("6x4cm 的底片"), spoken("6×4 厘米的底片"))
+        self.assertEqual(spoken("2x3 + 2x4 = 8"), "二乘以 x 三加二乘以 x 四等于八。")
+        for text in (
+            "2x3",
+            "2x3.1 matrix",
+            "2x3x4 tensor",
+            "1.2x3 matrix",
+            "pixels_2x3",
+            "2x3.py",
+            "--size=2x3",
+            "0x23 pixels",
+            "a 2x3 mm/s adjustment",
+            "the size is 2x3 + y",
+            "a 4 x 2 x 3 tensor",
+            "`2x3 matrix`",
+        ):
+            self.assertNotIn("×", "".join(terms_for(text, {}).values()), text)
 
     def test_reconstruct_only_a_whole_spoken_product_or_sum(self):
         source = "7 times zero plus 13 times negative 1 plus 5 times two,"

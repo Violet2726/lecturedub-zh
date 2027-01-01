@@ -672,9 +672,11 @@ def technical_spans(text):
             and token[0].lower() in _MONTHS
             or han_date
             and token[0] in "一二三四五六七八九十"
-        ) and (interval := _calendar(text, start) or _interval(text, start)):
-            spans.append(interval)
-            while i < len(tokens) and tokens[i].start() < interval.end:
+        ) and (
+            span := _calendar(text, start) or _interval(text, start) or _written_size(text, start)
+        ):
+            spans.append(span)
+            while i < len(tokens) and tokens[i].start() < span.end:
                 i += 1
             continue
         if (
@@ -743,14 +745,6 @@ def technical_spans(text):
             kind = "formula"
         elif kind not in ("quantity", "scientific", "symbol", "ambiguous"):
             kind = "formula"
-        if re.fullmatch(r"\d+\s*×\s*\d+", value) and (
-            re.match(
-                r"\s*(?:的\s*)?(?:矩阵|卷积核|图像|网格|像素|区域|窗口|数组|滤波器|方程组|张量)",
-                text[end:],
-            )
-            or re.search(r"(?:大小|尺寸|分辨率|形状|矩阵|卷积核)\s*(?:为|是)?\s*$", text[:start])
-        ):
-            reading = reading.replace("乘以", "乘")
         spans.append(Span(start, end, kind, value, reading))
         i = parser.pos
     return tuple(spans)
@@ -1106,11 +1100,55 @@ _SCALAR = r"(?:[0-9]+(?:\.[0-9]+)?|" + "|".join(CARDINAL) + r")"
 _COEFFICIENT = re.compile(rf"({_SCALAR})(?:\s+([a-zα-ω](?:_[a-z0-9]+|\^[0-9]+)?))?", re.I)
 _SIZE = r"(?:[1-9]\d{0,5}|" + "|".join(CARDINAL[1:]) + r")"
 _SHAPE = re.compile(rf"(?<![\w./-])({_SIZE})([ -])by\2({_SIZE})(?![\w-]|\.\d)", re.I)
-_GRID = (
+_GEOMETRY = (
     r"(?:matrix|matrices|images?|kernels?|arrays?|grids?|filters?|tensors?|windows?|regions?|"
-    r"sections?|systems?|equations?|patch(?:es)?|blocks?|pixels?|inputs?|outputs?|"
-    r"problems?|examples?|cases?|(?:max |average )?pools?)"
+    r"pixels?|convolution(?:s|al)?|(?:max |average )?pool(?:s|ing)?)"
 )
+_GRID = (
+    rf"(?:{_GEOMETRY}|sections?|systems?|equations?|patch(?:es)?|blocks?|inputs?|outputs?|"
+    r"problems?|examples?|cases?)"
+)
+_SIZE_HEAD = re.compile(
+    rf"\b(?:{_GRID} (?:is|are|of)|(?:size|shape|resolution|dimensions?)(?: is| are| of)?)$",
+    re.I,
+)
+_EXTENT = re.compile(
+    r"(?<![a-zA-Z0-9_./α-ω-])([1-9][0-9]{0,5})\s*[xX×]\s*([1-9][0-9]{0,5})"
+    r"(?:\s*([cmk]m|厘米|毫米|千米))?+(?![a-zA-Z0-9_α-ω/-]|\.[A-Za-z0-9])"
+)
+
+
+def _written_size(text, start):
+    """A written '3x4' can also mean 3 times the variable x4."""
+    if not (m := _EXTENT.match(text, start)):
+        return None
+    before, after = text[:start].rstrip(), text[m.end() :].lstrip()
+    # Do not turn part of a larger expression or a third axis into a new fact.
+    if (
+        before[-1:] in _PRIORITY
+        or after[:1] in _PRIORITY
+        or before[-1:].isnumeric()
+        or after[:1].isnumeric()
+        or re.search(r"\d\s*[xX]$", before)
+        or re.match(r"[xX]\s*\d|[%％]", after)
+    ):
+        return None
+    if not (
+        m[3]
+        or re.match(rf"{_GEOMETRY}\b", after, re.I)
+        or re.match(
+            r"(?:的\s*)?(?:矩阵|卷积|图像|网格|像素|区域|窗口|数组|滤波器|方程组|张量|(?:最大|平均)?(?:汇聚|池化))",
+            after,
+        )
+        or re.search(r"(?:大小|尺寸|分辨率|形状|矩阵|卷积核)\s*(?:为|是)?$", before)
+        or _SIZE_HEAD.search(before)
+        and re.match(r"(?:$|[,;:!?.)])", after)
+    ):
+        return None
+    unit = m[3] or ""
+    reading = number(m[1]) + "乘" + number(m[2]) + UNITS.get(unit, unit)
+    written = m[1] + "×" + m[2] + unit
+    return Span(start, m.end(), "formula", m[0], reading, written)
 
 
 def _coefficient(term):
@@ -1126,14 +1164,10 @@ def _dimensions(m):
     before, after = m.string[: m.start()], m.string[m.end() :]
     # A noun or a clause boundary must close the second dimension. The
     # first digits of a fraction, longer spoken number or 3-D shape cannot.
-    noun = re.match(rf" (?:{_GRID}|part of an? image)\b", after, re.I)
+    noun = re.match(rf" (?:{_GRID}|part of an? image)\b| (?-i:[cmk]m)\b(?!\s*[/^²³])", after, re.I)
     if not noun and not re.match(r"\s*(?:$|[,;:!?.)])", after):
         return m[0]
-    shape = re.search(
-        rf"\b(?:{_GRID} (?:is|are|of)|(?:size|shape|resolution|dimensions?)(?: is| are| of)?) $",
-        before,
-        re.I,
-    )
+    shape = before.endswith(" ") and _SIZE_HEAD.search(before.rstrip())
     adjective = noun and (
         not before
         or m[2] == "-"
