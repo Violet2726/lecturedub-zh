@@ -13,6 +13,9 @@ RATE = 16000
 VERSION = "large-v2-17a1b1d4-int8-acoustic-windows-v5"
 # A quarter-second of uncovered voiced 10 ms frames can hide an entire word.
 _MISSED_FRAMES = 25
+# Whisper's timestamp grid and short-word anomaly threshold, in ms.
+_FRAME_MS = 20
+_SHORT_MS = 133
 
 
 def time_ranges(audio, seconds=270):
@@ -337,28 +340,103 @@ def _gaps(audio, words):
             yield i, bounds, active, offset
 
 
+def _word_key(word):
+    # Case at a sentence start and terminal punctuation can change.
+    # A sign, decimal point, apostrophe or token such as C++ cannot.
+    text = word["text"].rstrip(".,;:!?").replace("’", "'")
+    return text.lower() if len(text) > 1 and text.istitle() else text
+
+
+def _anchor(words, idx, candidate):
+    """Locate a unique pair of matching words on the same clock."""
+    if idx < 0 or idx + 2 > len(words):
+        return None
+    matches = [
+        n
+        for n in range(len(candidate) - 1)
+        if all(
+            _word_key(u) and _word_key(u) == _word_key(v) and abs(u["end"] - v["end"]) <= 360
+            for u, v in zip(words[idx : idx + 2], candidate[n : n + 2], strict=True)
+        )
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _collapsed(words):
+    """Consecutive lexical tokens assigned the same zero-length Whisper instant."""
+    j = len(words)
+    while j:
+        i = j - 1
+        t = words[i]["start"]
+        if words[i]["end"] == t + 1:
+            while i and words[i - 1]["start"] == t and words[i - 1]["end"] == t + 1:
+                i -= 1
+            if j - i >= 2:
+                yield i, j
+        # A cut may also remove the short onset just before this run.
+        j = min(i, len(words))
+
+
+def _repair_run(words, i, j, candidate, duration):
+    """Accept only independently aligned original words. Never splice in a completion."""
+    t = words[i]["start"]
+    edge = j == len(words) and duration - t <= _FRAME_MS
+    # At a hard cut the first guessed token can own a few frames before the
+    # rest pile up at the last frame. Whisper flags words below 133 ms.
+    if (
+        edge
+        and i
+        and t - _SHORT_MS < words[i - 1]["start"] < t
+        and words[i - 1]["end"] - words[i - 1]["start"] > 1
+        and _word_key(words[i - 1]) == _word_key(words[i])
+    ):
+        i -= 1
+    left = _anchor(words, i - 2, candidate)
+    if left is None:
+        return None
+    if edge:
+        # The two decodes can invent entirely different continuations. Keep
+        # their common timed prefix. Never trim across the two-word anchor.
+        keep = i
+        for u, v in zip(words[i:], candidate[left + 2 :], strict=False):
+            if _word_key(u) != _word_key(v) or v["end"] - v["start"] <= 1:
+                break
+            keep += 1
+        if duration - min(words[i - 1]["end"], candidate[left + 1]["end"]) > _SHORT_MS + _FRAME_MS:
+            return None
+        if keep == j:
+            return None
+        del words[keep:]
+        return j - keep
+
+    # The first real word after the run may start at that same instant.
+    # Include it for alignment, but never drop or rewrite it.
+    stop = j + int(j < len(words) and words[j]["start"] == t)
+    right = _anchor(words, stop, candidate)
+    if right is None or right <= left + 2:
+        return None
+    block = candidate[left + 2 : right]
+    first = stop - len(block)
+    if first < i or first >= j:
+        return None
+    a, b = words[i - 1]["end"], words[stop]["start"]
+    restored = []
+    for old, new in zip(words[first:stop], block, strict=True):
+        if not _word_key(old) or _word_key(old) != _word_key(new):
+            return None
+        start, end = max(a, new["start"]), min(b, new["end"])
+        if start - new["start"] > _FRAME_MS or new["end"] - end > _FRAME_MS or end - start <= 1:
+            return None
+        restored.append(dict(text=old["text"], start=start, end=end))
+        a = end
+    words[i:stop] = restored
+    return first - i
+
+
 def _insert_words(words, i, candidate, active, offset):
     """Require two unique timed anchors and retain every existing spoken token."""
-
-    def key(word):
-        # Case at a sentence start and terminal punctuation can change.
-        # A sign, decimal point, apostrophe or token such as C++ cannot.
-        text = word["text"].rstrip(".,;:!?").replace("’", "'")
-        return text.lower() if len(text) > 1 and text.istitle() else text
-
-    def locate(idx):
-        matches = [
-            n
-            for n in range(len(candidate) - 1)
-            if all(
-                key(u) and key(u) == key(v) and abs(u["end"] - v["end"]) <= 360
-                for u, v in zip(words[idx : idx + 2], candidate[n : n + 2], strict=True)
-            )
-        ]
-        return matches[0] if len(matches) == 1 else None
-
     # The two words touching the gap may themselves have been misaligned.
-    lo, hi = locate(i - 2), locate(i + 2)
+    lo, hi = _anchor(words, i - 2, candidate), _anchor(words, i + 2, candidate)
     if lo is None or hi is None or hi <= lo + 4:
         return 0
     block = candidate[lo + 2 : hi]
@@ -366,8 +444,8 @@ def _insert_words(words, i, candidate, active, offset):
     if block[0]["start"] < a or block[-1]["end"] > b:
         return 0
     old = words[i : i + 2]
-    tokens = iter(map(key, block))
-    if not all(key(w) in tokens for w in old):
+    tokens = iter(map(_word_key, block))
+    if not all(_word_key(w) in tokens for w in old):
         return 0
     if a // 10 < offset or b // 10 > offset + len(active):
         return 0
@@ -383,6 +461,15 @@ def _insert_words(words, i, candidate, active, offset):
         return 0
     words[i : i + 2] = block
     return len(block) - 2
+
+
+def _rescan_words(model, audio, data, a, b):
+    parts = list(_timestamped(model, data, carry=False))
+    if not parts or any(_unreliable(p) for p in parts):
+        return []
+    words = _words(parts, a, b)
+    trim_word_pauses(audio, words)
+    return words
 
 
 def _recover_gap(model, audio, words, i, bounds, active, offset):
@@ -408,11 +495,9 @@ def _recover_gap(model, audio, words, i, bounds, active, offset):
             edge = min(words[i + 2]["start"], side[0]["start"]) // 10 - offset
             missing = active[split : max(split, edge)]
         if missing.sum() >= _MISSED_FRAMES:
-            parts = list(_timestamped(model, data, carry=False))
-            if not parts or any(_unreliable(part) for part in parts):
+            side = _rescan_words(model, audio, data, a, b)
+            if not side:
                 return 0
-            side = _words(parts, a, b)
-            trim_word_pauses(audio, side)
         candidate.extend(side)
     return _insert_words(words, i, candidate, active, offset)
 
@@ -426,6 +511,7 @@ def _recognize(job, key, stats=None):
     load_seconds = decode_seconds = 0.0
     rescanned = []
     gaps = []
+    checks = []
 
     def decoder():
         nonlocal model, load_seconds
@@ -469,6 +555,30 @@ def _recognize(job, key, stats=None):
             rescanned.extend(review)
             progress("识别窗", min(idx + width, len(intervals)), len(intervals))
         trim_word_pauses(audio, words)
+        duration = round(len(audio) * 1000 / RATE)
+        # Read right to left as for gaps. Reuse a nearby context for dense
+        # bursts so a pathological transcript cannot trigger a decode per word.
+        candidate, reuse_from = [], duration + 1
+        for i, j in _collapsed(words):
+            t = words[i]["start"]
+            removed = None
+            if i >= 2:
+                if t < reuse_from:
+                    a, b = max(0, t - 5500) * 16, min(len(audio), (t + 5500) * 16)
+                    engine = decoder()
+                    start = time.monotonic()
+                    candidate = _rescan_words(engine, audio, samples(audio, a, b), a, b)
+                    decode_seconds += time.monotonic() - start
+                    reuse_from = 0 if not a else a // 16 + 2000
+                removed = _repair_run(words, i, j, candidate, duration)
+            checks.append(
+                dict(
+                    at_ms=t,
+                    interval_ms=[max(0, t - 600), min(duration, t + 600)],
+                    collapsed=j - i,
+                    removed=removed,
+                )
+            )
         for i, bounds, active, offset in _gaps(audio, words):
             region = [words[i]["end"], words[i + 1]["start"]]
             added = 0
@@ -486,6 +596,7 @@ def _recognize(job, key, stats=None):
             windows=len(intervals),
             rescanned_ms=rescanned,
             speech_gaps=list(reversed(gaps)),
+            word_checks=list(reversed(checks)),
             load_seconds=round(load_seconds, 3),
             decode_seconds=round(decode_seconds, 3),
         )
@@ -656,22 +767,27 @@ def asr(job: Job):
         return _import(job, tag, old, supplied)
     speech_id = read(job.cache / "separate.json", {}).get("speech16")
     raw = digest(VERSION, speech_id)
-    key = digest(raw, "speech-coverage-v6")
+    key = digest(raw, "speech-coverage-v7")
     stats = {}
     if old.get("key") == key and old.get("words") and job.en.exists():
         cues = read_srt(job.en, job.duration)
         gaps = old.get("speech_gaps", [])
-        if gaps and digest([c.json() for c in cues], gaps) != old.get("coverage"):
-            gaps = []
+        checks = old.get("word_checks", [])
+        if (gaps or checks) and digest([c.json() for c in cues], gaps, checks) != old.get(
+            "coverage"
+        ):
+            gaps, checks = [], []
         return dict(
             summary=f"已复用英文字幕 {len(cues)} 条",
             cached=True,
             total=len(cues),
             speech_gaps=gaps,
+            word_checks=checks,
         )
     if old.get("key") == key and old.get("words"):
         words, count = old["words"], 0
         stats["speech_gaps"] = old.get("speech_gaps", [])
+        stats["word_checks"] = old.get("word_checks", [])
     else:
         checked_audio(job.asr_wav, speech_id)
         words, count = _recognize(job, raw, stats)
@@ -682,14 +798,16 @@ def asr(job: Job):
     cues = sentences(words, job.duration)
     baseline = [c.json() for c in cues]
     gaps = stats.get("speech_gaps", [])
+    checks = stats.get("word_checks", [])
     write(
         tag,
         {
             "key": key,
             "words": words,
             "speech_gaps": gaps,
-            "coverage": digest(baseline, gaps) if gaps else None,
-            "backend": speech.device() if count or gaps else old.get("backend"),
+            "word_checks": checks,
+            "coverage": digest(baseline, gaps, checks) if gaps or checks else None,
+            "backend": speech.device() if count or gaps or checks else old.get("backend"),
             "original": original or baseline,
         },
     )
@@ -700,6 +818,7 @@ def asr(job: Job):
         if cues != retained:
             # Do not claim an insertion in a protected working transcript.
             stats["speech_gaps"] = []
+            stats["word_checks"] = []
         cues = retained
     return dict(
         summary=f"{len(words)} 词，{len(cues)} 条字幕，新识别 {count} 块",

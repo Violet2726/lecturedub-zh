@@ -420,6 +420,65 @@ class SpeechCoverage(unittest.TestCase):
         signal[9600:25600] = 0.1
         self.assertEqual([(i, bounds) for i, bounds, *_ in _gaps(signal, words)], [(2, [])])
 
+    def test_collapsed_prefix_needs_a_timed_verbatim_suffix_and_both_anchors(self):
+        from lecturedub_zh.recognize import _collapsed, _repair_run
+
+        before = self.utterance()
+        guesses = [dict(start=600, end=601, text=v) for v in ("SPEAKER", "2", "take")]
+        raw = before[:2] + guesses + before[3:]
+        self.assertEqual(list(_collapsed(raw)), [(2, 5)])
+        self.assertFalse(list(_collapsed(before[:2] + guesses[:1] + before[3:])))
+        self.assertFalse(list(_collapsed([dict(start=i, end=i + 1) for i in range(3)])))
+
+        for alternative in (
+            before[:2],  # decoder stopped at the preceding sentence
+            before[1:],
+            [*before[:2], dict(before[2], text="give"), *before[3:]],
+            [*before[:2], dict(before[2], end=401), *before[3:]],
+            [*before[:3], dict(before[3], text="its"), *before[4:]],
+            before[:2] + guesses + before[3:],
+            before[:3] + before[:3] + before[3:],
+        ):
+            words = list(raw)
+            self.assertIsNone(_repair_run(words, 2, 5, alternative, 2000))
+            self.assertEqual(words, raw)
+        words = list(raw)
+        self.assertEqual(_repair_run(words, 2, 5, before, 2000), 2)
+        self.assertEqual(words, before)
+
+        # Repeated tokens with real timing must stay repeated.
+        repeated = [dict(w, text="zero") for w in before]
+        raw = repeated[:2] + [dict(start=800, end=801, text="zero")] * 2 + repeated[4:]
+        self.assertIsNone(_repair_run(list(raw), 2, 4, repeated, 2000))  # ambiguous anchors
+        repeated = before[:2] + repeated[2:4] + before[4:]
+        raw = before[:2] + raw[2:4] + before[4:]
+        self.assertEqual(_repair_run(raw, 2, 4, repeated, 2000), 0)
+        self.assertEqual(raw, repeated)
+
+    def test_cut_does_not_license_a_new_completion_or_drop_the_last_timed_word(self):
+        from lecturedub_zh.recognize import _collapsed, _repair_run
+
+        clean = self.utterance()
+        head = [*clean, dict(text="not", start=2000, end=2100)]
+        last = dict(text="same", start=2100, end=2160)
+        run = [dict(text="same", start=2160, end=2161)] * 3
+        other = [*head, dict(last, text="unrelated"), dict(run[0], text="text")]
+        raw = head + [last] + run
+        words = list(raw)
+        self.assertIsNone(_repair_run(words, 12, 15, other, 2500))
+        self.assertEqual(words, raw)
+        self.assertIsNone(_repair_run(words, 12, 15, other[:-3], 2180))
+        self.assertEqual(words, raw)
+        fixes = [_repair_run(words, i, j, other, 2180) for i, j in _collapsed(words)]
+        self.assertEqual(fixes, [4])
+        self.assertEqual(words, head)
+        words = list(raw)
+        self.assertEqual(_repair_run(words, 12, 15, head + [last], 2180), 3)
+        self.assertEqual(words, head + [last])
+        words = head + run
+        self.assertEqual(_repair_run(words, 11, 14, other, 2180), 3)
+        self.assertEqual(words, head)
+
     def test_repair_preserves_words_and_requires_time_anchors_and_speech(self):
         import numpy as np
         from lecturedub_zh.recognize import _insert_words
@@ -509,9 +568,11 @@ class SpeechCoverage(unittest.TestCase):
         from lecturedub_zh.review import _source_timing
 
         gaps = [dict(interval_ms=[600, 1400], split_ms=1000, added=4)]
+        runs = [dict(interval_ms=[1000, 2100], at_ms=1600, removed=2, collapsed=3)]
 
         def decode(job, raw, stats):
             stats["speech_gaps"] = gaps
+            stats["word_checks"] = runs
             return self.utterance(), 1
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -522,6 +583,7 @@ class SpeechCoverage(unittest.TestCase):
                 asr(job)
             stat = asr(job)
             self.assertEqual(stat["speech_gaps"], gaps)
+            self.assertEqual(stat["word_checks"], runs)
             write(job.run / "asr.json", stat)
             report = dict(
                 lines=[
@@ -530,10 +592,12 @@ class SpeechCoverage(unittest.TestCase):
                 ]
             )
             _source_timing(job, report)
-            self.assertEqual(report["review"], [1])
+            self.assertEqual(report["review"], [1, 2])
             self.assertIn("补回 4 词", report["lines"][0]["notes"][0])
+            self.assertIn("移除 2 个", report["lines"][1]["notes"][0])
             job.en.write_text(srt([Cue(0, 2200, "Manual correction.")]))
             self.assertFalse(asr(job)["speech_gaps"])
+            self.assertFalse(asr(job)["word_checks"])
             self.assertIn("Manual", job.en.read_text())
 
 
