@@ -31,6 +31,43 @@ from scripts.verify import check_frames, mix_sync, verify, video_hash
 
 
 class Media(unittest.TestCase):
+    def test_backing_suppresses_faint_common_bleed_and_preserves_stereo(self):
+        from lecturedub_zh.separate import RATE, _backing
+
+        t = np.arange(RATE) / RATE
+        voice = (np.sin(t * 251 * 2 * np.pi) * 12000).astype("int16")
+        bleed = voice // 128
+        side = (np.cos(t * 533 * 2 * np.pi) * 2400).astype("int16")
+        bed = np.column_stack((bleed + side, bleed - side))
+        clean = _backing(np.column_stack((voice, bed)))
+        self.assertLess(np.linalg.norm(clean.mean(1)), 0.4 * np.linalg.norm(bleed))
+        np.testing.assert_array_equal(clean[:, 0] - clean[:, 1], 2 * side)
+        silent = np.zeros_like(voice)
+        np.testing.assert_array_equal(_backing(np.column_stack((silent, bed))), bed)
+        # A coincident foreground harmonic is not enough to erase
+        # a strong part of the backing, even in a mono recording.
+        strong = np.column_stack((voice, voice, voice))
+        self.assertLess(
+            np.linalg.norm(_backing(strong)[:, 0] - voice), 0.02 * np.linalg.norm(voice)
+        )
+
+    def test_stem_assembly_matches_uninterrupted_mask_at_internal_boundaries(self):
+        from lecturedub_zh.separate import RATE, _FFT, _backing, _join
+
+        rng = np.random.default_rng(30)
+        stem_data = rng.integers(-8192, 8192, (256 * _FFT + 17, 3), dtype="int16")
+        stem_data[:, 1:] //= 64
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=12000)))
+            stem = job.cache / "tracks.flac"
+            sf.write(stem, stem_data, RATE)
+            _join(job, {stem: record(stem)})
+            dry, _ = sf.read(job.voice, dtype="int16")
+            bed, rate = sf.read(job.music, dtype="int16")
+            self.assertEqual(rate, RATE)
+            np.testing.assert_array_equal(dry, stem_data[:, 0])
+            np.testing.assert_allclose(bed, _backing(stem_data), atol=1)
+
     def test_relocated_stem_with_its_own_checksum_is_not_a_valid_block(self):
         from unittest.mock import MagicMock
         from lecturedub_zh import separate as separation

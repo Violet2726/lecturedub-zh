@@ -146,6 +146,32 @@ def _blocks(job, source, key):
     return chunks, new, cuda_stats() if model is not None and device == "cuda" else {}
 
 
+_FFT = 2048
+
+
+def _backing(audio):
+    """Suppress quiet, centred speech residue without ducking the whole soundtrack.
+
+    Apply the same correction to L and R. Where the estimated vocal dominates
+    the mid signal by 24 dB in one time-frequency bin, attenuate the latter
+    by about 5 dB. Smooth across neighbours and always leave a gain floor.
+    """
+    import numpy as np
+    from scipy.ndimage import uniform_filter
+    from scipy.signal import istft, stft
+
+    if len(audio) < _FFT or not audio[:, 0].any():
+        return audio[:, 1:]
+    options = dict(fs=RATE, nperseg=_FFT, noverlap=3 * _FFT // 4)
+    voice, left, right = audio.T.astype("float32") / 32768
+    speech = abs(stft(voice, **options)[2]) ** 2
+    mid = stft((left + right) / 2, **options)[2]
+    mask = speech / (speech + (16 * abs(mid)) ** 2 + 1e-9)
+    removed = istft(mid * (0.85 * uniform_filter(mask, 3)), **options)[1][: len(audio)]
+    result = audio[:, 1:] - np.rint(removed[:, None] * 32768)
+    return result.clip(-32768, 32767).astype("int16")
+
+
 def _join(job, chunks):
     import soundfile as sf
 
@@ -156,9 +182,16 @@ def _join(job, chunks):
         m = stack.enter_context(sf.SoundFile(music_path, "w", RATE, 2, subtype="PCM_16"))
         for path, expected in chunks.items():
             with sf.SoundFile(checked_audio(path, expected)) as block:
-                for audio in block.blocks(blocksize=RATE * 5, dtype="int16"):
-                    v.write(audio[:, 0])
-                    m.write(audio[:, 1:])
+                # Align work blocks to the STFT hop. Discard the edges,
+                # including the context for smoothing the spectral mask.
+                step, pad = 128 * _FFT, 2 * _FFT
+                for start in range(0, len(block), step):
+                    a = max(0, start - pad)
+                    block.seek(a)
+                    audio = block.read(start - a + step + pad, dtype="int16")
+                    keep = slice(start - a, start - a + step)
+                    v.write(audio[keep, 0])
+                    m.write(_backing(audio)[keep])
 
 
 def separate(job: Job):
@@ -168,11 +201,12 @@ def separate(job: Job):
     key = digest("htdemucs-955717e8-v2", extraction, job.cfg["no_separate"], BLOCK, PAD)
     if not job.cfg["no_separate"] and job.cfg.get("engine_device") == "cpu":
         key = digest(key, "cpu")
+    assembly = key if job.cfg["no_separate"] else digest(key, "mid-mask-v1")
     files = {"voice": job.voice, "speech16": job.asr_wav}
     if not job.cfg["no_separate"]:
         files["background"] = job.music
     old = read(tag, {})
-    if old.get("key") == key and all(valid(p, old.get(k)) for k, p in files.items()):
+    if old.get("key") == assembly and all(valid(p, old.get(k)) for k, p in files.items()):
         return dict(summary="已复用分离结果", cached=True)
     checked_audio(src, extraction.get("source"))
     stats = {}
@@ -187,5 +221,5 @@ def separate(job: Job):
         stats.update(total=len(chunks), generated=count)
     with atomic(job.asr_wav) as tmp:
         ff("-i", job.voice, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", tmp)
-    write(tag, {"key": key, **{k: record(p) for k, p in files.items()}})
+    write(tag, {"key": assembly, **{k: record(p) for k, p in files.items()}})
     return dict(summary=summary, cached=False, **stats)
