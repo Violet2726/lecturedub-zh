@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import subprocess
 import sys
 import time
@@ -25,7 +26,22 @@ DOWNLOADS = ROOT / "work" / "downloads"
 RAW = DOWNLOADS / "cs50-raw.mp4"
 TOTAL, TAIL, END = 4122235275, 4120246735, 459299050
 M = 1024**2
-CUTS = [("one-minute", 609.500, 60), ("ten-minutes", 2.250, 600)]
+CUTS = [("one-minute", 609.500, 60), ("ten-minutes", 2.250, 600), ("course-600", 32.009, 600)]
+# Speech-only cuts need the MP4 boxes and the corresponding media bytes.
+# Include the preceding keyframe; don't force a short test to fetch the entire section.
+SPEECH = {
+    "one-minute": (
+        378433942,
+        441189345,
+        "8914de89b7fad42a582eab9bdda84227b7fbefafade946573431f4947989ba5c",
+    ),
+    "course-600": (
+        9014996,
+        395211158,
+        "b33fac429f8bfa190cb3b2ff51cbdf3ca91a5eac19d9451b443bc537178abdae",
+    ),
+}
+BOX_SUM = "e0c00a07535bfae9757b43690a9842b32d8bd8fe1031b61d9d4255c2f5de856e"
 ETAG = '"295c440f753186e179deb09f978e64a1-240"'
 SRT_SUM = "719c9905c3908594dd459224b78d5ac9f5cfbc6e06b4dadd67d9f1ea98ecac2c"
 HEAD_SUM = "8b8a89e799d2c2b2988e533cf51298c198b6db720cd1995d6dd9c890543ee107"
@@ -84,8 +100,8 @@ def segment(offset, hi, part):
     raise RuntimeError("视频片段未下载完整，请稍后重试。")
 
 
-def fetch_block(off):
-    hi = min(off + 16 * M, END)
+def fetch_block(block):
+    off, hi = block
     done = DOWNLOADS / f"cs50-{off}.ok"
     if done.exists() and done.read_text().strip() == str(hi):
         return
@@ -99,10 +115,28 @@ def fetch_block(off):
     print(f"已获取视频字节 {off}–{hi - 1}", flush=True)
 
 
-def download():
+def _media_hash(start, end):
+    checksum = hashlib.sha256()
+    with RAW.open("rb") as raw:
+        raw.seek(start)
+        while raw.tell() < end:
+            data = raw.read(min(4 * M, end - raw.tell()))
+            if not data:
+                return None
+            checksum.update(data)
+    return checksum.hexdigest()
+
+
+def download(only=None):
     DOWNLOADS.mkdir(exist_ok=True, parents=True)
+    start, end, expected_media = SPEECH.get(only, (4 * M, END, None))
+    head = (
+        ("cs50-box.bin", 0, 48, BOX_SUM)
+        if expected_media
+        else ("cs50-header.mp4", 0, 4 * M, HEAD_SUM)
+    )
     for name, lo, hi, expected in (
-        ("cs50-header.mp4", 0, 4 * M, HEAD_SUM),
+        head,
         ("cs50-tail.bin", TAIL, TOTAL, TAIL_SUM),
     ):
         part = DOWNLOADS / name
@@ -110,15 +144,22 @@ def download():
         if sha(part) != expected:
             raise RuntimeError("源站视频已变更，不能沿用这些字节范围。")
     if not RAW.is_file():
-        with RAW.open("wb") as out:
-            out.write((DOWNLOADS / "cs50-header.mp4").read_bytes())
-            out.seek(TAIL)
-            out.write((DOWNLOADS / "cs50-tail.bin").read_bytes())
-        for off in range(4 * M, END, 16 * M):
-            (DOWNLOADS / f"cs50-{off}.ok").unlink(missing_ok=True)
-    # Fill the last minute first so that it can be tested independently.
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        list(pool.map(fetch_block, reversed(range(4 * M, END, 16 * M))))
+        for marker in DOWNLOADS.glob("cs50-*.ok"):
+            if marker.stem.removeprefix("cs50-").isdigit():
+                marker.unlink()
+    with RAW.open("r+b" if RAW.is_file() else "wb") as out:
+        out.write((DOWNLOADS / head[0]).read_bytes())
+        out.seek(TAIL)
+        out.write((DOWNLOADS / "cs50-tail.bin").read_bytes())
+    if not expected_media or _media_hash(start, end) != expected_media:
+        offsets = range(start, end, 16 * M)
+        blocks = [(off, min(off + 16 * M, end)) for off in reversed(offsets)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(fetch_block, blocks))
+        if expected_media and _media_hash(start, end) != expected_media:
+            for off in offsets:
+                (DOWNLOADS / f"cs50-{off}.ok").unlink(missing_ok=True)
+            raise RuntimeError("课程媒体区间校验失败，重新执行可修复该区间。")
     reference = DOWNLOADS / "cs50.srt"
     if not reference.is_file() or sha(reference) != SRT_SUM:
         with atomic(reference) as tmp:
@@ -145,12 +186,16 @@ def clips(only=None, output=ROOT / "examples", encoder="auto"):
     local_environment()
     deny_ip()
     for name, start, duration in CUTS:
-        if only and name != only:
+        if (only and name != only) or (not only and name == "course-600"):
             continue
         dest = output / (name + ".mp4")
         if dest.exists():
             print("已有输入，保留", dest, "请用 --output 指定新目录以重新裁切。")
             continue
+        if name in SPEECH:
+            lo, hi, checksum = SPEECH[name]
+            if not RAW.is_file() or _media_hash(lo, hi) != checksum:
+                raise RuntimeError(f"视频区间尚未下载或已损坏。请使用 --download --only {name}。")
         with atomic(dest) as tmp:
 
             def encode(gpu):
@@ -234,5 +279,5 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     if args.download:
-        download()
+        download(args.only)
     clips(args.only, args.output, args.encoder)

@@ -671,9 +671,11 @@ def speaker_similarity(job):
 
 
 if __name__ == "__main__":
+    from scripts.sample import CUTS
+
     p = argparse.ArgumentParser()
     p.add_argument("job", type=Path)
-    p.add_argument("--example", choices=["one-minute", "ten-minutes"])
+    p.add_argument("--example", choices=[name for name, _, _ in CUTS])
     p.add_argument("--speaker", action="store_true")
     args = p.parse_args()
     local_environment()
