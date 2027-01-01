@@ -395,6 +395,38 @@ _W, _H = 768, 432
 _COLUMNS = tuple(round((0.90 - width) * _W / 2) for width in (0.40, 0.34, 0.28))
 
 
+def _board_marks(image):
+    """Sparse, large symbols on a dark board do not form printed lines."""
+    import numpy as np
+    from scipy import ndimage
+
+    # A stroke has two darker flanks. A single step edge (e.g. a
+    # presenter in a light shirt) is not evidence of handwriting.
+    p = image.astype(np.int16)
+    ink = np.zeros_like(image, dtype=bool)
+    ink[:, 6:-6] = p[:, 6:-6] - np.maximum(p[:, :-12], p[:, 12:]) >= 72
+    ink[6:-6] |= p[6:-6] - np.maximum(p[:-12], p[12:]) >= 72
+    if np.count_nonzero(ink) < 90:
+        return []
+    labels, _ = ndimage.label(ink, np.ones((3, 3)))
+    sizes = np.bincount(labels.ravel())
+    boxes = []
+    for i, (rows, cols) in enumerate(ndimage.find_objects(labels), 1):
+        x, y, r, b = cols.start, rows.start, cols.stop, rows.stop
+        w, h = r - x, b - y
+        if sizes[i] < 30 or max(w, h) < 18 or (w > 64 and h < 11):
+            continue
+        if r <= 0.05 * _W or x >= 0.95 * _W or w > 0.45 * _W:
+            continue
+        patch = image[max(y - 6, 0) : b + 6, max(x - 6, 0) : r + 6]
+        if np.count_nonzero(patch < 115) >= patch.size * 0.60:
+            boxes.append([x, y, r, b])
+    # Require several distinct symbols in addition to incidental
+    # strokes. Once confirmed, keep the bars, brackets and signs too.
+    symbols = [b for x, y, r, b in boxes if 13 <= r - x <= 96 and 17 <= b - y <= 150]
+    return boxes if len(symbols) >= 3 and max(symbols) > _H / 4 else []
+
+
 def _blank_strips(image):
     """Find empty horizontal space on a slide, without assuming light paper.
 
@@ -455,7 +487,8 @@ def _scan(job, hardware):
                 if len(frame) != length:
                     return None
                 image = np.frombuffer(frame, dtype=np.uint8).reshape(_H, _W)
-                frames.append([_text_bands(image[_H // 2 :]), _blank_strips(image)])
+                lower = image[_H // 2 :]
+                frames.append([_text_bands(lower) + _board_marks(lower), _blank_strips(image)])
     except CommandError as exc:
         if failure_kind(exc) != "media":
             raise
@@ -467,7 +500,7 @@ def _screen_text(job):
     # Cache only the occupied rectangles and clear strips. Audio edits
     # and caption timing changes never need a second decode.
     path = job.cache / "screen.json"
-    key = digest("screen-v3", job.cfg["sha256"])
+    key = digest("screen-v4", job.cfg["sha256"])
     old = read(path, {})
     cached = old.get("frames")
     if isinstance(cached, list) and old.get("digest") == digest(key, cached):
@@ -490,6 +523,13 @@ def _screen_text(job):
     return []
 
 
+def _scaled(rows, scale):
+    if not rows or scale == 1:
+        return rows
+    bottom = rows[0][1]
+    return [(x * scale, bottom + (y - bottom) * scale, h * scale) for x, y, h in rows]
+
+
 def _fit_page(rows, boxes, lift, min_scale):
     # Prefer centered captions. Allow a small horizontal adjustment to leave
     # a terminal prompt at one side readable. Both languages move together.
@@ -500,15 +540,15 @@ def _fit_page(rows, boxes, lift, min_scale):
         edge = _W * 0.455 - max(r[0] for r in rows) * scale
         reach = max(0, min(_W * 0.07, edge))
         lo, hi = _W / 2 - reach, _W / 2 + reach
-        for half, y, h in rows:
+        for half, y, h in _scaled(rows, scale):
             y -= _H * lift / 100
             for x0, top, x1, bot in boxes:
-                if top > y + 1 or bot < y - h * scale * 0.91 - 1:
+                if top > y + 1 or bot < y - h * 0.91 - 1:
                     continue
                 if x0 < _W / 2:
-                    lo = max(lo, x1 + half * scale + 5)
+                    lo = max(lo, x1 + half + 5)
                 else:
-                    hi = min(hi, x0 - half * scale - 5)
+                    hi = min(hi, x0 - half - 5)
         if lo <= hi:
             offset = min(max(lo, _W / 2), hi) - _W / 2
             candidate = (abs(offset) / 220 + 1 - scale, scale, round(offset))
@@ -524,6 +564,7 @@ def _obstruction(page, rows, grid, lift, *, envelope=False, style=(1, 0)):
     area = visible = 0.0
     scale, dx = style
     mid = _W / 2 + dx
+    rows = _scaled(rows, scale)
     for i in range(page.start // 1000, min(len(grid), (page.end + 999) // 1000)):
         overlap = 0
         boxes = grid[i]
@@ -533,10 +574,9 @@ def _obstruction(page, rows, grid, lift, *, envelope=False, style=(1, 0)):
             left, top, right, bottom = zip(*boxes)
             boxes = [(min(left), min(top), max(right), max(bottom))]
         for half, y, h in rows:
-            half *= scale
             y -= _H * lift / 100
             for x0, top, x1, bottom in boxes:
-                height = min(y, bottom) - max(y - h * scale * 0.91, top)
+                height = min(y, bottom) - max(y - h * 0.91, top)
                 if height > 0:
                     width = min(mid + half, x1) - max(mid - half, x0)
                     overlap += height * max(0, width)
@@ -569,16 +609,22 @@ def _empty_lifts(items, layout, lines, strips):
 
 def _rows(layout, p, offset=0):
     bottom = layout.bottom
+    minimum = 0.0
     rows = []
     for lang in ("en", "zh"):
         parts, size = layout.lines(getattr(p, lang), lang, offset=offset)
+        if parts:
+            # A wide identifier may have already shrunk to fit. Do not
+            # reduce its type again on the basis of the nominal size.
+            floor = 16 if lang == "en" and len(getattr(p, lang)) > 3 else 18
+            minimum = max(minimum, floor * layout.pixel / size)
         face = getattr(layout, lang)
         for text in reversed(parts):
             half = face.width(text) * size / layout.w * _W / 2
             y = bottom / layout.h * _H - _H / 2
             rows.append((half, y, size / layout.h * _H))
             bottom -= round(size * 0.97)
-    return rows
+    return rows, min(1.0, minimum)
 
 
 def _columns(items, layout, grid):
@@ -593,7 +639,7 @@ def _columns(items, layout, grid):
         return
     for offset in _COLUMNS:
         try:
-            lines = [_rows(layout, p, offset) for p in items]
+            lines = [_rows(layout, p, offset)[0] for p in items]
         except DubError:
             continue
         if any(
@@ -614,15 +660,17 @@ def _columns(items, layout, grid):
 
 def _placements(items, layout, grid, strips=()):
     lines = []
+    min_scale = 0.0
     for p in items:
         boxes = {tuple(r) for frame in grid[p.start // 1000 : (p.end + 999) // 1000] for r in frame}
-        lines.append((_rows(layout, p), boxes))
+        rows, minimum = _rows(layout, p)
+        min_scale = max(min_scale, minimum)
+        lines.append((rows, boxes))
 
     plain = [(1.0, 0)] * len(items)
     if not any(boxes for _, boxes in lines):
         return {(0, 0): (0.0, plain)}
     candidates = {}
-    min_scale = min(1.0, 16 * layout.pixel / layout.en_size)
     for lift in range(0, 21, 2):
         if any(y - h - _H * lift / 100 < -0.08 * _H for rows, _ in lines for _, y, h in rows):
             break
@@ -671,6 +719,25 @@ def _placements(items, layout, grid, strips=()):
     if not clear and not upper:
         for dx in _columns(items, layout, grid):
             options[0, dx] = abs(dx) / _W * length, [(1.0, dx)] * len(items)
+        # If the writing extends from the centre all the way to the
+        # subtitle band, raising the text can obscure even more of it.
+        # Try a compact group close to the bottom edge, keeping over
+        # 3% clear below the English baseline and preserving legibility.
+        if sum(baseline) > length * 0.15 and items[-1].end <= 1000 * len(grid):
+            scale = max(0.88, min_scale)
+            widest = max(half for rows, _ in lines for half, _, _ in rows)
+            reach = max(0, round(min(0.07 * _W, 0.455 * _W - widest * scale)))
+            for dx in (0, -reach, reach):
+                style = (scale, dx)
+                losses = [
+                    _obstruction(p, rows, grid, -1.5, style=style)
+                    for p, (rows, _) in zip(items, lines, strict=True)
+                ]
+                if any(x > b for x, b in zip(losses, baseline, strict=True)):
+                    continue
+                cost = sum(losses) + length * (1.02 - scale + abs(dx) / _W)
+                if cost < options[0, 0][0]:
+                    options[-1.5, dx] = cost, [style] * len(items)
     return options or {(0, 0): (0.0, plain)}
 
 
@@ -763,7 +830,7 @@ def ass(layout, pages):
         rows = 0
         for key, text in [("EN", p.en), ("ZH", p.zh)]:
             parts, size = layout.lines(text, key.lower(), offset=p.offset)
-            step = round(size * 0.97)
+            step = round(size * 0.97 * p.scale)
             for segment in reversed(parts):
                 center = round(layout.w * (0.5 + p.offset / _W))
                 if len(segment) <= 3 and size < 24 * layout.pixel:

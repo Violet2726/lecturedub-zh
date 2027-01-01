@@ -14,6 +14,7 @@ from lecturedub_zh.captions import (
     paired,
     _avoid_text,
     _blank_strips,
+    _board_marks,
     _screen_text,
     _text_bands,
 )
@@ -147,6 +148,47 @@ class Bilingual(unittest.TestCase):
             self.assertTrue(
                 any(x0 < 180 and x1 > 530 and y0 < 178 and y1 > 186 for x0, y0, x1, y1 in regions)
             )
+
+    def test_sparse_board_strokes_need_a_group_on_a_dark_background(self):
+        import numpy as np
+
+        # A large patch of bright clothing has edges but no thin strokes.
+        image = np.full((216, 768), 45, dtype=np.uint8)
+        image[38:, :190] = 240
+        self.assertFalse(_board_marks(image))
+        for x in (270, 360, 450):
+            for y in range(30):
+                image[121 + y, x + y : x + y + 3] = 211
+            if x < 450:
+                self.assertFalse(_board_marks(image))
+        self.assertEqual(_text_bands(image), [])
+        boxes = _board_marks(image)
+        self.assertEqual(len(boxes), 3)
+        self.assertTrue(all(a >= 270 and y <= 121 and b >= 150 for a, y, _, b in boxes))
+        self.assertFalse(_board_marks(255 - image))
+
+    def test_unavoidable_overlap_uses_real_font_sizes_and_bottom_clearance(self):
+        layout = Layout(4 / 3, 360)
+        page = Page(
+            0,
+            4000,
+            "把右边这三个数写成一个列向量。",
+            "Write the three numbers on the right as a column.",
+            1,
+        )
+        # Fit the English line to 35 rather than 37 script units
+        # regardless of the local font. A further 12% would be too small.
+        layout.width = layout.en.width(page.en) * 35
+        boxes = [[x, 6, x + 51, 156] for x in range(130, 600, 85)]
+        moved = _avoid_text([page], layout, [boxes] * 4)[0]
+        self.assertLess(moved.lift_pct, 0)
+        self.assertTrue(0.88 < moved.scale < 1)
+        self.assertGreater(1 + moved.lift_pct / 100 - layout.bottom / layout.h, 0.03)
+        for lang, floor in (("zh", 18), ("en", 16)):
+            _, size = layout.lines(getattr(page, lang), lang)
+            self.assertGreaterEqual(size * moved.scale / layout.pixel, floor)
+        self.assertEqual(apply_layout([moved], [dict(first=1, last=1, lift_pct=0)]), [page])
+        self.assertEqual(_avoid_text([page], layout, [boxes] * 3), [page])
 
     def test_video_scan_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
