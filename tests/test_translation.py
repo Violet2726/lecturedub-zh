@@ -673,13 +673,14 @@ class SourceScoring(unittest.TestCase):
         self.assertGreater(estimate_seconds("看，这里。", fast), estimate_seconds("看这里。", fast))
         self.assertGreater(estimate_seconds("x^(-y^2)", fast), estimate_seconds("x", fast))
 
-    def test_teacher_forcing_shifts_tokens_and_clears_context(self):
+    def test_teacher_forcing_shifts_tokens_and_discards_the_previous_target(self):
         from lecturedub_zh.mt_backend import Translator
         import numpy as np
         import ctypes
 
         engine = object.__new__(Translator)
         model = engine.model = MagicMock()
+        engine._evaluated = []
         engine.scored = 0
         engine.before, engine.after = [1], [2]
         model.tokenize.side_effect = [[3, 4], [6, 7, 8]]
@@ -700,7 +701,7 @@ class SourceScoring(unittest.TestCase):
         chunks = model._batch.set_batch.call_args_list
         self.assertEqual([x.args for x in chunks], [([2, 6], 3), ([7, 8], 5)])
         self.assertTrue(all(x.kwargs["logits_all"] for x in chunks))
-        self.assertEqual(model.reset.call_count, 2)
+        self.assertEqual(model.reset.call_count, 1)
         self.assertEqual(engine.scored, 1)
         model.tokenize.side_effect = [[3, 4], [6, 7, 8]]
         model._ctx.get_logits.side_effect = [
@@ -712,3 +713,13 @@ class SourceScoring(unittest.TestCase):
         self.assertIn("翻译为简体中文", prompt)
         self.assertTrue(prompt.endswith("something"))
         self.assertEqual(target, "某物")
+        model._ctx.kv_cache_seq_rm.assert_called_once_with(-1, 3, -1)
+        self.assertEqual(model.eval.call_args.args[0], [])
+        model.tokenize.side_effect = [[3, 5], [6, 7, 8]]
+        model._ctx.get_logits.side_effect = RuntimeError("decode")
+        with self.assertRaisesRegex(RuntimeError, "decode"):
+            engine.source_loss("other", "某物")
+        self.assertEqual(model._ctx.kv_cache_seq_rm.call_args.args, (-1, 2, -1))
+        self.assertEqual(model.eval.call_args.args[0], [5])
+        self.assertEqual(engine._evaluated, [])
+        self.assertEqual(model.reset.call_count, 2)

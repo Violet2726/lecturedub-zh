@@ -110,6 +110,7 @@ class Translator:
         self.before = model.tokenize(before.encode(), add_bos=False, special=True)
         self.after = model.tokenize(after.encode(), add_bos=False, special=True)
         self.calls = self.scored = 0
+        self._evaluated = []
 
     def _tokens(self, text):
         return self.model.tokenize(text.encode(), add_bos=False, special=False)
@@ -122,6 +123,7 @@ class Translator:
         if len(prompt) >= self.model.n_ctx():
             raise DubError("文本和术语超过翻译上下文，请拆开较长的英文字幕。")
         self.calls += 1
+        self._evaluated = []
         self.model.reset()
         output = self.model.create_completion(
             prompt=prompt,
@@ -155,9 +157,21 @@ class Translator:
         if len(prompt) + len(tokens) > model.n_ctx():
             raise DubError("原句与译文超过复核上下文，请拆分英文字幕。")
         self.scored += 1
-        model.reset()
+        # Reuse only exact prompt tokens from a successful score in this
+        # context. Never reuse target tokens, including the EOS prediction.
+        shared = 0
+        for a, b in zip(self._evaluated, prompt[:-1]):
+            if a != b:
+                break
+            shared += 1
+        self._evaluated = []
         try:
-            model.eval(prompt[:-1])
+            if shared and model._ctx.kv_cache_seq_rm(-1, shared, -1):
+                model.n_tokens = shared
+            else:
+                shared = 0
+                model.reset()
+            model.eval(prompt[shared:-1])
             inputs = prompt[-1:] + tokens
             target = tokens + [model.token_eos()]
             loss = 0.0
@@ -175,6 +189,8 @@ class Translator:
                 if not np.isfinite(values).all():
                     raise DubError("翻译复核返回了非有限分数。", kind="inference")
                 loss += float(values.sum(dtype="float64"))
+            self._evaluated = prompt[:-1]
             return loss / len(target)
-        finally:
+        except BaseException:
             model.reset()
+            raise
