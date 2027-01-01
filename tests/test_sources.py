@@ -11,6 +11,7 @@ from lecturedub_zh.subtitles import (
     Cue,
     import_subtitles,
     join_phrases,
+    parse_srt,
     supplied_tracks,
     read_srt,
     srt,
@@ -105,6 +106,38 @@ and y &gt; 0.
         self.assertEqual(join_phrases(cues), cues)
         with self.assertRaisesRegex(DubError, "重叠"):
             import_subtitles(srt([cues[0], Cue(900, 2100, "is false")]), 3000)
+
+    def test_timed_gaps_in_course_captions_are_not_spoken_or_retimed(self):
+        before = Cue(0, 900, "Run --help.")
+        after = Cue(2500, 3200, "Then x--.")
+        for marker in ("", "--"):
+            data = srt([before, Cue(900, 2500, marker), after])
+            cues = import_subtitles(data, 3200)
+            self.assertEqual(cues, [before, after])
+            self.assertEqual(join_phrases(cues), cues)
+            self.assertEqual(parse_srt(srt(cues), 3200), cues)
+            with self.assertRaises(DubError):
+                parse_srt(data, 3200)  # A missing line in an editable draft is an error.
+        vtt = "WEBVTT\n\n00:00.000 --> 00:02.500\n\n00:02.500 --> 00:03.200\talign:end\n[1]"
+        self.assertEqual(import_subtitles(vtt, 3200), [Cue(2500, 3200, "[1]")])
+
+    def test_external_gaps_still_require_valid_times_and_some_speech(self):
+        cue = Cue(1000, 2000, "Read.")
+        for marker in ("", "--", "[Music]"):
+            with self.assertRaisesRegex(DubError, "没有讲话"):
+                import_subtitles(srt([Cue(0, 900, marker)]), 3000)
+            for start, end in [(0, 1001), (0, 0), (700, 600)]:
+                with self.assertRaises(DubError):
+                    import_subtitles(srt([Cue(start, end, marker), cue]), 3000)
+            for start, end in [(1900, 2300), (2200, 3201)]:
+                with self.assertRaises(DubError):
+                    import_subtitles(srt([cue, Cue(start, end, marker)]), 3000)
+        for bad in ("+", "x --&gt; y", "00:00:02,000 --> 00:00:03,000\nOops"):
+            with self.assertRaises(DubError):
+                import_subtitles(srt([cue, Cue(2200, 2500, bad)]), 3000)
+        for bad in ("00:00:02,200 -->", "00:00:02,200 --> 00:00:02,500 -->"):
+            with self.assertRaises(DubError):
+                import_subtitles(srt([cue]) + "\n\n" + bad, 3000)
 
     def test_rebalance_a_short_tail_without_inventing_word_times(self):
         cues = [

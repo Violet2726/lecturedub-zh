@@ -68,6 +68,13 @@ def has_text(text: str):
     return any(c.isalnum() for c in text)
 
 
+def _check_interval(n, start, end, previous_end, duration):
+    if start >= end or end > duration:
+        raise DubError(f"字幕第 {n} 条超出视频范围或起止时间不正确。")
+    if start < previous_end:
+        raise DubError(f"字幕第 {n} 条与上一条重叠，请先调整时间。")
+
+
 def parse_srt(data: str, duration: int) -> list[Cue]:
     cues = []
     for n, block in enumerate(
@@ -86,10 +93,7 @@ def parse_srt(data: str, duration: int) -> list[Cue]:
         text = compact(" ".join(lines[1:]))
         if not has_text(text):
             raise DubError(f"字幕第 {n} 条没有可读文字。")
-        if start >= end or end > duration:
-            raise DubError(f"字幕第 {n} 条超出视频范围或起止时间不正确。")
-        if cues and start < cues[-1].end:
-            raise DubError(f"字幕第 {n} 条与上一条重叠，请先调整时间。")
+        _check_interval(n, start, end, cues[-1].end if cues else 0, duration)
         cues.append(Cue(start, end, text))
     if not cues:
         raise DubError("没有可用的字幕。")
@@ -326,19 +330,27 @@ def import_subtitles(data: str, duration: int) -> list[Cue]:
     """Normalize a local SRT or WebVTT track, rejecting rolling/overlapping cues."""
     data = data.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
     vtt = data.startswith("WEBVTT")
-    blocks = []
-    for block in re.split(r"\n[ \t]*\n+", data):
+    cues = []
+    previous_end = 0
+    for n, block in enumerate(re.split(r"\n[ \t]*\n+", data), 1):
         lines = block.strip().splitlines()
         if not lines or vtt and re.match(r"^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)", lines[0]):
             continue
         if len(lines) >= 2 and "-->" not in lines[0] and "-->" in lines[1]:
             lines = lines[1:]
-        if len(lines) < 2 or "-->" not in lines[0]:
-            raise DubError("字幕缺少时间或文字，请提供标准 SRT 或 WebVTT。")
+        if lines[0].count("-->") != 1:
+            raise DubError(f"字幕第 {n} 块缺少时间或条目间空行，请提供标准 SRT 或 WebVTT。")
         start, end = lines[0].split("-->", 1)
-        start, end = start.strip(), end.strip().split(" ", 1)[0]
+        start, end = start.strip(), re.split(r"\s+", end.strip(), maxsplit=1)[0]
         if vtt:
             start, end = (("00:" + t if t.count(":") == 1 else t) for t in (start, end))
+        # Lecture captions can encode silence as an empty timed cue. Check
+        # the whole timeline, including gaps, before dropping non-speech.
+        start, end = parse_time(start), parse_time(end)
+        if duration < end <= duration + 200:
+            end = duration
+        _check_interval(n, start, end, previous_end, duration)
+        previous_end = end
         line = " ".join(lines[1:])
         # Do not remove '<', '>' or angle brackets used in programming lessons.
         if vtt:
@@ -349,16 +361,20 @@ def import_subtitles(data: str, duration: int) -> list[Cue]:
                 ),
             )
         line = compact(prose(line, unescape))
+        if "-->" in line:
+            raise DubError(f"字幕第 {n} 块含时间分隔符，请检查条目间空行。")
+        if not line or line == "--":
+            continue
         if re.fullmatch(r"(?:\[[^\]]+\]|\([^)]*\)|[♪♫\s]+)", line) and re.search(
             r"(?i)\b(?:applause|laughter|music|silence|cheering|laughs|sighs)\b|[♪♫]", line
         ):
             continue
-        if duration < parse_time(end) <= duration + 200:
-            end = stamp(duration)
-        blocks.append(f"{start} --> {end}\n{line}")
-    if not blocks:
+        if not has_text(line):
+            raise DubError(f"字幕第 {n} 块没有可读文字。")
+        cues.append(Cue(start, end, line))
+    if not cues:
         raise DubError("字幕中没有讲话内容。")
-    return parse_srt("\n\n".join(blocks), duration)
+    return cues
 
 
 def join_phrases(cues: list[Cue]) -> list[Cue]:
