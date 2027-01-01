@@ -1028,10 +1028,19 @@ def _coefficient(term):
     return _NUMBER.get(value, value) + (m[2] or "")
 
 
+def signed_sequence(text):
+    """Every value carries a sign. The lecturer may be dictating vector entries."""
+    return re.fullmatch(
+        rf"(?:(?:minus|negative|plus) {_SCALAR} ){{2,}}(?:minus|negative|plus) {_SCALAR}",
+        text.strip().rstrip(".,;:?!"),
+        re.I,
+    )
+
+
 def arithmetic(text):
     """Transcribe only a closed, completely parsed statement. Never evaluate it."""
     parts = _SAID.split(text)
-    if len(parts) < 3:
+    if len(parts) < 3 or signed_sequence(text):
         return None
     for i, term in enumerate(parts):
         if i % 2:
@@ -1061,13 +1070,26 @@ def arithmetic(text):
 
 _SIGN = re.compile(r"^(?:minus|negative) ", re.I)
 _ENTRY = re.compile(rf"(?:minus |negative )?{_SCALAR}", re.I)
-_COORDINATES = re.compile(
-    rf"(?<![\w./])({_ENTRY.pattern})\s+and\s+({_ENTRY.pattern})"
-    r"(?=$|[,.;:!?)](?!\d)|\s+(?:in|as|on|for|respectively|are|form)\b)",
+_ITEM = rf"(?:an? )?{_ENTRY.pattern}"
+_LIST = re.compile(
+    rf"(?<![\w./-]){_ITEM}(?:(?:,\s+(?:and\s+)?|\s+and\s+){_ITEM}){{1,15}}"
+    r"(?=$|[,.;:!?)](?!\d)|\s+(?:in|as|on|for|respectively|are|form|that|which)\b|"
+    r"\s+(?:and|or|but)\s+(?!an?\b))",
     re.I,
 )
 _VECTOR = re.compile(
     rf"\bvector ((?:{_ENTRY.pattern} ){{1,7}}{_ENTRY.pattern})(?=[.?!,;]?\s*$)", re.I
+)
+_END_VALUE = r"(?=$|[,.;:!?)](?!\d)|\s+(?:--|—|(?:which|that)\b))"
+_SIGNED_VALUE = re.compile(
+    rf"\b(is|was|be) (?:a )?((?:minus|negative) {_SCALAR}){_END_VALUE}", re.I
+)
+_VECTOR_NOUN = r"(?:vector|coordinates|ordered pair|(?:right|left)[- ]hand side)"
+_VECTOR_VALUE = re.compile(
+    rf"\b((?:{_VECTOR_NOUN}|solution)(?: [a-z])? "
+    r"(?:is|was|are|were|equals|(?:would|will|must|should|happened to) be)) "
+    rf"((?:{_SCALAR} ){{1,7}}{_SCALAR}){_END_VALUE}",
+    re.I,
 )
 _EQUATION_LEAD = re.compile(
     r"^(?:(?:and|but|or|so|then)\s+)?(?:(?:if|when|where|let|take|suppose|assume|"
@@ -1076,30 +1098,57 @@ _EQUATION_LEAD = re.compile(
 )
 
 
+def ambiguous_entries(text):
+    """'Vectors a one and a two' may name a₁ and a₂, not the values 1 and 2."""
+    if re.search(r"\b(?:vectors?|matri(?:x|ces)|rows?|columns?|basis|plane)\b", text, re.I):
+        for match in _LIST.finditer(text):
+            if len(re.findall(r"\ba ", match[0], re.I)) >= 2:
+                return match
+
+
 def spoken_equations(text):
     """Only rewrite complete equations and unambiguous signed enumerations in prose."""
 
     def render(term):
         return ("−" if _SIGN.match(term) else "") + _coefficient(_SIGN.sub("", term))
 
-    def signed_list(match):
-        left, right = match.groups()
-        if not (_SIGN.match(left) or _SIGN.match(right)):
+    def enumeration(match):
+        entries = [render(term) for term in _ENTRY.findall(match[0])]
+        return ", ".join(entries[:-1]) + " and " + entries[-1]
+
+    def coordinates(match):
+        entries = match[2].split()
+        # A group of three digits may instead be the tail of a large number.
+        if any(len(s) == 3 and s.isdigit() for s in entries[1:]):
             return match[0]
-        # e.g. “x minus two and three” has a binary minus, not a sign.
-        prefix = text[: match.start()].rstrip()
+        return match[1] + " (" + ", ".join(map(render, entries)) + ")"
+
+    def signed_list(match):
+        # Consume all entries together, including repeated articles and
+        # comma lists. Unsigned "a one and a two" could name a₁ and a₂.
+        if not re.search(r"\b(?:minus|negative) ", match[0], re.I):
+            return match[0]
+        prefix = match.string[: match.start()].rstrip()
+        # "x minus two and three" starts with a binary minus.
         if (
-            _SIGN.match(left)
+            match[0].lower().startswith("minus ")
             and prefix
             and not re.search(r"[,;:(]$|\b(?:and|are|is|with|of|contains?|has|have)$", prefix, re.I)
         ):
             return match[0]
         if re.search(r"\b(?:point|over|hundred|thousand)$", prefix, re.I):
             return match[0]
-        return render(left) + " and " + render(right)
+        if re.search(r"\ban? ", match[0], re.I):
+            return enumeration(match)
+        # Keep the original punctuation, especially before a continuation.
+        return _ENTRY.sub(lambda m: render(m[0]), match[0])
 
+    text = _LIST.sub(signed_list, text)
+    text = _SIGNED_VALUE.sub(lambda m: m[1] + " " + render(m[2]), text)
     # Unpunctuated components are common in dictated linear algebra. Require
     # independent context: a bare “vector zero three” could be a test case ID.
+    if re.search(rf"\b{_VECTOR_NOUN}\b", text, re.I):
+        text = _VECTOR_VALUE.sub(coordinates, text)
     if match := _VECTOR.search(text):
         if re.search(
             r"\b(?:components?|entries|coordinates?|(?:right|left)[- ]hand sides?|"
@@ -1107,11 +1156,14 @@ def spoken_equations(text):
             text,
             re.I,
         ):
-            entries = [render(term) for term in _ENTRY.findall(match[1])]
-            values = ", ".join(entries[:-1]) + " and " + entries[-1]
-            text = text[: match.start(1)] + "with components " + values + text[match.end() :]
+            text = (
+                text[: match.start(1)]
+                + "with components "
+                + enumeration(match)
+                + text[match.end() :]
+            )
     if not re.search(r"\b(?:equals|equal to)\b", text, re.I):
-        return _COORDINATES.sub(signed_list, text)
+        return text
     # Keep all explanatory text. A hesitation inside an expression must not
     # turn a unary minus into subtraction from the preceding equation.
     head = _EQUATION_LEAD.match(text).end()

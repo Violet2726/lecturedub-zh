@@ -453,6 +453,94 @@ class SemanticChecks(unittest.TestCase):
             self.assertIn("口述公式的运算范围有歧义", warnings(source, "y = −x²。"))
         self.assertEqual(_source_text("x minus y squared equals z."), "x minus y^2 equals z.")
 
+    def test_dictated_scalar_and_list_boundaries(self):
+        for source, normalized in (
+            ("If x is minus seven, continue.", "If x is −7, continue."),
+            ("The result must be negative 2.5.", "The result must be −2.5."),
+            ("I get a one and a one and a minus three.", "I get 1, 1 and −3."),
+            ("A negative two and an eight that give six.", "−2 and 8 that give six."),
+            (
+                "That matrix times this vector is twelve seven.",
+                "That matrix times this vector is (12, 7).",
+            ),
+            ("The coordinates are 4 3 7 6?", "The coordinates are (4, 3, 7, 6)?"),
+        ):
+            self.assertEqual(_source_text(source), normalized)
+        for text in (
+            "The point one two.",
+            "Test vector one two.",
+            "The vector is zero minus one.",
+            "The vector is zero point one two.",
+            "The solution is one two.",
+            "The right-hand side is 3 000.",
+            "The value is minus one point five.",
+            "It would be minus three hundred.",
+            "The answer is minus one over x.",
+            "A one and a two-bedroom apartment.",
+            "A one and a minus two percent change.",
+            "Use `vector is seven four` here.",
+        ):
+            self.assertEqual(_source_text(text), text)
+        ambiguous = "The plane is spanned by the vectors a one and a two."
+        self.assertEqual(_source_text(ambiguous), ambiguous)
+        self.assertIn("口述字母与下标的关系有歧义", warnings(ambiguous, "平面由向量一和二张成。"))
+        self.assertIn("数值正负号需核对", warnings("x is minus two.", "x 是减二。"))
+
+    def test_named_component_values_do_not_imply_a_product(self):
+        source = "For this component I have a three and a minus three that give zero."
+        self.assertEqual(warnings(source, "这个分量里有 3 和 −3，结果是零。"), [])
+        self.assertIn(
+            "列举分量时可能增加了运算", warnings(source, "这个分量里有 3 和 −3，相乘得到零。")
+        )
+        self.assertEqual(
+            warnings("The components 4 and 5 have product 20.", "分量 4 和 5 相乘得到 20。"), []
+        )
+
+    def test_signed_values_can_be_a_list_even_when_asr_omits_the_commas(self):
+        src = "Minus eleven minus eleven plus eleven."
+        self.assertEqual(_source_text(src), src)
+        for zh in ("负十一、负十一、正十一。", "−11 − 11 + 11。"):
+            self.assertIn("口述正负号与加减运算有歧义", warnings(src, zh))
+        result = _infer(None, src[:-1] + " equals minus eleven.", {}, None, 6)
+        self.assertEqual(result.text, "−11 − 11 + 11 等于 −11。")
+        self.assertEqual(result.notes, [])
+
+    def test_every_entry_in_a_spoken_list_keeps_its_sign(self):
+        src = "The second row is negative 1, 8, negative 1."
+        self.assertEqual(_source_text(src), "The second row is −1, 8, −1.")
+        self.assertEqual(warnings(src, "第二行是负一、八、负一。"), [])
+        for zh in ("第二行是负一、八、一。", "第二行是负一、八。"):
+            self.assertIn("各分量的数值与顺序需核对", warnings(src, zh))
+        src = "Integers like negative two, negative one, zero, one, and 2 onward."
+        self.assertEqual(_source_text(src), "Integers like −2, −1, 0, 1, and 2 onward.")
+        for src in ("Use x minus two, three, and four.", "Point two, negative five."):
+            self.assertEqual(_source_text(src), src)
+
+    def test_exact_sign_evidence_and_clause_boundary(self):
+        src = "This column has a minus four and a two and the last entry is a minus seven."
+        self.assertEqual(_source_text(src), "This column has −4 and 2 and the last entry is −7.")
+        self.assertNotIn("数值正负号需核对", warnings("x is minus one.", "x 是负1。"))
+        self.assertIn("数值正负号需核对", warnings("x is −1.", "x 是 1，y 是 −12。"))
+        repeated = "x is −1 and y is −1."
+        self.assertIn("数值正负号需核对", warnings(repeated, "x 是 −1 而 y 是 1。"))
+        self.assertNotIn("数值正负号需核对", warnings(repeated, "x 和 y 都是负一。"))
+
+    def test_keep_distinct_vector_claims_even_when_whole_lists_change_order(self):
+        source = "If the right-hand side B is twelve seven, the solution would be one two."
+        self.assertEqual(
+            _source_text(source),
+            "If the right-hand side B is (12, 7), the solution would be (1, 2).",
+        )
+        self.assertEqual(warnings(source, "当右端 B 是（12，7）时，解为（1，2）。"), [])
+        self.assertEqual(warnings(source, "解为（1，2），条件是右端 B 是（12，7）。"), [])
+        self.assertIn(
+            "向量与分量的对应需核对", warnings(source, "若右端 B 是（1，2），解为（12，7）。")
+        )
+        for wrong in ("十二点七", "（7，12）", "（12，12）"):
+            self.assertIn(
+                "各分量的数值与顺序需核对", warnings(source, f"右端 B 为{wrong}，解是（1，2）。")
+            )
+
     def test_components_are_ordered_inside_each_list(self):
         for src, good, bad in (
             ("One and minus four in the second row.", "第二行是一和负四。", "第二行是一减四。"),

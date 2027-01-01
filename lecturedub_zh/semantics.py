@@ -13,10 +13,12 @@ from .notation import (
     UNITS,
     _GREEK,
     _INTERVAL,
+    ambiguous_entries,
     arithmetic,
     formulas,
     linear_fractions,
     number,
+    signed_sequence,
     technical_spans,
     verbal_math,
     ungroup,
@@ -222,22 +224,29 @@ _POSITION = re.compile(
     rf"第\s*(\d+|[{_CN}]+)\s*([行列])",
     re.I,
 )
+_OWNER = re.compile(
+    r"(?<![a-z0-9_])([a-z]\d*)\s*(?:=|equals|is|was|(?:would|will|must|should|happened to) be|"
+    r"(?:正好|恰好|刚好|碰巧|就)?(?:是|为|等于))\s*[(（]\s*$",
+    re.I,
+)
 
 
 def _sequences(text):
     """Group adjacent, explicitly enumerated values; never treat arithmetic as a list."""
     values = []
-    stop = 0
+    start = stop = 0
     for match in _SCALAR.finditer(text):
         sep = text[stop : match.start()].strip()
         if values and not re.fullmatch(r"(?:,\s*)?and|[,，、和与及]", sep, re.I):
             if len(values) > 1:
-                yield tuple(values)
+                yield start, tuple(values)
             values = []
+        if not values:
+            start = match.start()
         values.append(_value(match[0]))
         stop = match.end()
     if len(values) > 1:
-        yield tuple(values)
+        yield start, tuple(values)
 
 
 def _components(text):
@@ -250,9 +259,14 @@ def _components(text):
             ordinal = m[1].lower()
             index = str(ORDINAL.index(ordinal)) if ordinal in ORDINAL else ordinal[:-2]
             rows.append(("行" if m[2].lower() == "row" else "列") + _value(index))
-    entries = list(_sequences(_POSITION.sub(" # ", text)))
+    plain = _POSITION.sub(" # ", text)
+    entries, owners = [], Counter()
+    for start, values in _sequences(plain):
+        entries.append(values)
+        if m := _OWNER.search(plain, 0, start):
+            owners[m[1], values] += 1
     indexed = Counter(zip(rows, entries)) if len(rows) == len(entries) else None
-    return Counter(entries), indexed
+    return Counter(entries), indexed, owners
 
 
 # A list can survive verbatim inside an invented calculation. Look for
@@ -677,6 +691,9 @@ def audit(source, target):
         if not re.search(r"(?<![a-zA-Z_])" + var + r"(?![a-zA-Z0-9_])", target, re.I):
             add("variable", "变量需核对", var, zh[:80])
     _polarity(en, zh, add)
+    # Match complete signed values, including repeated entries. The sign on
+    # −12 cannot account for −1, nor can a binary subtraction of one.
+    readings = Counter(_value(s) for s in re.findall(rf"负?[{_CN}]+(?:点[{_CN}]+)?", target_math))
     for span in src:
         if span.kind == "decade":
             year = span.text[:4]
@@ -690,12 +707,12 @@ def audit(source, target):
                 )
             if not any(form in compact for form in forms):
                 add("decade", "年代需核对", span.text, zh[:80])
-        if (
-            re.fullmatch(r"[-−]\d+(?:\.\d+)?", span.text)
-            and _tight(span.text) not in compact
-            and number(span.text) not in compact
-        ):
-            add("sign", "数值正负号需核对", span.text, zh[:80])
+        if re.fullmatch(r"[-−]\d+(?:\.\d+)?", span.text):
+            negative = _value(span.text)
+            if readings[negative]:
+                readings[negative] -= 1
+            elif readings[negative[1:]] or negative not in readings:
+                add("sign", "数值正负号需核对", span.text, zh[:80])
     expected = list(_relations(en))
     if expected:
         actual = list(_relations(zh))
@@ -723,15 +740,30 @@ def audit(source, target):
         add("binding", "数量与对象的对应需核对", *swapped)
     # A row can be explained before or after another row. The order and
     # multiplicity of the entries within each one are part of the claim.
-    if re.search(r"\b(?:vector|tuple|ordered pair|coordinates|row|column)\b", en, re.I):
-        sequences, positions = _components(en)
-        values, labels = _components(zh)
+    if re.search(
+        r"\b(?:vectors?|components?|tuple|ordered pair|coordinates|row|column|"
+        r"(?:left|right)[- ]hand side)\b",
+        en,
+        re.I,
+    ):
+        sequences, positions, owners = _components(en)
+        values, labels, assigned = _components(zh)
         if missing := sequences - values:
             add("sequence", "各分量的数值与顺序需核对", "、".join(next(iter(missing))), zh[:80])
         elif positions and labels and (missing := positions - labels):
             pos, group = next(iter(missing))
             add("sequence", "矩阵行列与分量需核对", pos + " → " + "、".join(group), zh[:80])
         elif sequences:
+            if sequences == values and len(sequences) > 1:
+                for symbol, group in owners - assigned:
+                    if any(name == symbol for name, _ in assigned):
+                        add(
+                            "binding",
+                            "向量与分量的对应需核对",
+                            symbol + " → " + "、".join(group),
+                            zh[:80],
+                        )
+                        break
             for source_op, target_op in _CALCULATIONS:
                 if (op := re.search(target_op, zh)) and not re.search(source_op, en, re.I):
                     add("operation", "列举分量时可能增加了运算", en[:100], op[0])
@@ -792,6 +824,10 @@ def audit(source, target):
     _, ambiguous = verbal_math(en)
     if ambiguous:
         add("scope", "口述公式的运算范围有歧义", ambiguous[0], zh[:80])
+    elif unclear := ambiguous_entries(en):
+        add("scope", "口述字母与下标的关系有歧义", unclear[0], zh[:80])
+    elif signs := signed_sequence(en):
+        add("scope", "口述正负号与加减运算有歧义", signs[0], zh[:80])
     for span in src:
         value = _tight(span.text)
         if (
