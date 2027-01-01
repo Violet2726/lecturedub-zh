@@ -9,6 +9,7 @@ from lecturedub_zh.translate import (
     _render_math,
     _powers,
     _infer,
+    _python_cue,
     _Line,
     _reflow,
     _source_text,
@@ -21,6 +22,27 @@ from lecturedub_zh.synthesize import spoken
 
 
 class LocalTranslation(unittest.TestCase):
+    def test_only_restore_spoken_names_in_a_recognized_python_context(self):
+        lecture = [
+            Cue(0, 3000, "Our Python function call returns none."),
+            Cue(3000, 6000, "The variables are in local scope."),
+        ]
+        terms = suggest_terms(lecture)
+        cue = Cue(6000, 9000, "And none is a value of type none type.")
+        updated = _python_cue(cue, terms, set(terms))
+        self.assertEqual(updated, Cue(6000, 9000, "And None is a value of type NoneType."))
+        self.assertEqual(cue.text, "And none is a value of type none type.")
+        self.assertEqual(_python_cue(cue, {}, set()), cue)
+        self.assertEqual(_python_cue(cue, terms | {"none type": "空类型"}, set(terms)), cue)
+        for text in (
+            "None of them will return none of these.",
+            "Compare `none` and 'none' with \"none\".",
+            "Use --none with src/none or none.txt and a_none.",
+        ):
+            q = Cue(0, 3000, text)
+            self.assertEqual(_python_cue(q, terms, set(terms)), q)
+            self.assertNotIn("None", terms_for(text, terms))
+
     def test_grid_dimensions_keep_order_and_distinguish_sizes_from_arithmetic(self):
         for source, expected in (
             ("We begin with a four-by-three image.", "We begin with a 4×3 image."),
@@ -294,6 +316,15 @@ class LocalTranslation(unittest.TestCase):
         with self.assertRaisesRegex(DubError, "重复.*未跳过"):
             _infer(model, source, {}, None, 2.5)
 
+    def test_literal_lists_can_change_separators_but_must_not_grow(self):
+        en = "We use if, elif, elif, elif, else."
+        for sep in ("、", "，", ", "):
+            zh = "我们用 " + sep.join(["if", "elif", "elif", "elif", "else"]) + "。"
+            self.assertNotIn("重复或多余解释", warnings(en, zh))
+            self.assertIn("重复或多余解释", warnings(en, zh + zh))
+            wrong = "我们用 " + sep.join(["elif"] * 4) + "。"
+            self.assertIn("重复或多余解释", warnings(en, wrong))
+
     def test_prompt_echo_is_rejected(self):
         for text in ["〖待翻译文本〗猜猜看", "【背景信息】不应出现", "<s2>错</s2>"]:
             self.assertIn("重复或多余解释", warnings("Guess.", text))
@@ -377,6 +408,21 @@ class SemanticReuse(unittest.TestCase):
         self.job.en.write_text(srt(cues))
         result = translate(self.job)
         return result["generated"], read_srt(self.job.zh, self.job.duration)
+
+    def test_spoken_literal_is_only_restored_in_the_automatic_translation_request(self):
+        from lecturedub_zh.subtitles import srt
+
+        text = "In local scope this Python function call returns none."
+        cues = [Cue(0, 4500, text)]
+        self.assertEqual(self.run_track(cues)[0], 1)
+        self.assertEqual(self.single.call_args.args[1], text.replace("none", "None"))
+        self.assertEqual(self.job.en.read_text(), srt(cues))
+        self.assertEqual(self.run_track(cues)[0], 0)
+        self.job.cfg["glossary"] = {"none": "空值"}
+        self.assertEqual(self.run_track(cues)[0], 1)
+        self.assertEqual(self.single.call_args.args[1], text)
+        self.assertEqual(self.single.call_args.args[2]["none"], "空值")
+        self.assertEqual(self.run_track(cues)[0], 0)
 
     def test_adopting_an_automatic_hint_protects_it_on_repair(self):
         cues = [

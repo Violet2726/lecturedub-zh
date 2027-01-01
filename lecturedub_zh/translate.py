@@ -34,7 +34,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v28"
+VERSION = "hy-mt3-03e24699-q8-utterance-v29"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -253,6 +253,29 @@ def _radicals(source):
     return hints
 
 
+_PYTHON_NONE = re.compile(
+    r"""(?<![\w./\\='"‘“-])none( ?type)?(?![\w/\\('"’”]|\.\w|\s+of\b)""", re.I
+)
+
+
+def _python_cue(cue, glossary, suggestions):
+    """Distinguish the Python singleton from a negative pronoun in model input."""
+    text = cue.text
+    if "None" not in suggestions or "none" not in text.lower():
+        return cue
+    if any(
+        key not in suggestions and "none" in key.lower() and key.lower() in text.lower()
+        for key in glossary
+    ):
+        return cue
+
+    def name(m):
+        value = "NoneType" if m[1] else "None"
+        return value if value in suggestions else m[0]
+
+    return Cue(cue.start, cue.end, prose(text, lambda s: _PYTHON_NONE.sub(name, s)))
+
+
 def terms_for(source, glossary):
     # Inline code has its own exact preservation rule.
     natural = without_code(source)
@@ -293,9 +316,7 @@ def terms_for(source, glossary):
             k: glossary[k]
             for k in sorted(glossary)
             if re.search(r"(?<![a-zA-Z0-9])" + re.escape(k) + r"(?![a-zA-Z0-9])", natural, re.I)
-            and (
-                k != "None" or glossary[k] != k or re.search(r"\bnone\b(?!\s+of\b)", natural, re.I)
-            )
+            and (k != "None" or glossary[k] != k or _PYTHON_NONE.search(natural))
         }
     )
 
@@ -353,13 +374,23 @@ def _amounts(text):
 
 
 def _new_repetition(source, translation):
-    # Repeated program output or literal data can be intentional. Match the
-    # whole run, once per occurrence, so one example cannot license a loop.
-    for match in re.finditer(r"(.{4,}?)\1{2,}", translation):
-        run = match[0].strip()
-        if not run or run not in source:
-            return True
-        source = source.replace(run, "\n", 1)
+    matches = list(re.finditer(r"(.{4,}?)\1{2,}", translation))
+    if not matches:
+        return False
+
+    # Repeated program output or literal data can be intentional. Allow the
+    # separator and spacing of a list to change in translation.
+    def as_list(text):
+        return re.sub(r"\s*[,，、]\s*", ",", text)
+
+    en, zh = as_list(source), as_list(translation)
+    for match in matches:
+        # Count both the run and its unit: the last item may not be
+        # followed by a separator and hence fall just outside the match.
+        for part in (match[0], match[1]):
+            literal = as_list(part).strip(" ,")
+            if not literal or zh.count(literal) > en.count(literal):
+                return True
     return False
 
 
@@ -1041,7 +1072,7 @@ def _load(
     start = time.monotonic()
     rows = []
     for group in _sentence_groups(cues):
-        members = [cues[j] for j in group]
+        members = [_python_cue(cues[j], glossary, suggestions) for j in group]
         # A bounded request can end mid-sentence. Carry its tail forward
         # as background without translating it again or adding target tags.
         context = _context(cues, group[0])
@@ -1092,7 +1123,7 @@ def _load(
             generated += len(members)
             progress("翻译", group[-1] + 1, len(cues))
         if role and checks is not None:
-            checks[digest(members[0].text, texts[0])] = role
+            checks[digest(cues[group[0]].text, texts[0])] = role
         rows.extend(Cue(c.start, c.end, t) for c, t in zip(members, texts, strict=True))
     if stats is not None:
         stats.update(
