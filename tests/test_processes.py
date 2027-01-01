@@ -198,7 +198,7 @@ with common._stream([sys.executable,"-c",child]) as stream:
 
 
 class WorkerProcesses(unittest.TestCase):
-    def child(self, program):
+    def child(self, program, *, idle=1.0):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from lecturedub_zh import cli
@@ -223,7 +223,7 @@ class WorkerProcesses(unittest.TestCase):
         with (
             patch.object(cli, "CODE", root),
             patch.object(cli, "ROOT", root),
-            patch.object(cli, "STAGE_IDLE", 1.0),
+            patch.object(cli, "STAGE_IDLE", idle),
             patch.object(cli, "STOP_GRACE", 0.3),
         ):
             return cli.child("align", job, gpu)
@@ -296,26 +296,31 @@ with open('resource.lock','a+b') as f:
     else:
         import fcntl
         fcntl.flock(f,fcntl.LOCK_EX)
-    with open('opened','w') as marker:marker.write(str(os.getpid()))
-    time.sleep(5)
+    with open('opening','w') as marker:marker.write(str(os.getpid()))
+    os.replace('opening','opened')
+    time.sleep(30)
+    open('expired','w').close()
 """
         program = (
             "import subprocess\nsignal.signal(signal.SIGINT,signal.SIG_IGN)\n"
             f"subprocess.Popen([sys.executable,'-c',{helper!r}])\n"
             "while not Path('opened').exists():time.sleep(.01)\n"
+            "os.utime(run)\n"
         )
         for stop in ("deadline", "crash"):
             with self.subTest(stop=stop):
+                # Give both interpreters time to start on a busy host. The
+                # last activity marks a live helper holding the actual lock.
                 if stop == "deadline":
                     with self.assertRaises(common.DubError) as expired:
-                        self.child(program + "time.sleep(5)")
+                        self.child(program + "time.sleep(30)", idle=4.0)
                     self.assertEqual(expired.exception.kind, "timeout")
                 else:
-                    result = self.child(program + "os._exit(19)")
+                    result = self.child(program + "os._exit(19)", idle=4.0)
                     self.assertEqual(result["returncode"], 19)
                 pid = int((self.worker_root / "opened").read_text())
                 # A signal is asynchronous. Observe kernel exit, not a fixed sleep,
-                # then demand a real lock acquisition before the five-second hold.
+                # then demand a real lock acquisition before natural expiry.
                 if os.name == "nt":
                     import _winapi
 
@@ -344,7 +349,7 @@ with open('resource.lock','a+b') as f:
                         finally:
                             os.close(fd)
                 with exclusive(self.worker_root / "resource.lock"):
-                    pass
+                    self.assertFalse((self.worker_root / "expired").exists())
 
     def test_active_long_worker_and_abnormal_exit(self):
         result = self.child(
