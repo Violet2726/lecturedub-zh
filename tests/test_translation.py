@@ -242,7 +242,7 @@ class SemanticReuse(unittest.TestCase):
         self.enterContext(
             patch(
                 "lecturedub_zh.translate._fluent_group",
-                side_effect=lambda m, c, t, a, rate, *, context: a,
+                side_effect=lambda m, c, t, a, rate, *, context, optional: a,
             )
         )
         self.single = self.enterContext(patch("lecturedub_zh.translate._infer", side_effect=single))
@@ -254,6 +254,19 @@ class SemanticReuse(unittest.TestCase):
         self.job.en.write_text(srt(cues))
         result = translate(self.job)
         return result["generated"], read_srt(self.job.zh, self.job.duration)
+
+    def test_adopting_an_automatic_hint_protects_it_on_repair(self):
+        cues = [
+            Cue(0, 2600, "Consider the operating system,"),
+            Cue(2600, 5900, "which never writes to disk."),
+            Cue(10000, 12000, "The task is complete."),
+        ]
+        self.assertEqual(self.run_track(cues)[0], 3)
+        self.assertEqual(self.run_track(cues)[0], 0)
+        # The hint is unchanged, but it is now required on every attempt.
+        self.job.cfg["glossary"] = {"operating system": "操作系统"}
+        self.assertEqual(self.run_track(cues)[0], 2)
+        self.assertEqual(self.run_track(cues)[0], 0)
 
     def test_model_evidence_follows_the_exact_bilingual_pair_across_reuse_and_edits(self):
         from lecturedub_zh.common import DubError, read, write
@@ -529,6 +542,26 @@ class SourceScoring(unittest.TestCase):
         model.source_loss.side_effect = [0.54, 0.51]
         self.assertEqual(_choose(model, src, [shorter, long]), shorter)
 
+    def test_time_credit_does_not_pay_for_dropping_a_symbol_across_clauses(self):
+        from lecturedub_zh.translate import _choose
+
+        def line(text, duration):
+            return _Line(text, [], (0, 0, 0), duration, 2.0)
+
+        source = "We have n equations and n unknowns."
+        full = (line("共有 n 个方程，", 2.4), line("以及 n 个未知数。", 2.3))
+        short = (line("n 个方程，", 1.9), line("以及未知数。", 1.6))
+        model = MagicMock()
+        for candidates in ([full, short], [short, full]):
+            model.source_loss.side_effect = [0.6 if p == full else 0.63 for p in candidates]
+            self.assertEqual(_choose(model, source, candidates), full)
+        # Anaphora can be faithful. A symbol count alone is not a veto.
+        source = "Declare x, and set x to 2."
+        verbose = (line("先声明变量 x，", 2.4), line("再将 x 设为 2。", 2.3))
+        concise = (line("声明 x，", 1.4), line("令其为 2。", 1.5))
+        model.source_loss.side_effect = [0.6, 0.58]
+        self.assertEqual(_choose(model, source, [verbose, concise]), concise)
+
     def test_only_total_speech_pressure_requests_concision(self):
         from lecturedub_zh.translate import _fluent_group
 
@@ -546,6 +579,30 @@ class SourceScoring(unittest.TestCase):
             5,
         )
         self.assertIn("25字以内", model.generate.call_args.args[0])
+
+    def test_unsupported_operation_retries_the_group_with_all_required_terms(self):
+        from lecturedub_zh.translate import _fluent_group
+
+        cues = [
+            Cue(0, 2800, "In data.py, read the sample,"),
+            Cue(2800, 5900, "the vector with components 7 and 3."),
+        ]
+        hints = {"data.py": "data.py", "sample": "样本", "vector": "向量"}
+        anchors = ["在 data.py 中读取样本，", "向量的分量是 7 和 3。"]
+        model = MagicMock()
+        model.generate.side_effect = [
+            "在 data.py 中读取样本，把 7 和 3 加到向量上。",
+            "".join(anchors),
+        ]
+        parts = _fluent_group(model, cues, hints, anchors, 5.6, optional={"vector"})
+        self.assertEqual(parts, anchors)
+        original, retry = (c.args[0] for c in model.generate.call_args_list)
+        self.assertEqual(original.replace("vector 翻译成 向量\n", ""), retry)
+        self.assertIn("sample 翻译成 样本", retry)
+        self.assertIn("data.py 翻译成 data.py", retry)
+        # No punctuation to split on, no evidence of an altered fact.
+        model.generate.side_effect = ["在 data.py 中读取样本向量的分量 7 和 3。"]
+        self.assertIsNone(_fluent_group(model, cues, hints, anchors, 5.6, optional={"vector"}))
 
     def test_source_loss_cannot_override_a_structural_conflict(self):
         from lecturedub_zh.translate import _infer

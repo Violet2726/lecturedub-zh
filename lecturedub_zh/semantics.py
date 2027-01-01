@@ -255,6 +255,25 @@ def _components(text):
     return Counter(entries), indexed
 
 
+# A list can survive verbatim inside an invented calculation. Look for
+# explicit binary operations, not punctuation, signed entries or the 和
+# joining the final two components. A paraphrase is possible, so ask for
+# review instead of changing a verb in an existing translation.
+_CALCULATIONS = (
+    (
+        r"\+|\b(?:plus|add(?:s|ed|ing|ition)?|sums?|total|combin(?:e[ds]?|ing)|put together)\b",
+        r"相加|(?<!增)加(?:到|在|上)|求和|之和",
+    ),
+    (
+        r"(?:\d|\)|\b[a-z])\s*[-−]\s*(?:\d|\(|[a-z]\b)|"
+        r"\b(?:minus|subtract\w*|less|differences?|remove\w*)\b",
+        r"相减|减去|之差",
+    ),
+    (r"[×*]|\b(?:times|multipl\w*|products?|scaled?|dot|cross)\b", r"相乘|乘以|之积|[点叉]乘"),
+    (r"[/÷]|\b(?:over|divid\w*|division|quotients?|ratios?|per)\b", r"相除|除以|之商"),
+)
+
+
 def _binding_swap(en, zh):
     """Compare parallel statements by shared labels, not by mention order."""
     if len(_SCALAR.findall(en)) < 2:
@@ -492,6 +511,22 @@ def _without_literals(text, spans, *, quantities=False):
     return "".join(pieces) + text[start:]
 
 
+def _variables(text, spans):
+    # Unit symbols, identifiers and command switches are not free variables.
+    exposed = _without_literals(text, spans, quantities=True)
+    return re.findall(r"(?<![\w'’.-])([a-zA-Zα-ω]\d+|[b-df-np-z])(?!\w)", exposed)
+
+
+def variable_deficit(source, target):
+    """Count missing mentions across a whole utterance, allowing cues to share a label."""
+    required = Counter(v.lower() for v in _variables(source, technical_spans(source)))
+    if not required:
+        return 0
+    plain = _without_literals(target, technical_spans(target), quantities=True)
+    seen = Counter(re.findall(r"(?<![a-z_])[a-zα-ω]\d*(?![a-z\d_])", plain.lower()))
+    return sum((required - seen).values())
+
+
 def _relation_mismatch(expected, actual):
     pending = list(actual)
     for row in expected:
@@ -638,11 +673,7 @@ def audit(source, target):
         add("fraction", "分子分母需核对", "、".join(shares), zh[:80])
     target_readings = {math_key(span.reading) for span in dst}
     target_math = math_key(formulas(zh)) if any(s.kind == "formula" for s in src) else ""
-    # Unit symbols, identifiers and command switches are not free variables.
-    exposed = _without_literals(source, src, quantities=True)
-    for var in dict.fromkeys(
-        re.findall(r"(?<![\w'’.-])([a-zA-Zα-ω]\d+|[b-df-np-z])(?!\w)", exposed)
-    ):
+    for var in dict.fromkeys(_variables(source, src)):
         if not re.search(r"(?<![a-zA-Z_])" + var + r"(?![a-zA-Z0-9_])", target, re.I):
             add("variable", "变量需核对", var, zh[:80])
     _polarity(en, zh, add)
@@ -700,6 +731,11 @@ def audit(source, target):
         elif positions and labels and (missing := positions - labels):
             pos, group = next(iter(missing))
             add("sequence", "矩阵行列与分量需核对", pos + " → " + "、".join(group), zh[:80])
+        elif sequences:
+            for source_op, target_op in _CALCULATIONS:
+                if (op := re.search(target_op, zh)) and not re.search(source_op, en, re.I):
+                    add("operation", "列举分量时可能增加了运算", en[:100], op[0])
+                    break
     if "至" in en:
         limits = Counter(tuple(map(_value, pair)) for pair in _LIMITS.findall(zh))
         for m in _LIMITS.finditer(en):

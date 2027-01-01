@@ -31,10 +31,10 @@ from .notation import (
     spoken_equations,
     arithmetic,
 )
-from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check
+from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v21"
+VERSION = "hy-mt3-03e24699-q8-utterance-v22"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -649,14 +649,21 @@ def _choose(model, src, plans):
     def pressure(plan):
         return max(line.pressure for line in plan)
 
-    lowest = min(map(pressure, eligible))
+    # Repeated symbols can play different roles, or just be disfluencies.
+    # Do not reward dropping one for speed. A natural ellipsis can still
+    # win on meaning, without requiring the same count in each timed cue.
+    source = _source_text(src)
+    _, lowest = min(
+        (variable_deficit(source, "".join(line.text for line in plan)), pressure(plan))
+        for plan in eligible
+    )
 
     def cost(plan):
         # Bound the difference between candidates, so that a clear loss
         # of meaning cannot win on speed. Clipping the absolute penalties
         # would make two fast translations indistinguishable on timing.
         score = model.source_loss(src, "".join(line.text for line in plan))
-        return score + min(math.log(1.5), pressure(plan) - lowest)
+        return score + min(math.log(1.5), max(0, pressure(plan) - lowest))
 
     return min(eligible, key=cost)
 
@@ -860,7 +867,7 @@ def _reflow(cues, anchors, paragraph, pace=5.7):
     return states[len(paragraph)][1]
 
 
-def _fluent_group(model, cues, terms, anchors, pace, *, context=()):
+def _fluent_group(model, cues, terms, anchors, pace, *, context=(), optional=()):
     source = " ".join(_source_text(c.text) for c in cues)
     source = re.sub(
         r"(?<!\b[A-Z])\.\s+(?=(?:and|but|or|is|are|were|was|which|that|to|of)\b)", " ", source
@@ -876,11 +883,23 @@ def _fluent_group(model, cues, terms, anchors, pace, *, context=()):
         )
     else:
         task = "将以下文本翻译为简体中文。\n注意翻译的风格要严格符合〖简洁、地道的视频讲解，口语自然流畅〗"
-    paragraph = compact(model.generate(_conditioned(source, terms, context, task), 640))
-    return _reflow(cues, anchors, paragraph, pace)
+
+    def attempt(hints):
+        return compact(model.generate(_conditioned(source, hints, context, task), 640))
+
+    paragraph = attempt(terms)
+    parts = _reflow(cues, anchors, paragraph, pace)
+    # A suggested translation can turn a relation into a different one.
+    # Only retry a failed partition with independent whole-sentence evidence.
+    # Keep the authored glossary, technical literals and original anchors.
+    if not parts and optional and any(e["code"] != "scope" for e in audit(source, paragraph)):
+        retry = attempt({k: v for k, v in terms.items() if k not in optional})
+        if not any(e["code"] != "scope" for e in audit(source, retry)):
+            parts = _reflow(cues, anchors, retry, pace)
+    return parts
 
 
-def _translate_group(model, cues, terms, context, pace):
+def _translate_group(model, cues, terms, context, pace, *, optional=()):
     """Translate an utterance before deciding how each timed clause will sound.
 
     A fluent Chinese sentence may move the object of a verb to the preceding
@@ -914,7 +933,13 @@ def _translate_group(model, cues, terms, context, pace):
     ):
         return tuple(line.text for line in fallback)
     natural = _fluent_group(
-        model, cues, hints, anchors or [line.text for line in fallback], pace, context=context
+        model,
+        cues,
+        hints,
+        anchors or [line.text for line in fallback],
+        pace,
+        context=context,
+        optional=optional,
     )
     plans = []
     for parts in (natural, anchors):
@@ -946,7 +971,9 @@ def _context(cues, i):
     return cues[first:i]
 
 
-def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None, checks=None):
+def _load(
+    cues, glossary, folder, device="auto", *, suggestions=(), pace=5.7, stats=None, checks=None
+):
     """Commit a whole semantic group together, or regenerate it together.
 
     The prompt and reflow use every member's terms and exact duration. Absolute
@@ -965,12 +992,19 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None, checks
         if len(group) > 1 and context and _ends_sentence(cues, group[0] - 1):
             context = []
         terms = [terms_for(_source_text(c.text), glossary) for c in members]
+        optional = set()
+        if len(members) > 1 and suggestions:
+            optional = {k for t in terms for k, v in t.items() if k in suggestions and k != v}
+            if optional:
+                for cue in members:
+                    optional.difference_update(terms_for(_source_text(cue.text), {}))
         key = digest(
             VERSION,
             device,
             pace,
             [(c.text, c.length) for c in members],
             terms,
+            sorted(optional),
             [CONTEXT_PROMPT, *(c.text for c in context)] if context else [],
         )
         tag = folder / (key + ".json")
@@ -989,7 +1023,9 @@ def _load(cues, glossary, folder, device="auto", *, pace=5.7, stats=None, checks
                 t0 = time.monotonic()
                 engine = Translator()
                 load_seconds = time.monotonic() - t0
-            texts = _translate_group(engine if needs_model else None, members, terms, context, pace)
+            texts = _translate_group(
+                engine if needs_model else None, members, terms, context, pace, optional=optional
+            )
             # A fluent multi-cue translation may intentionally move a predicate.
             role = (
                 role_check(engine, _source_text(members[0].text), texts[0])
@@ -1174,7 +1210,7 @@ def translate(job: Job):
     device = job.cfg.get("mt_device", "auto")
     reference = read(job.run / "reference.json", {}).get("reference") or {}
     pace = _reference_pace(reference)
-    key = digest(VERSION, device, sources, glossary, pace, CONTEXT_PROMPT)
+    key = digest(VERSION, device, sources, glossary, user, pace, CONTEXT_PROMPT)
     if target and old.get("key") == key:
         return dict(
             summary=f"复用可编辑中文字幕 {len(target)} 条",
@@ -1185,7 +1221,14 @@ def translate(job: Job):
         )
     stats, checks = {}, {}
     automatic, n = _load(
-        en, glossary, job.cache_dir("translations"), device, pace=pace, stats=stats, checks=checks
+        en,
+        glossary,
+        job.cache_dir("translations"),
+        device,
+        suggestions=glossary.keys() - user.keys(),
+        pace=pace,
+        stats=stats,
+        checks=checks,
     )
     final, kept = automatic, 0
     if target:

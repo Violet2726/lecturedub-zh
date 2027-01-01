@@ -477,6 +477,28 @@ class SemanticChecks(unittest.TestCase):
             self.assertIn("矩阵行列与分量需核对", warnings(source, swapped))
         self.assertFalse(warnings(source, "第 2 行为八、九，第一行是三和四。"))
 
+    def test_an_intact_list_does_not_authorize_a_new_calculation(self):
+        for source, literal, computed in (
+            ("The column contains 7 and 8.", "这一列有7和8。", "这一列是7和8之积。"),
+            ("The coordinates are 5 and 6.", "坐标为五和六。", "把坐标五和六相除。"),
+            ("Take the vector with entries 3 and 9.", "取分量为3和9的向量。", "把3和9加到向量上。"),
+            ("The second row is 8 and 2.", "第二行是8和2。", "第二行是8和2之差。"),
+            ("Here the right-hand column has 8 and 2.", "右列有八和二。", "右列取八和二之差。"),
+        ):
+            self.assertEqual([], warnings(source, literal))
+            self.assertIn("列举分量时可能增加了运算", warnings(source, computed))
+        for source, target in (
+            ("Add the vectors 1 and 2.", "把向量1和2相加。"),
+            ("Multiply the coordinates 8 and 4.", "把坐标八和四相乘。"),
+            ("Find the quotient of entries 3 and 5 in that column.", "求这一列中3和5之商。"),
+            ("Find the difference of coordinates 4 and 3.", "求坐标4和3之差。"),
+            ("Sum the entries 2 and 3 of this column.", "这一列取二和三之和。"),
+            ("This vector has entries 6 and 2 after x-y.", "x和y之差对应的向量分量是六和二。"),
+        ):
+            self.assertNotIn("列举分量时可能增加了运算", warnings(source, target))
+        # Plural indices identify objects, and may move with their labels.
+        self.assertEqual([], warnings("Rows 4 and 5 are empty.", "第5行和第4行都是空的。"))
+
     def test_closed_statements_keep_display_and_pronunciation_without_mt(self):
         from lecturedub_zh.language import spoken
 
@@ -693,6 +715,14 @@ class SemanticChecks(unittest.TestCase):
         ]:
             with self.subTest(src=src):
                 self.assertIn("变量需核对", warnings(src, wrong))
+
+    def test_variable_mentions_do_not_count_files_units_or_identifier_prefixes(self):
+        from lecturedub_zh.semantics import variable_deficit
+
+        self.assertEqual(variable_deficit("Wait 5 s.", "等五秒。"), 0)
+        source = "In x1.py, pass x1 and use x1 again."
+        self.assertEqual(variable_deficit(source, "在 x1.py 里传入 x1，再用 x10。"), 1)
+        self.assertEqual(variable_deficit(source, "在 x1.py 里传入 x1，再用 x1。"), 0)
 
     def test_operator_changes_and_longer_power_prefixes_are_not_equivalent(self):
         for src, good, wrong in [
