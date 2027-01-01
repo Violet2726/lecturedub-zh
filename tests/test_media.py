@@ -372,6 +372,24 @@ class Media(unittest.TestCase):
             with self.assertRaisesRegex(DubError, "时间窗"):
                 list(audio_windows(path, [(3000, 4500), (2500, 2700)]))
 
+    def test_ebu_meter_keeps_peak_in_partial_tail_and_does_not_pad_loudness(self):
+        from scripts.verify import programme_levels
+
+        rate = 48000
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "speech.wav"
+            body = 0.1 * np.sin(2 * np.pi * 1000 * np.arange(rate) / rate)
+            sf.write(path, body, rate, subtype="FLOAT")
+            steady = programme_levels(path)
+            self.assertAlmostEqual(steady["integrated_lufs"], -23, delta=0.15)
+            self.assertAlmostEqual(steady["true_peak_dbtp"], -20, delta=0.15)
+            tail = np.zeros(rate // 10 - 1)
+            tail[-1] = 0.95
+            sf.write(path, np.r_[body, tail], rate, subtype="FLOAT")
+            mixed = programme_levels(path)
+            self.assertEqual(mixed["integrated_lufs"], steady["integrated_lufs"])
+            self.assertAlmostEqual(mixed["true_peak_dbtp"], -0.45, delta=0.15)
+
     def test_long_asr_reads_blocks_and_checks_caches(self):
         from lecturedub_zh.recognize import _recognize
         from lecturedub_zh.common import read

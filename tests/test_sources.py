@@ -19,6 +19,58 @@ from lecturedub_zh.translate import translate
 
 
 class TranscriptTest(unittest.TestCase):
+    def test_distinguish_same_duration_excerpts_and_unmarked_clips(self):
+        from scripts.verify import example_info
+
+        tags = dict(title="CS50P excerpt, 32.009s")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("scripts.verify.probe", return_value={"format": {"tags": tags}}),
+        ):
+            job = Job(dict(input="src", output=tmp, run=tmp, media=dict(duration=600000)))
+            for wrong in ("ten-minutes", "one-minute"):
+                with self.assertRaisesRegex(DubError, "--example"):
+                    example_info(job, wrong)
+            self.assertTrue(example_info(job, "course-600")["cut_tag_matched"])
+            tags.clear()
+            self.assertFalse(example_info(job, "course-600")["cut_tag_matched"])
+            with self.assertRaisesRegex(DubError, "--example"):
+                example_info(job, "linear")
+
+    def test_measure_the_recognizer_separately_from_the_working_script(self):
+        from lecturedub_zh.common import sha
+        from scripts.verify import english_evidence
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("scripts.verify.official_cues", return_value=[(0, "State is unchanged.")]),
+        ):
+            job = Job(dict(input="src", output=tmp, run=tmp, media=dict(duration=2500)))
+            source = job.cache / "asr.json"
+            script = [Cue(0, 2000, "State is unchanged.")]
+            raw = [dict(text=s, start=i * 500) for i, s in enumerate("state is changed".split())]
+
+            def save(backend, words):
+                write(source, dict(backend=backend, words=words))
+                write(
+                    job.run / "asr.json",
+                    dict(cached=True, artifacts={".cache/asr.json": sha(source)}),
+                )
+                return english_evidence(job, "sample", script)
+
+            result = save("cpu", raw)
+            self.assertEqual(result["english"]["edits"], 0)
+            self.assertFalse(result["english"]["matches_asr_tokens"])
+            self.assertEqual(result["asr_output"]["edits"], 1)
+            self.assertTrue(result["asr_output"]["reused"])
+            self.assertEqual(result["asr_anchors"]["matched"], 1)
+            imported = save("subtitles", [])
+            self.assertIsNone(imported["asr_output"])
+            self.assertIsNone(imported["asr_anchors"])
+            write(source, dict(backend="cpu", words=raw))
+            with self.assertRaisesRegex(DubError, "识别记录"):
+                english_evidence(job, "sample", script)
+
     def test_webvtt(self):
         data = """WEBVTT
 

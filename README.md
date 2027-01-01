@@ -210,11 +210,17 @@ Windows 工作站可以向本机磁盘交付。强制退出可能在目标盘留
 .venv/bin/python scripts/verify.py jobs/lesson
 .venv/bin/python scripts/verify_mix.py jobs/lesson
 .venv/bin/python scripts/verify_translation.py
+.venv/bin/python scripts/verify_translation.py --generate
 .venv/bin/python -m unittest discover -s tests -v
 node tests/test_export.cjs
 ```
 
-第一条完整解码，逐帧核对显示时间，分别检查视频、中文和可选原声音轨时长，并检查语音覆盖、混音延迟与字幕。压字模式会为每屏抽取一帧，分别检查中英文字形与描边。第二条直接回听最终 AAC 音轨，记录为 `mix-check.json`。第三条用固定英中对照句检验翻译模型的候选选择能力，列出评分未能区分的反例。可选的声纹评估需在联网准备阶段先执行 `.venv/bin/python scripts/assets.py --groups evaluation`，然后为 `verify.py` 增加 `--speaker`。声纹余弦只能用于比较，不能换算成真人相似百分比。
+* `verify.py` 完整解码，逐帧核对显示时间，分别检查视频、中文和可选原声音轨时长，并检查语音覆盖、混音延迟与字幕。压字模式会为每屏抽取一帧，分别检查中英文字形与描边。`verification.json` 的 `programme_levels` 记录解码后第一音轨的综合响度（LUFS）、响度范围（LU）和真峰值（dBTP）。很短的片段可能没有可用的综合响度，响度范围也不宜与完整课程比较。
+* 对[已准备的样例](examples/README.md)可加 `--example linear` 等对应名称。脚本核对时长、可用的裁切标记和参考字幕的校验和。无裁切标记时请自行确认原片区间。`english` 衡量本次工作英文稿，`asr_output` 和 `asr_anchors` 单列识别词及其时间，对导入字幕为空。`reused` 表示本轮是否复用了识别结果。词错误率按英文和数字分词，公式排版、同义写法也可能计错。
+* `verify_mix.py` 回听最终 AAC 音轨，记录为 `mix-check.json`。请结合原声、画面和中文实听判断读法、遗漏与同步。
+* `verify_translation.py` 用固定英中对照句检验候选排序，列出评分未能区分的反例。加 `--generate` 后仅向引擎提供独立英文原句，以估算时长生成译文和朗读稿。两者均需另用连续课程检验上下文效果。
+
+可选的声纹评估需在联网准备阶段先执行 `.venv/bin/python scripts/assets.py --groups evaluation`，然后为 `verify.py` 增加 `--speaker`。声纹余弦只能用于比较，不能换算成真人相似百分比。
 
 贡献前请运行测试，功能修改补充回归用例。普通问题请提供版本、发行版、GPU 型号、触发步骤与脱敏错误。涉及隐私的问题请通过维护者的非公开渠道联系。不要在公开问题、源码或测试中提交个人视频、录音、声纹、真实字幕、账号信息或整份任务目录。
 

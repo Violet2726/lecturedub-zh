@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import math
 from contextlib import ExitStack
 from dataclasses import replace
 import tempfile
@@ -71,21 +72,46 @@ def official(example):
     return " ".join(s for _, s in official_cues(example))
 
 
+def _tokens(text):
+    return re.findall(r"[a-z0-9]+", text.lower().replace("’", "'").replace("'", ""))
+
+
+def example_info(job, example):
+    """Catch mismatched cuts before comparing to a perfectly valid, unrelated transcript."""
+    from scripts.sample import CUTS, MIT, SRT_SUM
+
+    _, start, length = next(cut for cut in CUTS if cut[0] == example)
+    lecture = MIT.get(example)
+    title = probe(job.source)["format"].get("tags", {}).get("title", "")
+    # The two 600 s CS50P excerpts have distinct reference clocks. Earlier
+    # inputs and independent re-encodes may have no title identifying the cut.
+    stamp = re.fullmatch(r"(.+) excerpt, (\d+\.\d{3})s", title)
+    name = lecture.speaker if lecture else "CS50P"
+    if abs(job.duration - round(length * 1000)) > 40 or (
+        stamp and (stamp[1] != name or float(stamp[2]) != start)
+    ):
+        raise DubError("样例时长或裁切标记与 --example 不一致。")
+    return dict(
+        name=example,
+        start_s=start,
+        duration_s=length,
+        cut_tag_matched=bool(stamp),
+        transcript_sha256=lecture.checksum if lecture else SRT_SUM,
+    )
+
+
 def timing_stats(example, words):
     """Compare independent caption anchors to token times at exact lexical matches."""
     from rapidfuzz.distance import Levenshtein
 
-    def norm(s):
-        return re.findall(r"[a-z0-9]+", s.lower().replace("’", "'").replace("'", ""))
-
     ref, hyp, anchors, stamps = [], [], {}, []
     for ts, text in official_cues(example):
-        tokens = norm(text)
+        tokens = _tokens(text)
         if tokens:
             anchors[len(ref)] = ts
             ref.extend(tokens)
     for word in words:
-        tokens = norm(word["text"])
+        tokens = _tokens(word["text"])
         hyp.extend(tokens)
         stamps.extend([word["start"]] * len(tokens))
     diff = []
@@ -138,15 +164,11 @@ def intro_audio(job):
     )
 
 
-def asr_stats(example, en):
+def _word_errors(ref, hyp):
     from rapidfuzz.distance import Levenshtein
 
-    def normalize(s):
-        s = s.lower().replace("’", "'").replace("'", "")
-        return re.findall(r"[a-z0-9]+", s)
-
-    ref = normalize(official(example))
-    hyp = normalize(" ".join(x.text for x in en))
+    if not ref:
+        raise DubError("参考字幕没有可用于计算词错误率的英文。")
     ops = Levenshtein.opcodes(ref, hyp)
     deletions = sum(op.src_end - op.src_start for op in ops if op.tag == "delete")
     insertions = sum(op.dest_end - op.dest_start for op in ops if op.tag == "insert")
@@ -154,7 +176,7 @@ def asr_stats(example, en):
     word_errors = Levenshtein.distance(ref, hyp)
     return dict(
         reference_words=len(ref),
-        recognized_words=len(hyp),
+        hypothesis_words=len(hyp),
         edits=word_errors,
         wer=round(word_errors / len(ref), 5),
         insertions=insertions,
@@ -165,6 +187,37 @@ def asr_stats(example, en):
             for op in ops
             if op.tag == "delete" and op.src_end - op.src_start >= 4
         ],
+    )
+
+
+def english_evidence(job, example, en):
+    """Compare working subtitles and ASR separately, even after manual correction."""
+    receipt = read(job.run / "asr.json", {})
+    path = job.cache / "asr.json"
+    if not path.is_file() or sha(path) != receipt.get("artifacts", {}).get(".cache/asr.json"):
+        raise DubError("英文识别记录与本次成片不一致，无法验证识别结果。")
+    source = read(path)
+    reference = _tokens(official(example))
+    working = _tokens(" ".join(cue.text for cue in en))
+    words = source["words"] if source["backend"] != "subtitles" else []
+    recognized = _tokens(" ".join(word["text"] for word in words))
+    return dict(
+        english=dict(
+            basis="en.srt",
+            origin=source["backend"],
+            matches_asr_tokens=(working == recognized) if words else None,
+            **_word_errors(reference, working),
+        ),
+        asr_output=(
+            dict(
+                basis="recognized_words",
+                reused=receipt["cached"],
+                **_word_errors(reference, recognized),
+            )
+            if words
+            else None
+        ),
+        asr_anchors=timing_stats(example, words) if words else None,
     )
 
 
@@ -245,6 +298,39 @@ def audio_windows(path, spans, *, rate=16000, channels=1, levels=None):
             while len(read_block(65536)):
                 pass
             levels.update(peak=peak, dbfs=10 * np.log10(energy / max(1, total * channels) + 1e-12))
+
+
+def programme_levels(path):
+    """Measure the decoded first track, including the last partial 100 ms block."""
+    # Flush both a partial 100 ms block and the oversampling filter delay.
+    # Keep I and LRA from the last complete block before this zero padding.
+    measured, previous, current = {}, {}, {}
+    with ff_stream(
+        "-i",
+        path,
+        "-map",
+        "0:a:0",
+        "-af",
+        "apad=pad_dur=0.2,ebur128=peak=true:metadata=1,ametadata=print:file=-",
+        "-f",
+        "null",
+        "-",
+    ) as stream:
+        for line in stream:
+            if line.startswith(b"frame:"):
+                measured, previous, current = previous, current, {}
+            key, _, value = line.partition(b"=")
+            if key in (b"lavfi.r128.I", b"lavfi.r128.LRA", b"lavfi.r128.true_peak"):
+                current[key] = float(value)
+    peak = current.get(b"lavfi.r128.true_peak", 0)
+    if peak <= 0 or not math.isfinite(peak):
+        raise DubError("未测到有效的成片真峰值。")
+    integrated = measured.get(b"lavfi.r128.I", -70)
+    return dict(
+        integrated_lufs=round(integrated, 2) if integrated > -70 else None,
+        range_lu=round(measured.get(b"lavfi.r128.LRA", 0), 2),
+        true_peak_dbtp=round(20 * math.log10(peak), 2),
+    )
 
 
 def mix_sync(timeline, pcm, lines, levels=None):
@@ -511,6 +597,8 @@ def verify(job, example=None):
     audio = next(x for x in out["streams"] if x["codec_type"] == "audio")
     if sha(job.source) != job.cfg["sha256"]:
         raise DubError("原片已变化。")
+    if example:
+        result["example"] = example_info(job, example)
     en, zh = read_srt(job.en, job.duration), read_srt(job.zh, job.duration)
     report = checked_report(job, timeline=True)
     files = report["files"]
@@ -541,9 +629,7 @@ def verify(job, example=None):
             raise DubError("保留的原声与所选片源音轨不一致。")
         result["original_audio_identical"] = True
     if example:
-        result["english"] = asr_stats(example, en)
-        words = read(job.cache / "asr.json")["words"]
-        result["asr_anchors"] = timing_stats(example, words) if words else None
+        result.update(english_evidence(job, example, en))
         if example == "ten-minutes":
             result["original_music"] = intro_audio(job)
     with sf.SoundFile(job.cache / "mandarin.wav") as timeline:
@@ -600,6 +686,7 @@ def verify(job, example=None):
         speech_check_error=round(qc_edits / qc_units, 5) if qc_units else None,
         audio_rms_dbfs=round(float(levels["dbfs"]), 2),
         audio_peak=round(levels["peak"], 5),
+        programme_levels=programme_levels(job.mp4),
         sha256={
             "video": files["dubbed.mp4"],
             "zh_srt": files["zh.srt"],
