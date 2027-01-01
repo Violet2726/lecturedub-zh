@@ -35,6 +35,7 @@ CUTS = [
     ("course-600", 32.009, 600),
     ("linear", 145.110, 67.830),
     ("scope", 1150.330, 147.160),
+    ("bayes", 912.400, 140.000),
 ]
 # Speech-only cuts need the MP4 boxes and the corresponding media bytes.
 # Include the preceding keyframe; don't force a short test to fetch the entire section.
@@ -107,6 +108,24 @@ MIT = {
         "89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt",
         "28abb23043ebb5aaf7a69d0aeff05d24a7604a91cdb60dbf30ccbc679300e85d",
         4411,
+    ),
+    "bayes": Lecture(
+        "https://archive.org/download/MIT6.041F10/MIT6_041F11_lec02_300k.mp4",
+        118074745,
+        (
+            (0, 2782030, "eab5c87b47eb46b8a83de5e31ba0b2193ce2d0ce6e22dcdfd14b64e8711b2151"),
+            (
+                42793088,
+                47107309,
+                "c8ec19a7922bdf50c78964adef35efcba8fb26a1a15796e389b1f1ba46c3bf46",
+            ),
+        ),
+        "6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/",
+        "lecture-2-video/",
+        "John Tsitsiklis, 6.041SC Lecture 2",
+        "TluTv5V0RmE_captions.webvtt",
+        "866801c0e16b470b7e013f64e3a24a382c366b40d62f799d330d76e521af3f10",
+        4196,
     ),
 }
 

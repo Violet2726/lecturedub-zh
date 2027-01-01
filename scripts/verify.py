@@ -52,7 +52,9 @@ def official_cues(example):
     for i, line in enumerate(lines):
         if "-->" not in line:
             continue
-        a, b = map(parse_time, line.strip().split(" --> "))
+        # WebVTT permits positioning settings after the cue end.
+        begin, end = line.strip().split(" --> ")
+        a, b = parse_time(begin), parse_time(end.split()[0])
         if start * 1000 <= (a + b) / 2 < (start + length) * 1000:
             body = []
             for row in lines[i + 1 :]:

@@ -49,10 +49,10 @@
 
 ## MIT OpenCourseWare
 
-这两个可选样本均保留讲授原声，以软件编码保留 480×360 存储尺寸和 30000/1001 帧率。运行下列命令只获取相应讲座的 MP4 索引、关键帧及所需的媒体区间和官方英文 VTT。按 SHA-256 验证后在本地解封装、裁切。VTT 只供验收，按字幕中点是否在选段内取样。原始词错率仍会计入公式书写、讲稿润色和边界差异，应结合试听与画面核对。
+三个可选样本均保留讲授原声，以软件编码保留 480×360 存储尺寸和原片约 29.97 fps 的帧率。运行下列命令只获取相应讲座的 MP4 索引、关键帧及所需的媒体区间和官方英文 VTT。按 SHA-256 验证后在本地解封装、裁切。VTT 只供验收，按字幕中点是否在选段内取样。原始词错率仍会计入公式书写、讲稿润色和边界差异，应结合试听与画面核对。
 
 ```bash
-for name in linear scope; do
+for name in linear scope bayes; do
   .venv/bin/python scripts/sample.py --download --only "$name" --encoder cpu
   ./dub "examples/$name.mp4" -o "jobs/$name" --keep-original
   .venv/bin/python scripts/verify.py "jobs/$name" --example "$name" --speaker
@@ -72,4 +72,12 @@ done
 
 `scope` 取自 Ana Bell 的 [MIT 6.0001 第四讲](https://ocw.mit.edu/courses/6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/resources/lecture-4-decomposition-abstraction-and-functions/)，[视频](https://archive.org/download/MIT6.0001F16/MIT6_0001F16_Lecture_04_300k.mp4) 1150.330 至 1297.490 秒，4411 帧，像素宽高比 4:3，显示比例 16:9。非商业改编，裁切、转码、AI 中文配音与双语字幕按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 使用。无讲者或学校背书，不随代码发布。
 
-对照[讲稿](https://ocw.mit.edu/courses/6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt)与代码画面，分别核对实参和形参、局部变量和全局变量、打印和返回值、`None` 与字符串，并观察字幕是否遮住赋值语句或箭头。实验输入的 AAC 包流 SHA-256 为 `2fb1866207af9fab0c672d9f8a00b0575934c3b5932e95cc7ef8ae00844edbee`。两个样本的包流可用 `.tools/bin/ffmpeg -v error -i examples/scope.mp4 -map 0:a:0 -c copy -f hash -hash sha256 -` 核对，替换文件名即可。
+对照[讲稿](https://ocw.mit.edu/courses/6-0001-introduction-to-computer-science-and-programming-in-python-fall-2016/89d4f8a478a957b49244641cb53d1cf8_MjbuarJ7SE0.vtt)与代码画面，分别核对实参和形参、局部变量和全局变量、打印和返回值、`None` 与字符串，并观察字幕是否遮住赋值语句或箭头。实验输入的 AAC 包流 SHA-256 为 `2fb1866207af9fab0c672d9f8a00b0575934c3b5932e95cc7ef8ae00844edbee`。
+
+### 条件概率
+
+`bayes` 取自 John Tsitsiklis 的 [MIT 6.041SC 第二讲](https://ocw.mit.edu/courses/6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/resources/lecture-2-video/)，[视频](https://archive.org/download/MIT6.041F10/MIT6_041F11_lec02_300k.mp4) 912.400 至 1052.400 秒，4196 帧，显示比例 4:3。原片标 [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/)，课程页标 [4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。非商业裁片、转码和 AI 配音按 4.0 使用，无讲者或学校背书，不随代码发布。
+
+核对[讲稿](https://ocw.mit.edu/courses/6-041sc-probabilistic-systems-analysis-and-applied-probability-fall-2013/TluTv5V0RmE_captions.webvtt)与板书。已知 B 发生，分子是 A 与 B 的交集概率 2/6，分母是 B 的概率 3/6，比值为 2/3。B 的概率为零时该比值没有定义。实验输入的 AAC 包流 SHA-256 为 `d25eaf2c6e751bccbff17179116f73db72d262d05a04a9202df64a627d83f46b`。
+
+各样本的包流可用 `.tools/bin/ffmpeg -v error -i examples/bayes.mp4 -map 0:a:0 -c copy -f hash -hash sha256 -` 核对，替换文件名即可。

@@ -18,7 +18,7 @@ class ReferenceInputs(unittest.TestCase):
         captions = (
             b"WEBVTT\n\n00:02:23.000 --> 00:02:24.000\nBefore\n\n"
             b"00:02:25.000 --> 00:02:26.000\nFirst\n\n"
-            b"00:02:28.125 --> 00:02:31.000\nSecond\n\n"
+            b"00:02:28.125 --> 00:02:31.000 align:middle line:90%\nSecond\n\n"
             b"00:03:33.000 --> 00:03:34.000\nAfter\n"
         )
         lecture = sample.MIT["linear"]._replace(
