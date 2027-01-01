@@ -183,6 +183,40 @@ class Bilingual(unittest.TestCase):
         self.assertEqual(changed[1], pages[1])
         self.assertEqual(changed[2], moved[2])
 
+    def test_dense_slide_beside_presenter_wraps_both_tracks_in_one_column(self):
+        layout = Layout(2.35, 1080)
+        pages = [
+            Page(
+                3000 * i,
+                3000 * i + 3000,
+                "比较之后，我们可以排除一半的元素。",
+                "Compare the values to eliminate half of the elements.",
+                i // 2 + 1,
+            )
+            for i in range(4)
+        ]
+        panel = [[330, top, 740, top + 17] for top in range(40, 175, 20)]
+        for side in (-1, 1):
+            boxes = panel if side < 0 else [[768 - b, y, 768 - a, z] for a, y, b, z in panel]
+            moved = _avoid_text(pages, layout, [boxes] * 12)
+            self.assertGreater(moved[0].offset * side, 160)
+            self.assertEqual(len({p.offset for p in moved}), 1)
+            self.assertEqual([(p.zh, p.en) for p in moved], [(p.zh, p.en) for p in pages])
+            script, lines = ass(layout, moved)
+            self.assertTrue(3 <= lines <= 5)
+            for row in script.splitlines():
+                if row.startswith("Dialogue:"):
+                    self.assertIn(
+                        r"\pos(" + str(round(layout.w * (0.5 + moved[0].offset / 768))), row
+                    )
+            override = apply_layout(moved, [dict(first=1, last=1, lift_pct=0)])
+            self.assertEqual(override, pages[:2] + moved[2:])
+
+        # A single obstructed frame within the group rules out that column.
+        busy = panel + [[46, 155, 214, 188]]
+        for frames in ([panel] * 5, [panel] * 5 + [busy], [panel] * 5 + [[]]):
+            self.assertEqual(_avoid_text(pages[:2], layout, frames), pages[:2])
+
     def test_slide_uses_one_empty_band_for_all_parts_of_a_cue(self):
         import numpy as np
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from itertools import groupby
@@ -299,16 +300,23 @@ class Layout:
             pages.extend(self.split(p, anchors))
         return pages
 
-    def lines(self, text, lang):
+    def lines(self, text, lang, *, offset=0):
         zh = lang == "zh"
         face = self.zh if zh else self.en
         base = self.cn_size if zh else self.en_size
+        column = abs(offset) in _COLUMNS
+        width = (0.90 - 2 * abs(offset) / _W) * self.w if column else self.width
         if not text:
             return [], base
         if len(text) <= 3:
             base = max(base, 18 * self.pixel)
         parts = [text]
-        while max(face.width(s) * base / self.width for s in parts) > 1.115:
+        capacity = 1.115 * width / base
+
+        def row_count(value):
+            return math.ceil(face.width(value) / capacity)
+
+        while any(face.width(s) > capacity for s in parts):
             k = max(range(len(parts)), key=lambda i: face.width(parts[i]))
             s = parts[k]
             candidates = _options(s, face, zh, balanced=False)
@@ -316,12 +324,17 @@ class Layout:
                 # Preserve identifiers and complete expressions. Scale this line
                 # only as far as a readable font permits.
                 break
-            _, _, a, b = candidates[0]
+            # A midpoint cut can turn a three-line phrase into two pairs
+            # of short lines. Prefer a break that needs fewer rows.
+            _, _, a, b = min(candidates, key=lambda z: row_count(z[2]) + row_count(z[3]))
             parts[k : k + 1] = [a, b]
             if len(parts) > 6:
                 raise DubError("单条字幕过长，无法清晰显示。请拆成较短的字幕。")
-        size = min(base, self.width / max(0.01, max(face.width(s) for s in parts)))
-        if size < max(12 * self.pixel, base * 0.42):
+        size = min(base, width / max(0.01, max(face.width(s) for s in parts)))
+        floor = max(12 * self.pixel, base * 0.42)
+        if column:
+            floor = max((18 if zh else 16) * self.pixel, base * 0.88)
+        if size < floor:
             raise DubError("单个标识符或公式超出可读宽度，请调整该条字幕的表达。")
         return parts, size
 
@@ -377,6 +390,9 @@ def _text_bands(image):
 
 # Glyph boxes use the lower half of the preview. Blank strips use frame coordinates.
 _W, _H = 768, 432
+# Shared centres keep the column stable when a presenter moves.
+# Each column leaves 5% of the picture clear at the outside edge.
+_COLUMNS = tuple(round((0.90 - width) * _W / 2) for width in (0.40, 0.34, 0.28))
 
 
 def _blank_strips(image):
@@ -551,25 +567,60 @@ def _empty_lifts(items, layout, lines, strips):
             yield lift
 
 
+def _rows(layout, p, offset=0):
+    bottom = layout.bottom
+    rows = []
+    for lang in ("en", "zh"):
+        parts, size = layout.lines(getattr(p, lang), lang, offset=offset)
+        face = getattr(layout, lang)
+        for text in reversed(parts):
+            half = face.width(text) * size / layout.w * _W / 2
+            y = bottom / layout.h * _H - _H / 2
+            rows.append((half, y, size / layout.h * _H))
+            bottom -= round(size * 0.97)
+    return rows
+
+
+def _columns(items, layout, grid):
+    # A presenter and a column of pseudocode often share a wide picture.
+    # Stay in the lower 35% of the frame. Require sustained text and an unobstructed
+    # column for every row, including all parts of the same spoken cue.
+    start, stop = items[0].start // 1000, (items[-1].end + 999) // 1000
+    if stop > len(grid) or any(
+        len(frame) < 3 or max(r[3] for r in frame) - min(r[1] for r in frame) < 0.1 * _H
+        for frame in grid[start:stop]
+    ):
+        return
+    for offset in _COLUMNS:
+        try:
+            lines = [_rows(layout, p, offset) for p in items]
+        except DubError:
+            continue
+        if any(
+            not rows or len(rows) > 5 or rows[-1][1] - rows[-1][2] < 0.15 * _H for rows in lines
+        ):
+            continue
+        for dx in (-offset, offset):
+            mid = _W / 2 + dx
+            if all(
+                bot < y - h - 4 or top > y + 3 or left > mid + half + 6 or right < mid - half - 6
+                for page, rows in zip(items, lines, strict=True)
+                for frame in grid[page.start // 1000 : (page.end + 999) // 1000]
+                for left, top, right, bot in frame
+                for half, y, h in rows
+            ):
+                yield dx
+
+
 def _placements(items, layout, grid, strips=()):
     lines = []
     for p in items:
         boxes = {tuple(r) for frame in grid[p.start // 1000 : (p.end + 999) // 1000] for r in frame}
-        bottom = layout.bottom
-        rows = []
-        for lang in ("en", "zh"):
-            parts, size = layout.lines(getattr(p, lang), lang)
-            face = getattr(layout, lang)
-            for text in reversed(parts):
-                half = face.width(text) * size / layout.w * _W / 2
-                y = bottom / layout.h * _H - _H / 2
-                rows.append((half, y, size / layout.h * _H))
-                bottom -= round(size * 0.97)
-        lines.append((rows, boxes))
+        lines.append((_rows(layout, p), boxes))
 
     plain = [(1.0, 0)] * len(items)
     if not any(boxes for _, boxes in lines):
-        return {0: (0.0, plain)}
+        return {(0, 0): (0.0, plain)}
     candidates = {}
     min_scale = min(1.0, 16 * layout.pixel / layout.en_size)
     for lift in range(0, 21, 2):
@@ -611,19 +662,29 @@ def _placements(items, layout, grid, strips=()):
             p.duration / 1000 * (lift / 100 + abs(dx) / _W + 1 - scale)
             for p, (scale, dx) in zip(items, styles, strict=True)
         )
-        if not clear and lift and cost >= options[0][0]:
+        if not clear and lift and cost >= options[0, 0][0]:
             continue
-        options[lift] = cost, styles
+        options[lift, 0] = cost, styles
+    length = sum(p.duration for p in items) / 1000
     for lift in upper:
-        options[lift] = 0.20 * sum(p.duration for p in items) / 1000, plain
-    return options or {0: (0.0, plain)}
+        options[lift, 0] = 0.20 * length, plain
+    if not clear and not upper:
+        for dx in _columns(items, layout, grid):
+            options[0, dx] = abs(dx) / _W * length, [(1.0, dx)] * len(items)
+    return options or {(0, 0): (0.0, plain)}
 
 
 def _avoid_text(pages, layout, grid, strips=()):
     """Balance overlap, readability and motion over successive spoken cues."""
     if not grid:
         return pages
-    costs = {0: 0.0}
+
+    def change(prev, pos):
+        if pos == prev:
+            return 0.0
+        return 1 + min(abs(pos[0] - prev[0]), 20) / 5 + 2 * (pos[1] != prev[1])
+
+    costs = {(0, 0): 0.0}
     path = []
     prev_end = -4000
     for _, group in groupby(pages, lambda p: p.index):
@@ -631,24 +692,22 @@ def _avoid_text(pages, layout, grid, strips=()):
         close = items[0].start - prev_end < 1300
         choices = _placements(items, layout, grid, strips)
         current = {}
-        for lift, (local, styles) in choices.items():
-            # Penalize both switching and distance. Release the continuity
-            # constraint across a pause in the narration.
+
+        for pos, (local, styles) in choices.items():
             cost, prior = min(
-                (v + (1 + min(abs(lift - y), 20) / 5 if close and lift != y else 0), y)
-                for y, v in costs.items()
+                (v + (change(prev, pos) if close else 0), prev) for prev, v in costs.items()
             )
-            current[lift] = cost + local, prior, styles
-        costs = {y: value[0] for y, value in current.items()}
+            current[pos] = cost + local, prior, styles
+        costs = {pos: value[0] for pos, value in current.items()}
         path.append((items, current))
         prev_end = items[-1].end
-    lift = min(costs, key=costs.get)
+    pos = min(costs, key=costs.get)
     result = []
     for items, options in reversed(path):
-        _, prior, styles = options[lift]
+        _, prior, styles = options[pos]
         for p, (scale, dx) in zip(reversed(items), reversed(styles), strict=True):
-            result.append(replace(p, lift_pct=lift, scale=scale, offset=dx))
-        lift = prior
+            result.append(replace(p, lift_pct=pos[0], scale=scale, offset=dx))
+        pos = prior
     return result[::-1]
 
 
@@ -703,7 +762,7 @@ def ass(layout, pages):
         bottom = layout.bottom - round(layout.h * p.lift_pct / 100)
         rows = 0
         for key, text in [("EN", p.en), ("ZH", p.zh)]:
-            parts, size = layout.lines(text, key.lower())
+            parts, size = layout.lines(text, key.lower(), offset=p.offset)
             step = round(size * 0.97)
             for segment in reversed(parts):
                 center = round(layout.w * (0.5 + p.offset / _W))
