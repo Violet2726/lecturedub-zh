@@ -6,13 +6,13 @@ import re
 import math
 import time
 from .reference import median_pitch
-from .language import pronunciation
+from .language import pronunciation, spoken
 from .notation import UNITS, _DIGITS, number, technical_spans
 from .semantics import math_key
 
 from .common import MIN_TEMPO, DubError, Job, checked_audio, digest, progress, read, write
 from . import speech_backend as speech
-from .synthesize import metadata, recording, wav
+from .synthesize import metadata, pieces, recording, wav
 
 VERSION = "whisper-v2-17a1b1d4-zh-7"
 PROMPT = "以下是简体中文讲解。"
@@ -412,6 +412,39 @@ def _rank(item):
     )
 
 
+def _alternate(item):
+    """Change rhythm only for an accurately read, underfilled equation."""
+    alt = dict(item, take=1, key=digest(item["key"], "reread"))
+    if (
+        not item.get("raw_ms")
+        or _timing(item)[1] <= 1250
+        or item["qc"]["limit"]
+        or not _exact(item["qc"])
+        or item.get("custom_reading")
+    ):
+        return alt
+    text = item["text"]
+    if item["spoken"] != spoken(text):
+        return alt
+    # Work only inside one verified flat expression. Pausing inside a
+    # denominator or parentheses could change the scope the listener hears.
+    formulas = [
+        span.text
+        for span in technical_spans(text.replace(" 等于 ", " = "))
+        if span.kind == "formula"
+    ]
+    if len(formulas) != 1 or not re.fullmatch(r"[\w.+−*× -]+=[\w.+−*× -]+", formulas[0]):
+        return alt
+    expr = spoken(formulas[0]).removesuffix("。")
+    spaced, count = re.subn(r"(?<=\w)\s*(加|减|等于)", r"……\1", expr)
+    if not 2 <= count <= 3 or item["spoken"].count(expr) != 1:
+        return alt
+    delivery = item["spoken"].replace(expr, spaced)
+    if list(pieces(delivery)) == [delivery]:
+        alt.update(delivery=delivery, key=digest(item["key"], "equation-pauses", delivery))
+    return alt
+
+
 def check(job: Job):
     rows = read(job.run / "plan.json")
     stats = {}
@@ -420,7 +453,7 @@ def check(job: Job):
     for item in rows:
         if not _bad(item):
             continue
-        retry.append({**item, "key": digest(item["key"], "reread"), "take": 1})
+        retry.append(_alternate(item))
     write(job.run / "retry-lines.json", retry)
     write(job.run / "selected.json", rows)
     return dict(
@@ -441,8 +474,10 @@ def recheck(job: Job):
         if not 0 <= pos < len(rows):
             raise DubError("重读记录的句号越界。请重新运行。", kind="cache")
         original = rows[pos]
-        if alt["key"] != digest(original["key"], "reread") or any(
-            alt[k] != original[k] for k in ("start", "end", "text", "spoken", "index")
+        expected = _alternate(original)
+        if any(
+            alt.get(k) != expected.get(k)
+            for k in ("index", "start", "end", "text", "spoken", "take", "key", "delivery")
         ):
             raise DubError("重读记录与本次配音稿不一致。请重新运行。", kind="cache")
     stats = {}

@@ -28,6 +28,8 @@ def annotate(item, english, glossary, info=None, *, checks=None):
     )
     if info is None:
         return row
+    if "delivery" in item:
+        row["delivery"] = item["delivery"]
     if qc.get("limit"):
         notes.append("达到生成上限")
     if qc.get("critical"):

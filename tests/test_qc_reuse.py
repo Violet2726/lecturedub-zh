@@ -64,6 +64,65 @@ class AutoAssessmentReuse(unittest.TestCase):
 
 
 class StableVoice(unittest.TestCase):
+    def test_pause_retry_preserves_the_script_and_edited_readings(self):
+        from lecturedub_zh.common import DubError, digest, write
+        from lecturedub_zh.subtitles import Cue, srt
+        from lecturedub_zh.synthesize import make_plan
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=7200)))
+            write(job.cache / "reference.json", {"file": {"sha256": "voice"}})
+            cue = Cue(0, 6100, "所以 −a + 3b = 7。")
+            job.zh.write_text(srt([cue]), encoding="utf-8")
+            plan = make_plan(job)[0]
+            first = dict(plan, raw_ms=2800, qc=dict(limit=False, suspect=False, edits=0))
+            paced = quality._alternate(first)
+            self.assertEqual(paced["delivery"], "所以负 a……加三乘以 b……等于七。")
+            self.assertEqual(paced["spoken"], first["spoken"])
+            self.assertEqual(paced["take"], 1)
+            self.assertNotIn("delivery", first)
+            write(job.run / "selected.json", [first])
+            write(job.run / "retry-lines.json", [dict(paced, delivery="另一句。")])
+            with self.assertRaisesRegex(DubError, "不一致"):
+                quality.recheck(job)
+
+            write(job.path / "spoken.json", [dict(**cue.json(), spoken=first["spoken"])])
+            edited = make_plan(job)[0]
+            self.assertEqual(edited["key"], first["key"])
+            for change in (
+                edited,
+                dict(end=3700),
+                dict(qc=dict(limit=True)),
+                dict(qc=dict(limit=False, suspect=True, edits=1)),
+                dict(qc=dict(limit=False, suspect=False, edits=1)),
+            ):
+                repeat = quality._alternate({**first, **change})
+                self.assertNotIn("delivery", repeat)
+                self.assertEqual(repeat["key"], digest(first["key"], "reread"))
+                self.assertNotEqual(paced["key"], repeat["key"])
+
+    def test_pauses_only_inside_one_flat_equation(self):
+        from lecturedub_zh.language import spoken
+
+        for text in (
+            "x = a / b + c。",
+            "x = a - (b + c)。",
+            "x + y = 2，x - y = 4。",
+            "算完再加上总数，减去重复项。",
+            "好。" * 45 + "a + b = c。",
+        ):
+            item = dict(
+                key="take",
+                start=0,
+                end=7300,
+                raw_ms=2200,
+                text=text,
+                spoken=spoken(text),
+                qc=dict(limit=False, suspect=False, edits=0),
+            )
+            with self.subTest(text=text):
+                self.assertNotIn("delivery", quality._alternate(item))
+
     def test_same_voice_on_retry(self):
         from lecturedub_zh.common import read, write
 
@@ -138,6 +197,7 @@ class StableVoice(unittest.TestCase):
                 for damaged in (
                     {k: v for k, v in original[0].items() if k != "limit"},
                     dict(original[0], spoken="另一句"),
+                    dict(original[0], delivery="意外的停顿。"),
                     dict(original[0], take=1),
                     dict(original[0], ms=123456),
                 ):
@@ -251,6 +311,22 @@ class StableVoice(unittest.TestCase):
         self.assertEqual([item.args[1] for item in model.speak.call_args_list], [42, 43])
         with self.assertRaises(DubError):
             trim(np.full(SR, float("nan")))
+
+    def test_signalled_pauses_only_extend_the_slow_reading_check(self):
+        import numpy as np
+        from lecturedub_zh.synthesize import _speak, SR
+        from unittest.mock import Mock
+
+        model = Mock()
+        model.speak.return_value = np.tile(
+            np.sin(2 * np.pi * 160 * np.arange(SR // 10) / SR).astype("float32") * 0.2, 48
+        )
+        text = "二乘以 x……加 y……等于零。"
+        _, limited = _speak(model, text, 42, pauses=2)
+        self.assertFalse(limited)
+        self.assertEqual(model.speak.call_count, 1)
+        _speak(model, text, 42)
+        self.assertEqual([c.args[1] for c in model.speak.call_args_list], [42, 42, 43])
 
 
 class BatchAssessment(unittest.TestCase):

@@ -62,7 +62,10 @@ def make_plan(job):
         key = digest(VERSION, identity, line)
         if job.cfg.get("engine_device") == "cpu":
             key = digest(key, "cpu")
-        rows.append(dict(index=idx + 1, **cue.json(), spoken=line, key=key, take=0))
+        row = dict(index=idx + 1, **cue.json(), spoken=line, key=key, take=0)
+        if cue in overrides:
+            row["custom_reading"] = True
+        rows.append(row)
     return rows
 
 
@@ -93,6 +96,7 @@ def metadata(job, item):
     if not (
         old.get("key") == item["key"]
         and old.get("spoken") == item["spoken"]
+        and old.get("delivery") == item.get("delivery")
         and type(old.get("take")) is int
         and old["take"] == item["take"]
         and type(old.get("limit")) is bool
@@ -141,7 +145,7 @@ def trim(x, pad_ms=42):
     return x
 
 
-def _speak(model, text, seed):
+def _speak(model, text, seed, *, pauses=0):
     # Each codec step spans 160 ms. Keep room for pauses and spelling.
     count = units(text)
     cap = min(144, max(42, math.ceil(count * 2.9 + 19)))
@@ -158,7 +162,9 @@ def _speak(model, text, seed):
             attempt
             or not cutoff
             and count * SR <= 9.3 * len(audio)
-            and len(audio) / SR <= max(4, count * 0.52)
+            # A deliberate break can take the time of a syllable. It
+            # shouldn't force a new seed before we even hear the result.
+            and len(audio) / SR <= max(4, (count + pauses) * 0.52)
         ):
             return audio, cutoff
     raise DubError("未生成有效语音。")
@@ -171,9 +177,14 @@ def _generate(model, job, item):
     chunks = []
     cutoff = False
     started = time.monotonic()
-    for i, part in enumerate(pieces(item["spoken"])):
-        seed = int(digest(item["key"], i)[:8], 16) if item["take"] else 42
-        audio, limited = _speak(model, part, seed)
+    prompt = item.get("delivery", item["spoken"])
+    # Vary one thing per candidate. A new pause pattern can use the first
+    # reading's seed. A repeat of the same prompt needs a different seed.
+    paced = prompt != item["spoken"]
+    for i, part in enumerate(pieces(prompt)):
+        seed = int(digest(item["key"], i)[:8], 16) if item["take"] and not paced else 42
+        pauses = part.count("……") - item["spoken"].count("……") if paced else 0
+        audio, limited = _speak(model, part, seed, pauses=pauses)
         cutoff |= limited
         if chunks:
             chunks.append(np.zeros(int(0.080 * SR), dtype=np.float32))
@@ -192,6 +203,8 @@ def _generate(model, job, item):
         limit=cutoff,
         seconds=round(time.monotonic() - started, 3),
     )
+    if paced:
+        info["delivery"] = prompt
     write(out.with_suffix(".json"), info)
 
 
