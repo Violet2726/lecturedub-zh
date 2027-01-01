@@ -14,7 +14,7 @@
 | 音色克隆 | [OpenBMB VoxCPM2](https://huggingface.co/openbmb/VoxCPM2)、[社区转换文件](https://huggingface.co/audio-cpp/audio.cpp-gguf/tree/main/VoxCPM2-GGUF) | 官方标注 Apache-2.0。[社区仓库的逐模型清单](https://huggingface.co/audio-cpp/audio.cpp-gguf)也将 VoxCPM2 列为 Apache-2.0。该仓库包含多种授权，结论仅适用于这里选定的 VoxCPM2。使用 Q8_0、固定英文人声、简体中文读稿、原生 48 kHz 输出。 |
 | 配音运行库 | [audio.cpp 0.9.9](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9)、[C 接口](https://github.com/0xShug0/audio.cpp/blob/v0.9.9/include/audiocpp.h) | [库许可](https://github.com/0xShug0/audio.cpp/blob/v0.9.9/LICENSE)为 Apache-2.0。Windows x64 使用 CUDA 12.4 构建，Linux x86-64 使用 CUDA 12.8 构建，保留随附许可。工作进程直接调用 C 接口，每一轮复用参考音特征。编码容量按参考音实际长度和完整音频块计算，分块解码 48 kHz 音频，退出时释放会话。 |
 | 合成 | [FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#atempo)、[FFmpeg-Builds 构建](https://github.com/FFmpeg-Builds/FFmpeg-Builds) | 项目只调用独立程序。使用 atempo 调速及 libass 压字。当前 FFmpeg 构建附 GPLv3 许可，见 `.tools/LICENSE.txt`。如另行分发二进制，请先阅读 [FFmpeg 许可说明](https://ffmpeg.org/legal.html)。 |
-| 可选验收 | [sherpa-onnx 说话人模型发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)、[3D-Speaker](https://github.com/modelscope/3D-Speaker) | 使用 CAM++ 中英双语声纹，比较原片与成片对应片段。只做相对参考，不判断身份，不把余弦值换成相似度百分比。 |
+| 参考音与验收 | [sherpa-onnx 说话人模型发布页](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)、[3D-Speaker](https://github.com/modelscope/3D-Speaker) | 中英双语 CAM++，约 27 MiB，模型文件随常规安装准备。用于检查参考音能否代表主讲人，也可比较原片与成片对应片段。只做相对参考，不判断身份，不把余弦值换成相似度百分比。 |
 
 字幕换行和分页使用 [rjieba 0.2.2](https://pypi.org/project/rjieba/0.2.2/)，词典随锁定的原生扩展安装，无需另行联网。[Python 扩展](https://github.com/messense/rjieba-py)、[jieba-rs](https://github.com/messense/jieba-rs) 和 [jieba](https://github.com/fxsjy/jieba) 采用 MIT 许可，见 [NOTICE](NOTICE)。分词只影响版面，不用于改写字幕和朗读稿。
 

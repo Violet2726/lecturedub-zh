@@ -15,6 +15,7 @@ from .common import (
     file_identity,
     read,
     record,
+    samples,
     sha,
     valid,
     write,
@@ -55,7 +56,39 @@ def median_pitch(x, sr):
     return round(float(np.median(sr / lags)), 1)
 
 
-def _pick(job, cues):
+def _windows(candidates):
+    """Sample clear speech across the lecture, with no repeated audio."""
+    left = min(c[1] for c in candidates)
+    span = max(c[2] for c in candidates) - left
+    windows = []
+    bins = set()
+    for candidate in sorted(candidates, reverse=True):
+        _, start, end, _ = candidate
+        band = 11 * (start + end - 2 * left) // (2 * span)
+        if band in bins or any(a < end and start < b for _, a, b, _ in windows):
+            continue
+        bins.add(band)
+        windows.append(candidate)
+        if len(windows) == 11:
+            break
+    return windows
+
+
+def _representative(vectors):
+    """Override acoustic rank only for a clear outlier relative to this recording."""
+    import numpy as np
+
+    # One minus cosine is half the squared distance between unit vectors.
+    # A median across windows tolerates isolated questions and short cameos.
+    x = np.stack(vectors)
+    distances = np.median(np.maximum(0, 1 - x @ x.T), axis=1)
+    typical = np.median(distances)
+    if distances[0] <= 3 * typical:
+        return 0
+    return int(np.flatnonzero(distances <= typical)[0])
+
+
+def _pick(job, cues, speech16):
     import numpy as np
     import soundfile as sf
 
@@ -104,13 +137,27 @@ def _pick(job, cues):
                 score -= min(1.5, max(0.0, gain - 4) * 0.16)
                 candidates.append((score, c.start, last.end, text))
     if candidates:
-        _, start, end, text = max(candidates)
-        return start, end, text
+        windows = _windows(candidates)
+        choice = 0
+        review = {}
+        if len(windows) >= 5:
+            from .speech_backend import speaker_encoder
+
+            with sf.SoundFile(checked_audio(job.asr_wav, speech16)) as audio:
+                if audio.samplerate != RATE or audio.channels != 1:
+                    raise DubError("识别音轨格式应为单声道 16 kHz。")
+                embed = speaker_encoder()
+                choice = _representative(
+                    [embed(samples(audio, a * 16, b * 16)) for _, a, b, _ in windows]
+                )
+            review = dict(speaker_windows=len(windows), reselected=bool(choice))
+        _, start, end, text = windows[choice]
+        return start, end, text, review
     if not cues:
         raise DubError("未找到参考人声，请检查音轨。")
     c = max(cues, key=lambda x: x.length)
     start = max(0, c.start - 100)
-    return start, min(job.duration, c.end + 120, start + 9000), c.text
+    return start, min(job.duration, c.end + 120, start + 9000), c.text, {}
 
 
 def reference_samples(src, start, end):
@@ -147,33 +194,45 @@ def reference(job: Job):
     tag = job.cache / "reference.json"
     custom = job.cfg["reference"]
     old = read(tag, {})
+    proposal = old.pop("proposal", {})
+    if not isinstance(proposal, dict):
+        proposal = {}
     if custom:
         src = Path(custom)
         before = file_identity(src)
         key = digest("external-16k-soxr", sha(src))
     else:
         src = job.voice
-        voice = read(job.cache / "separate.json", {}).get("voice")
-        key = digest("select-vocal-16k-soxr-v2", voice, read(job.asr)["original"])
+        stems = read(job.cache / "separate.json", {})
+        voice, speech16 = stems.get("voice"), stems.get("speech16")
+        original = read(job.asr)["original"]
+        key = digest("select-vocal-campplus-53cab20b-v3", voice, speech16, original)
     if old.get("key") == key and valid(job.reference, old.get("file")):
         return dict(summary="已复用参考音频", cached=True, reference=old)
     import soundfile as sf
 
+    reused = False
     if custom:
-        start, end, text = 0, 9000, ""
+        window = dict(start=0, end=9000, text="", external=True)
     else:
         checked_audio(src, voice)
-        cues = [Cue(**x) for x in read(job.asr)["original"]]
-        start, end, text = _pick(job, cues)
+        window = proposal.get("window")
+        reused = isinstance(window, dict) and proposal.get("digest") == digest(key, window)
+        if not reused:
+            cues = [Cue(**x) for x in original]
+            start, end, text, review = _pick(job, cues, speech16)
+            window = dict(start=start, end=end, text=text, external=False, **review)
     if job.cfg.get("stop_after") == "translate":
-        # A transcript preview needs the speaker's pace, not a WAV. The source
-        # may even be a silent video with a supplied English script.
+        # A silent source with supplied captions can still be translated.
+        # Preserve the last WAV receipt until a new WAV actually exists.
+        if not custom and not reused:
+            write(tag, dict(old, proposal=dict(window=window, digest=digest(key, window))))
         return dict(
             summary="已确定参考区间，暂不提取音色",
-            cached=False,
-            reference=dict(start=start, end=end, text=text, external=bool(custom)),
+            cached=reused,
+            reference=window,
         )
-    x = reference_samples(src, start, end)
+    x = reference_samples(src, window["start"], window["end"])
     with atomic(job.reference) as tmp:
         sf.write(tmp, x, RATE, subtype="PCM_16")
         if custom and (
@@ -181,12 +240,10 @@ def reference(job: Job):
         ):
             raise DubError("提取期间参考音频发生变化，请确认文件后重试。", kind="conflict")
     info = dict(
+        window,
         key=key,
         file=record(job.reference),
-        text=text,
-        external=bool(custom),
-        start=start,
-        end=start + round(len(x) * 1000 / RATE),
+        end=window["start"] + round(len(x) * 1000 / RATE),
     )
     write(tag, info)
     return dict(

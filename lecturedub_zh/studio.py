@@ -407,7 +407,14 @@ def run(request):
 
 def health(verify):
     from .gpu import Gpu, engine_device
-    from .offline import OFFLINE, native_files, native_issues, installed_trees, tree_hash
+    from .offline import (
+        MODEL_GROUPS,
+        OFFLINE,
+        native_files,
+        native_issues,
+        installed_trees,
+        tree_hash,
+    )
     from .voxcpm import library_path
 
     backend = engine_device()
@@ -418,7 +425,8 @@ def health(verify):
         gpu.close()
     missing, models = [], []
     verification = "files" if verify else "quick"
-    assets = [a for a in read(CODE / "assets.lock.json") if a["group"] in {"models", "fonts"}]
+    groups = MODEL_GROUPS | {"fonts"}
+    assets = [a for a in read(CODE / "assets.lock.json") if a["group"] in groups]
     for i, entry in enumerate(assets, 1):
         name = entry["path"]
         if verify:
@@ -433,7 +441,7 @@ def health(verify):
             and sha(path) != entry["sha256"]
         ):
             missing.append(name)
-        elif entry["group"] == "models" and entry["size"] > 10_000_000:
+        elif entry["group"] in MODEL_GROUPS and entry["size"] > 10_000_000:
             models.append(path.name)
     from .common import TOOLS
 

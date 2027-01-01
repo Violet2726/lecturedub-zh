@@ -12,6 +12,23 @@ from lecturedub_zh.common import DubError
 
 
 class Installer(unittest.TestCase):
+    def test_speaker_model_is_shared_by_all_installers_and_offline_evaluation(self):
+        from scripts.windows import entries
+        from lecturedub_zh.offline import MODEL_GROUPS
+
+        evaluation = assets.selected_assets({"evaluation"})
+        model = next(e for e in evaluation if e["path"] == "models/eval/campplus.onnx")
+        self.assertIn(model["group"], MODEL_GROUPS)
+        for profile in (
+            entries(),
+            assets.selected_assets({"models", "cpu"}),
+            assets.selected_assets({"models", "cuda"}),
+            assets.selected_assets({"models", "evaluation"}),
+        ):
+            installed = [e for e in profile if e["path"] == model["path"]]
+            self.assertEqual(installed, [dict(model, group="models")])
+        self.assertEqual(assets.selected_assets({"evaluation"}), evaluation)
+
     def test_missing_subtitle_dependency_is_reported_before_an_expensive_dub(self):
         from lecturedub_zh import cli
 

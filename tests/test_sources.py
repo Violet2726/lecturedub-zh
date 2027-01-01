@@ -690,6 +690,84 @@ class SubtitleTiming(unittest.TestCase):
 
 
 class ReferenceSource(unittest.TestCase):
+    def test_clear_windows_sample_the_track_once_and_preserve_acoustic_rank(self):
+        import numpy as np
+        from lecturedub_zh.reference import _representative, _windows
+
+        candidates = [(1, i * 3000, i * 3000 + 6500, "text") for i in range(120)]
+        best = (4, 8200, 14700, "winner")
+        panel = _windows(candidates + [best])
+        self.assertEqual(panel[0], best)
+        self.assertEqual(len(panel), 11)
+        timed = sorted((a, b) for _, a, b, _ in panel)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(timed, timed[1:])))
+        self.assertGreater(timed[-1][1], 330000)
+
+        def select(*angles):
+            theta = np.radians(angles)
+            return _representative(np.column_stack((np.cos(theta), np.sin(theta))))
+
+        self.assertEqual(select(6, 3, 0, 7, 9), 0)
+        self.assertEqual(select(90, 90, 2, 3, 4, 1, 0), 2)
+        self.assertEqual(select(90, 90, 0, 0, 90, 0), 0)  # no dominant group
+
+    def test_preview_reuses_a_bound_selection_without_losing_the_last_wav(self):
+        import numpy as np
+        from lecturedub_zh.reference import reference
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Job(
+                dict(
+                    input="src",
+                    output=tmp,
+                    run=tmp,
+                    media=dict(duration=8000),
+                    reference=None,
+                    stop_after="translate",
+                )
+            )
+            job.voice.write_bytes(b"source")
+            job.reference.write_bytes(b"previous audio")
+            tag = job.cache / "reference.json"
+            existing = record(job.reference)
+            write(tag, dict(file=existing, key="prior"))
+            write(job.cache / "separate.json", dict(voice=record(job.voice)))
+            original = [Cue(0, 6000, "Original question.").json()]
+            write(job.asr, dict(original=original))
+            with patch(
+                "lecturedub_zh.reference._pick",
+                return_value=(
+                    200,
+                    6200,
+                    "Original question.",
+                    dict(speaker_windows=9, reselected=True),
+                ),
+            ) as pick:
+                first = reference(job)
+                self.assertFalse(first["cached"])
+                self.assertTrue(reference(job)["cached"])
+                self.assertEqual(pick.call_count, 1)
+                self.assertEqual(read(tag)["file"], existing)
+                self.assertEqual(job.reference.read_bytes(), b"previous audio")
+                job.en.write_text("A local correction.")
+                self.assertTrue(reference(job)["cached"])
+                damaged = read(tag)
+                damaged["proposal"]["window"]["start"] += 100
+                write(tag, damaged)
+                self.assertFalse(reference(job)["cached"])
+                self.assertEqual(pick.call_count, 2)
+                job.cfg["stop_after"] = None
+                with patch(
+                    "lecturedub_zh.reference.reference_samples", return_value=np.ones(96000)
+                ) as cut:
+                    final = reference(job)
+                self.assertFalse(final["cached"])
+                cut.assert_called_once_with(job.voice, 200, 6200)
+                self.assertEqual(final["reference"]["speaker_windows"], 9)
+                self.assertNotIn("proposal", read(tag))
+                self.assertTrue(reference(job)["cached"])
+                self.assertEqual(pick.call_count, 2)
+
     def test_replaced_reference_cannot_poison_the_voice_cache(self):
         from lecturedub_zh.reference import reference
         from lecturedub_zh.common import Job, DubError

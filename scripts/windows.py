@@ -14,7 +14,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.assets import ASSETS, fetch, ok
+from scripts.assets import fetch, ok, selected_assets
 from lecturedub_zh.common import (
     CODE,
     DubError,
@@ -31,7 +31,7 @@ from lecturedub_zh.offline import exclusive, native_files, native_issues, tree_h
 
 
 def entries():
-    return [a for a in ASSETS if a["group"] in {"windows", "models", "fonts"}]
+    return selected_assets({"windows", "models", "fonts"})
 
 
 def pip(*args):

@@ -18,8 +18,6 @@ from lecturedub_zh.common import (
     ROOT,
     video_packets,
     digest,
-    AUDIO_THREADS,
-    MODELS,
     SR,
     DubError,
     CommandError,
@@ -708,28 +706,9 @@ def verify(job, example=None):
 def speaker_similarity(job):
     """A rough comparison, never a percentage of speaker identity or translation quality."""
     import numpy as np
-    import sherpa_onnx
+    from lecturedub_zh.speech_backend import speaker_encoder
 
-    path = MODELS / "eval" / "campplus.onnx"
-    if not path.is_file():
-        raise DubError("请先运行 .venv/bin/python scripts/assets.py --groups evaluation")
-    from lecturedub_zh.offline import checked_model
-
-    c = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-        model=str(checked_model(path)), num_threads=AUDIO_THREADS, debug=False, provider="cpu"
-    )
-    model = sherpa_onnx.SpeakerEmbeddingExtractor(c)
-
-    def embed(x):
-        stream = model.create_stream()
-        stream.accept_waveform(16000, x)
-        stream.input_finished()
-        e = np.array(model.compute(stream))
-        norm = np.linalg.norm(e)
-        if not 0 < norm < math.inf:
-            raise DubError("声纹提取失败，请检查参考音和待检音轨。")
-        return e / norm
-
+    embed = speaker_encoder()
     reference = embed(
         np.frombuffer(
             ff(

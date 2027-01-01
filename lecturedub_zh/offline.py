@@ -103,6 +103,8 @@ OFFLINE = (
 )
 
 
+MODEL_GROUPS = frozenset({"models", "evaluation"})
+
 # One controller per run, one fresh interpreter per stage. No trust survives a run.
 model_checks: dict[str, bool] = {}
 
@@ -114,7 +116,7 @@ def pin_models():
     with ExitStack() as stack:
         if os.name == "nt":
             for item in read(CODE / "assets.lock.json", []):
-                if item["group"] != "models":
+                if item["group"] not in MODEL_GROUPS:
                     continue
                 path = ROOT / item["path"]
                 try:
@@ -139,7 +141,7 @@ def checked_model(path):
     files = [
         (ROOT / item["path"], item)
         for item in assets
-        if item["group"] in {"models", "evaluation"} and (ROOT / item["path"]).is_relative_to(path)
+        if item["group"] in MODEL_GROUPS and (ROOT / item["path"]).is_relative_to(path)
     ]
     if not files:
         raise DubError("模型不在锁定的资源清单内。", kind="dependency")

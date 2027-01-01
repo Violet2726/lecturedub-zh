@@ -27,6 +27,35 @@ def use_sensevoice(target):
     return target == "cpu" and sys.platform == "linux" and (MODELS / "sensevoice").is_dir()
 
 
+def speaker_encoder():
+    """Shared 16 kHz CAM++ encoder. Keep vectors in memory only for this comparison."""
+    import numpy as np
+    import sherpa_onnx
+
+    from .common import DubError
+    from .offline import checked_model
+
+    config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+        model=str(checked_model(MODELS / "eval" / "campplus.onnx")),
+        num_threads=AUDIO_THREADS,
+        debug=False,
+        provider="cpu",
+    )
+    model = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+
+    def embed(x):
+        stream = model.create_stream()
+        stream.accept_waveform(16000, x)
+        stream.input_finished()
+        e = np.asarray(model.compute(stream), dtype=np.float64)
+        norm = np.linalg.norm(e)
+        if not 0 < norm < np.inf:
+            raise DubError("声纹提取失败，请检查参考音和待检音轨。")
+        return e / norm
+
+    return embed
+
+
 def sensevoice():
     from .offline import checked_model
     import sherpa_onnx

@@ -215,7 +215,14 @@ def install(cn, entries):
 
 
 def selected_assets(groups):
-    entries = [e for e in ASSETS if e["group"] in groups]
+    entries = []
+    for entry in ASSETS:
+        # CAM++ serves both reference selection and the optional speaker
+        # report. Install it in the model store on every backend.
+        if "models" in groups and entry["group"] == "evaluation":
+            entry = dict(entry, group="models")
+        if entry["group"] in groups:
+            entries.append(entry)
     if "cpu" in groups:
         # Keep Linux-only additions out of the Windows installation receipt.
         entries = [e for e in entries if not e["path"].startswith("vendor/audio-v")]
