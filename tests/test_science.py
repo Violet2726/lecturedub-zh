@@ -14,6 +14,7 @@ from lecturedub_zh.translate import (
     _context,
     _fraction_hints,
     _infer,
+    _masked,
     _source_text,
     terminology_notes,
     terms_for,
@@ -260,6 +261,63 @@ class Science(unittest.TestCase):
         self.assertIn("U T F 八", spoken("UTF-8编码"))
         self.assertIn("C plus plus 十七", spoken("C++17"))
         self.assertNotIn("阶乘", spoken("今天是星期 5!"))
+
+    def test_calendar_uses_the_same_reading_for_speech_and_verification(self):
+        for written, expected in (
+            ("从 1675 到 1715 年。", "从一六七五到一七一五年。"),
+            ("1453年 - 1789年", "一四五三年到一七八九年。"),
+            ("1870–1914 年", "一八七零到一九一四年。"),
+            ("持续了 2000 年", "持续了两千年。"),
+            ("1500 年前", "一千五百年前。"),
+            ("在 2018 年前", "在二零一八年前。"),
+            ("1710-03-07", "一七一零年三月七日。"),
+            ("1710 年 03 月 07 日", "一七一零年三月七日。"),
+            ("二〇二四年十月三十一号", "二零二四年十月三十一号。"),
+        ):
+            self.assertEqual(spoken(written), expected, written)
+            self.assertFalse(compare(expected, written)["suspect"], written)
+        self.assertEqual(warnings("The date was 2024-05-09.", "日期是 2024 年 5 月 9 日。"), [])
+        self.assertIn(
+            "日期需核对", warnings("The date was 2024-05-09.", "日期是 2024 年 9 月 5 日。")
+        )
+        self.assertIn("减", spoken("x = 2025-01-02"))
+        self.assertIn("减", spoken("2025-01-02=2022"))
+        self.assertIn("短横线", spoken("/tmp/2025-01-02.csv"))
+        self.assertNotIn("年", spoken("`2024-01-19`"))
+
+    def test_date_fields_and_other_quantities_are_independent(self):
+        src = "The meeting spans 28 March to 4 April 2024."
+        self.assertEqual(warnings(src, "会议从 2024 年 3 月 28 日持续到 4 月 4 日。"), [])
+        self.assertIn("日期需核对", warnings(src, "会议从 2024 年 4 月 28 日持续到 3 月 4 日。"))
+        self.assertEqual(warnings("On 5th May 1943.", "一九四三年五月五日。"), [])
+        for date in ("2012年4月5日", "二零一二年四月五号", "2012年四月五日"):
+            en = "On April 5, 2012 we saw 5 birds."
+            self.assertIn("数字需核对", warnings(en, date + "我们看到了鸟。"))
+            self.assertEqual(warnings(en, date + "我们看到了五只鸟。"), [])
+        quoted = "Dated 30 April 1900"
+        self.assertNotIn("日期需核对", warnings(quoted, quoted + "（日期为一九〇〇年四月三十日）"))
+        self.assertIn("日期需核对", warnings(quoted, quoted + "（日期为1900年5月30日）"))
+        self.assertEqual(terms_for("We may 3D print this.", {}), {})
+        self.assertNotIn("March 5", terms_for("`March 5`", {}))
+        self.assertEqual(terms_for("Run --since 2020-10-21", {})["2020-10-21"], "2020-10-21")
+
+    def test_named_dates_reach_the_chinese_track_without_explanations(self):
+        for src in (
+            "10 October 2011",
+            "October 10th, 2011",
+            "10th of October 2011",
+            "October 10,2011",
+        ):
+            model = Mock()
+            terms = terms_for(src, {})
+            self.assertEqual(terms, {})
+            date = "2011 年 10 月 10 日"
+            self.assertEqual(_masked(f"We met on {src}."), ("We met on <x0/>.", [date]))
+            line = _infer(model, src, terms, None, 3)
+            model.generate.assert_not_called()
+            self.assertEqual(line.text, date + "。")
+            self.assertEqual(list(line.notes), [])
+            self.assertEqual(spoken(line.text), "二零一一年十月十日。")
 
     def test_numeric_conditions_do_not_sound_like_multiples_of_ten(self):
         for text, reading in (

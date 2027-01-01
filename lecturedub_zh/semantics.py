@@ -513,7 +513,7 @@ def _without_literals(text, spans, *, quantities=False):
     for span in spans:
         if (
             span.kind in _KEYS
-            or span.kind == "decade"
+            or span.kind in ("date", "decade")
             or quantities
             and span.kind in ("quantity", "ambiguous")
         ):
@@ -642,6 +642,14 @@ def _polarity(en, zh, add):
         add("modality", "可能性与确定性需区分", weak[0], strong[0])
 
 
+def _dates(spans):
+    """A single shared year can be stated on either end of a range."""
+    fields = [s.reading[:-1].rpartition("年") for s in spans if s.kind == "date"]
+    years = {y for y, _, _ in fields if y}
+    shared = next(iter(years)) if len(years) == 1 else ""
+    return Counter((y or shared, md) for y, _, md in fields)
+
+
 @lru_cache(maxsize=512)
 def audit(source, target):
     """Return evidence to inspect or rank candidates, not a semantic pass/fail score."""
@@ -680,6 +688,13 @@ def audit(source, target):
             continue
         found = "、".join(s.text for s in dst if s.kind == span.kind)
         add(span.kind, _KEYS[span.kind] + "需核对", span.text, found, bool(found))
+    if expected_dates := _dates(src):
+        written = _dates(dst)
+        # A bilingual quotation can repeat the same date, but a correct
+        # original must not conceal a conflicting date in its translation.
+        if expected_dates - written or written.keys() - expected_dates.keys():
+            dates = ["、".join(s.text for s in spans if s.kind == "date") for spans in (src, dst)]
+            add("date", "日期需核对", *dates, conflict=bool(written))
     en = ungroup(linear_fractions(_without_literals(source, src)))
     zh = ungroup(linear_fractions(_without_literals(target, dst)))
     compact = _tight(zh)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .common import DubError
-from .notation import _DIGITS, formulas, number, technical_spans, prose
+from .notation import formulas, number, technical_spans, prose
 
 _HAN = r"\u3400-\u9fff"
 
@@ -63,16 +63,6 @@ def _prepare(text):
     text = re.sub(r"(?<![A-Za-z])PyTorch(?![A-Za-z])", "Pie Torch", text)
     text = re.sub(r"(?i)(?<![A-Za-z0-9_])UTF-(8|16|32)(?![a-z0-9])", r"U T F \1", text)
     text = re.sub(r"(?<=C plus plus)(?=\d)", " ", text)
-    text = re.sub(
-        r"(?<![\d.])((?:19|20)\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\d.])",
-        lambda m: m[1] + "年" + str(int(m[2])) + "月" + str(int(m[3])) + "日",
-        text,
-    )
-    text = re.sub(
-        r"(?<![\d.])((?:19|20)\d\d)\s*年",
-        lambda m: "".join(_DIGITS[int(c)] for c in m[1]) + "年",
-        text,
-    )
     return text
 
 

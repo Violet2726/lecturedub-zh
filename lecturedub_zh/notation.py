@@ -93,19 +93,20 @@ def ungroup(text):
     return re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text) if "," in text else text
 
 
+def _digits(value):
+    return "".join(_DIGITS[int(c)] for c in value)
+
+
 def number(token):
     """Read a signed decimal string. Keep long identifiers and leading zeros digit by digit."""
     sign = "负" if token.startswith(("-", "−")) else ""
     whole, _, decimal = token.lstrip("−-").partition(".")
 
-    def digits(value):
-        return "".join(_DIGITS[int(c)] for c in value)
-
     if len(whole) > 12 or len(whole) > 1 and whole.startswith("0"):
-        body = digits(whole)
+        body = _digits(whole)
     else:
         body = numeral(int(whole))
-    return sign + body.replace("二千", "两千") + ("点" + digits(decimal) if decimal else "")
+    return sign + body.replace("二千", "两千") + ("点" + _digits(decimal) if decimal else "")
 
 
 _SYMBOLS = {
@@ -180,11 +181,77 @@ _UNIT_SYMBOLS = "|".join(
 )
 _MEASUREMENTS = set(UNITS) | set(UNITS.values()) | {"%", "％", "米", "公里", "公斤"}
 _ENDPOINT = r"[-−]?[0-9]{1,12}(?:\.[0-9]+)?"
+_MONTHS = (
+    "january february march april may june july august september october november december".split()
+)
+_MONTH = "(" + "|".join(_MONTHS) + ")"
+_DAY = r"(0?[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th)?"
+_NAMED_DATE = re.compile(
+    rf"(?<![A-Za-z0-9_])(?:{_MONTH}\s+{_DAY}|{_DAY}\s+(?:of\s+)?{_MONTH})"
+    r"(?:(?:,\s*|\s+)([12][0-9]{3}))?(?![A-Za-z0-9_/]|\.[A-Za-z0-9])",
+    re.I,
+)
+_CALENDAR_NUMBERS = {numeral(i): i for i in range(1, 32)}
+_MONTH_HAN = "|".join(numeral(i) for i in range(1, 13))
+_DAY_HAN = "|".join(_CALENDAR_NUMBERS)
+_DATE = re.compile(
+    rf"(?<![A-Za-z0-9_./{_DIGITS}〇十−-])"
+    r"(?:([12][0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"
+    r"(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])"
+    rf"|(?:([12][0-9]{{3}}|[一二][{_DIGITS}〇]{{3}})\s*年\s*)?"
+    rf"(0?[1-9]|1[0-2]|{_MONTH_HAN})\s*月\s*(0?[1-9]|[12]\d|3[01]|{_DAY_HAN})\s*[日号])"
+)
+_YEARS = re.compile(
+    r"(?<![A-Za-z0-9_./−-])([12][0-9]{3})(?:\s*(年)?\s*([-–～~至到])\s*([12][0-9]{3}))?\s*年"
+)
 _INTERVAL = re.compile(
     rf"(?<![a-zA-Z0-9_./+−-])({_ENDPOINT})(-|\s*[–～~]\s*)({_ENDPOINT})\s*("
     + "|".join(map(re.escape, sorted(_MEASUREMENTS, key=len, reverse=True)))
     + r")(?![A-Za-z0-9_/²^])"
 )
+
+
+def _calendar(text, start):
+    """Keep date fields together through translation, synthesis and listening."""
+    m = _DATE.match(text, start) or _NAMED_DATE.match(text, start) or _YEARS.match(text, start)
+    if not m:
+        return None
+    prefix = text[max(0, start - 16) : start].rstrip()
+    if re.search(r"[=+*/−÷×^]$", prefix) or re.match(r"\s*[=+*/−÷×^]", text[m.end() :]):
+        return None
+    if m.re != _YEARS:
+        if m.re == _NAMED_DATE:
+            month = _MONTHS.index((m[1] or m[4]).lower()) + 1
+            day, year = int(m[2] or m[3]), m[5]
+            # A bare lowercase month could instead be a verb or modal.
+            if not year and (m[1] or m[4]).islower():
+                return None
+        else:
+            year = m[1] or m[4]
+            month = _CALENDAR_NUMBERS.get(m[5]) or int(m[2] or m[5])
+            day = _CALENDAR_NUMBERS.get(m[6]) or int(m[3] or m[6])
+        reading = ""
+        if year:
+            reading = (_digits(year) if year.isdecimal() else year.replace("〇", "零")) + "年"
+        reading += f"{numeral(month)}月{numeral(day)}" + ("号" if m[0].endswith("号") else "日")
+        # Retain literal ISO values such as command arguments in the written track.
+        written = ""
+        if m.re == _NAMED_DATE:
+            written = (year + " 年 " if year else "") + f"{month} 月 {day} 日"
+        return Span(start, m.end(), "date", m[0], reading, written)
+    # A duration remains a cardinal. Leave descending subtractions to the parser.
+    year, unit, sep, end = m.groups()
+    if sep == "-" and not unit and year >= end:
+        return None
+    count = re.search(r"(?:过去|未来|持续|历时|为期|长达|距今|经过)[了的]?$", prefix)
+    ago = (
+        text.startswith("前", m.end())
+        and not text.startswith("前后", m.end())
+        and not prefix.endswith(("公元", "公元前", "在", "到", "于"))
+    )
+    read = number if not unit and (count or ago) else _digits
+    reading = read(year) + (unit or "") + ("到" + read(end) if end else "") + "年"
+    return Span(start, m.end(), "quantity", m[0], reading)
 
 
 def _interval(text, start):
@@ -301,6 +368,7 @@ class Span:
     kind: str
     text: str
     reading: str
+    translation: str = ""
 
 
 def _symbol(value):
@@ -591,12 +659,20 @@ _SHELL = re.compile(
 def technical_spans(text):
     tokens = list(_LEX.finditer(text))
     spans = []
+    han_date = "月" in text and ("日" in text or "号" in text)
     i = 0
     while i < len(tokens):
         token = tokens[i]
         k = token.lastgroup
         start = token.start()
-        if (k == "num" or token[0] in ("-", "−")) and (interval := _interval(text, start)):
+        if (
+            k == "num"
+            or token[0] in ("-", "−")
+            or k == "name"
+            and token[0].lower() in _MONTHS
+            or han_date
+            and token[0] in "一二三四五六七八九十"
+        ) and (interval := _calendar(text, start) or _interval(text, start)):
             spans.append(interval)
             while i < len(tokens) and tokens[i].start() < interval.end:
                 i += 1
@@ -617,8 +693,10 @@ def technical_spans(text):
             continue
         if k in {"code", "file", "path", "option", "identifier", "version", "dimension", "decade"}:
             value = token[0]
+            translation = ""
             if k == "decade":
-                reading = "".join(_DIGITS[int(d)] for d in value[:4]) + "年代"
+                reading = _digits(value[:4]) + "年代"
+                translation = value[:4] + "年代"
             elif k == "dimension":
                 reading = number(value[:-1]) + " D"
             elif k == "version":
@@ -635,7 +713,7 @@ def technical_spans(text):
                 reading = _literal(stem) + "点 " + extension
             else:
                 reading = _literal(value)
-            spans.append(Span(start, token.end(), k, value, reading))
+            spans.append(Span(start, token.end(), k, value, reading, translation))
             i += 1
             continue
         if not (

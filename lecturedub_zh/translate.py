@@ -34,7 +34,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v24"
+VERSION = "hy-mt3-03e24699-q8-utterance-v25"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
@@ -265,7 +265,7 @@ def terms_for(source, glossary):
     }
     return (
         {
-            span.text: span.text[:4] + "年代" if span.kind == "decade" else span.text
+            span.text: span.translation or span.text
             for span in technical_spans(source)
             if span.kind
             in {
@@ -280,6 +280,10 @@ def terms_for(source, glossary):
                 "quantity",
                 "decade",
             }
+            # Preserve literal ISO values (e.g. command arguments). Named
+            # dates only need localization for a standalone cue or a repair.
+            or span.kind == "date"
+            and not span.translation
         }
         | _powers(source)
         | _radicals(source)
@@ -324,6 +328,18 @@ def units(text):
 _SCALES = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12, "万": 4, "亿": 8, "万亿": 12}
 
 
+def _without_dates(text):
+    # Dates and decades have their own comparison. A day of the month
+    # cannot stand in for a missing count elsewhere in the same sentence.
+    parts = []
+    start = 0
+    for span in technical_spans(text):
+        if span.kind in ("date", "decade"):
+            parts.append(text[start : span.start])
+            start = span.end
+    return " ".join(parts + [text[start:]])
+
+
 def _amounts(text):
     """Compare stated quantities across English and Chinese decimal groupings."""
     for m in re.finditer(
@@ -351,6 +367,12 @@ def warnings(en, zh, *, evidence=None):
         numeric_text = _FRACTION.sub(" ", numeric_text)
     for token, words in _powers(en).items():
         numeric_text = numeric_text.replace(token, words)
+    has_date = any(s.kind == "date" for s in technical_spans(en))
+    if has_date:
+        numeric_text = _without_dates(numeric_text)
+        zh_digits = _without_dates(zh)
+    else:
+        zh_digits = zh
     canonical = re.sub(
         r"(?<!\d)\d{1,4}(?!\d)",
         lambda m: _numeral(int(m[0])),
@@ -379,7 +401,8 @@ def warnings(en, zh, *, evidence=None):
     normalized = _source_text(en).strip().rstrip(".,")
     expected = arithmetic(normalized) or normalized
     literal = expected == zh.rstrip("。.,，").replace(" 等于 ", " = ") and any(
-        t.kind in ("formula", "scientific", "path", "code", "quantity") and t.text == expected
+        t.kind in ("formula", "scientific", "path", "code", "quantity", "date")
+        and t.text == expected
         for t in technical_spans(expected)
     )
     if not literal and not HAN.search(zh) and n >= 3:
@@ -404,9 +427,9 @@ def warnings(en, zh, *, evidence=None):
     # Compare exact values even when a different numeral is present elsewhere.
     # Fractions are already compared as pairs. Their separate digits need
     # not be repeated in words such as 一半.
-    digits = set(_amounts(_FRACTION.sub(" ", linear_fractions(normalized)) if fractions else en))
-    digits.difference_update(s.text[:4] for s in technical_spans(normalized) if s.kind == "decade")
-    found = set(_amounts(numeric_text if fractions else zh))
+    source_digits = _FRACTION.sub(" ", linear_fractions(normalized)) if fractions else en
+    digits = set(_amounts(_without_dates(source_digits)))
+    found = set(_amounts(numeric_text if fractions else zh_digits))
     for value in digits - found:
         expected = number(value).replace("两", "二")
         if len(value) > 12 and value.endswith("0" * 12):
@@ -553,10 +576,10 @@ def _literal(src, terms):
     spans = technical_spans(text)
     if (
         len(spans) == 1
-        and spans[0].kind in ("formula", "scientific", "code", "path", "quantity")
+        and spans[0].kind in ("formula", "scientific", "code", "path", "quantity", "date")
         and spans[0].text == text
     ):
-        return text + end
+        return (spans[0].translation or text) + end
     return None
 
 
@@ -578,10 +601,11 @@ def _masked(text):
             "scientific",
             "version",
             "quantity",
+            "date",
         }:
             continue
         parts.extend([text[pos : span.start], f"<x{len(saved)}/>"])
-        saved.append(span.text)
+        saved.append(span.translation or span.text)
         pos = span.end
     return "".join(parts) + text[pos:], saved
 

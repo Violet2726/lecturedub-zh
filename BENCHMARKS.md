@@ -112,6 +112,16 @@ VoxCPM2 Q8_0，CPU、种子 42、10 步。用 `linear` 的 42.720–50.315 秒�
 
 以 `3902ef8` 为基线，在前述 6,965 段中，32 段的模型输入改变。再取 MIT OpenCourseWare 的 [6.006 第 3、9、10 讲](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/video_galleries/lecture-videos/)、[18.065 第 7、13、32 讲](https://ocw.mit.edu/courses/18-065-matrix-methods-in-data-analysis-signal-processing-and-machine-learning-spring-2018/video_galleries/video-lectures/)及 [RES.6-007 第 4、12 讲](https://ocw.mit.edu/courses/res-6-007-signals-and-systems-spring-2011/video_galleries/video-lectures/)的英文 VTT，拼接后按句末标点和空白切分。按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 做本地研究。4,097 段中只新改写了 `4 + 4`、`2×2 matrix` 各一处。缺少明确对象的 `2 by 2` 等仍留给模型。项目正误对照、额外 32 组和 FLORES-101 开发集的既有结构检查结果不变。
 
+### 讲解中的年份和日期
+
+旧版会把 1755 年读成“一千七百五十五年”。核听 Google [FLEURS 普通话开发集](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/cmn_hans_cn)（CC BY 4.0）编号 1593、1606、1637 的 8 段真人录音，三处年份 1767、1755、1789 都逐位念。它们是三句的不同录音，文本与 FLORES 有重合。按此读法处理年份和共用“年”字的起止区间，“持续了 2000 年”这类时长仍用基数。
+
+对照 v24 和 v25，前述 6,965 段课程及 [FLORES-101](https://dl.fbaipublicfiles.com/flores101/dataset/flores101_dataset.tar.gz) 的 dev、devtest 英中简体两组（997 和 1,012 句）中，空词表下的自动术语提示不变。两组中文参考稿分别有 11、16 句的朗读文本改变，原参考译文的检查提示均不变。这里对照的是文本，没有合成这 2,009 句。
+
+从两组中取能识别出英文月份和日期的 30 对参考句，逐处单改 33 个月份、33 个日号和 11 个年份，再交换 16 处可互换的月日。93 个改错对照中，旧版提示数字问题 39 个，新版提示日期问题 93 个。原文与括号中的译文并列时，日期重复允许，矛盾会提示。另逐处删掉中文日期，两版都检出 32/33，剩下一句仍保留了英文引文中的日期。这些是同批数据上的检查实验，未覆盖日期与事件的错误配对。
+
+同一批 30 个英文原句另用本地 Hy-MT3 1.8B Q8_0 逐句首译。空前文、单线程、温度 0.12、种子 43，依次交换有无日期术语提示的生成顺序，不传中文参考稿。两组输出都与参考稿的年份列表及月日组合一致，额外提示却改变了其他内容，例如一处人名由汉字变为英文。没有据此把日期提示加入一般句子的首译。独立日期字幕可直接转换，修复时能整体保护日期字段。
+
 ### 黑板下沿的双语字幕
 
 把同一份线性代数 17 句任务复制两份，保留音频、文稿和时间，分别用 `2bfc53c` 和加入板书检测的版本重新封装。新版有 5 屏调整，18 屏双语均通过字形检查，成片字幕下沿距画面底部最少 11 像素。两条音轨的包流校验值相同，2033 帧相对原片时间误差均为零。相同对照下，CS50P 一分钟的 22 屏及音视频包流均不变。二分查找的 47 屏人工对照稿仍能避开伪代码。
