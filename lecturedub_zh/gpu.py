@@ -7,6 +7,20 @@ import os
 _cuda = []
 
 
+def engine_device():
+    """The Linux installer pins Torch and audio.cpp together. Never probe CUDA in the controller."""
+    if os.name != "nt":
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            if version("torch").endswith("+cpu"):
+                return "cpu"
+        except PackageNotFoundError:
+            # Allow import, editing and preview in a development environment.
+            pass
+    return "cuda"
+
+
 def load_cuda():
     """Share the pinned Windows Torch CUDA libraries without importing Torch."""
     if os.name != "nt" or _cuda:
@@ -34,10 +48,13 @@ class Memory(ct.Structure):
 
 
 class Gpu:
-    def __init__(self):
+    def __init__(self, device="cuda"):
         self.lib = None
         self.name = "无 NVML 数据"
         self.handle = ct.c_void_p()
+        if device == "cpu":
+            self.name = "CPU"
+            return
         try:
             lib = ct.CDLL("nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1")
             if lib.nvmlInit_v2():

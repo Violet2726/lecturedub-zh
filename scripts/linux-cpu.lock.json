@@ -1,0 +1,23 @@
+[
+  {
+    "group": "cpu",
+    "path": "vendor/audio-v0.9.9-lib-ubuntu-x64-cpu-portable.tar.gz",
+    "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-lib-ubuntu-x64-cpu-portable.tar.gz",
+    "size": 35694201,
+    "sha256": "d90e855a1e5f7bb34f53a39333a44ada6fa233dc96f3777246837dcac394c6b1"
+  },
+  {
+    "group": "cpu",
+    "path": "work/wheels/torch-2.8.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "url": "https://download-r2.pytorch.org/whl/cpu/torch-2.8.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "size": 183914597,
+    "sha256": "cb9a8ba8137ab24e36bf1742cb79a1294bd374db570f09fc15a5e1318160db4e"
+  },
+  {
+    "group": "cpu",
+    "path": "work/wheels/torchaudio-2.8.0+cpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "url": "https://download-r2.pytorch.org/whl/cpu/torchaudio-2.8.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl",
+    "size": 1830103,
+    "sha256": "9377faee65a290578280ac7f4884c3586253dac2ca28c60f458ff6efe86a6b05"
+  }
+]

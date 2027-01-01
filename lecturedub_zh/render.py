@@ -584,7 +584,9 @@ def mux(job: Job):
             return dict(summary="成片已是最新", cached=True, media=media, **detail)
     for path, expected in audio.items():
         checked_audio(path, expected)
-    backends = ["nvdec+nvenc", "nvenc", "libx264"]
+    backends = ["libx264"]
+    if job.cfg.get("engine_device") != "cpu":
+        backends[:0] = ["nvdec+nvenc", "nvenc"]
     if not burn and job.info["codec"] in {"h264", "hevc", "mpeg4", "av1"}:
         backends.insert(0, "copy")
     elif ready:

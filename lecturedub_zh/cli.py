@@ -31,7 +31,7 @@ from .common import (
     source_info,
     write,
 )
-from .gpu import Gpu
+from .gpu import Gpu, engine_device
 from .mt_backend import CUDA_LIBS, present
 from .paths import destination, explorer_path, local_path
 from .offline import OFFLINE, deny_ip, local_environment, exclusive, pin_models
@@ -70,13 +70,13 @@ def parser():
         "--speech-device",
         choices=("auto", "cuda", "cpu"),
         default="auto",
-        help="英文识别和中文回听，默认优先使用 CUDA",
+        help="英文识别和中文回听，默认跟随安装的引擎",
     )
     p.add_argument(
         "--mt-device",
         choices=("auto", "cuda", "cpu"),
         default="auto",
-        help="翻译默认优先 CUDA，失败时用独立进程尝试 CPU",
+        help="翻译默认跟随引擎，有 CUDA 翻译库时优先加速，设备故障可回退 CPU",
     )
     p.add_argument("--glossary", type=Path, help="频道术语 JSON 文件，指定保留、译法和读法")
     p.add_argument("--no-check", action="store_true", help="跳过中文回听和重读")
@@ -158,6 +158,7 @@ def finalize_config(args):
     run = out / "runs" / dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     return {
         **vars(args),
+        "engine_device": engine_device(),
         "english": supplied.get("english"),
         "chinese": supplied.get("chinese"),
         "input": str(src),
@@ -175,8 +176,9 @@ def finalize_config(args):
 
 
 def choose_device(stage, job):
+    engine = job.cfg.get("engine_device", "cuda")
     if stage in ("tts", "retry") or (stage == "separate" and not job.cfg.get("no_separate")):
-        return "cuda", False
+        return engine, False
     if (
         stage in ("asr", "translate")
         and job.cfg.get("chinese")
@@ -185,13 +187,16 @@ def choose_device(stage, job):
         return None, False
     if stage == "translate":
         requested = job.cfg["mt_device"]
-        available = present()
     elif stage in ("asr", "check", "recheck"):
         requested = job.cfg["speech_device"]
-        available = True
     else:
         return None, False
+    if engine == "cpu":
+        if requested == "cuda":
+            raise DubError("当前安装的是 CPU 引擎，不能指定 CUDA。", kind="device")
+        return "cpu", False
     if requested == "auto":
+        available = stage != "translate" or present()
         return ("cuda" if available else "cpu"), available
     return requested, False
 
@@ -213,10 +218,8 @@ def child(stage, job, gpu, device=None):
         XDG_DATA_HOME=str(runtime_home / ".local" / "share"),
     )
     env["LECTUREDUB_ZH_MT_DEVICE"] = "cpu"
-    if device and stage in ("asr", "check", "recheck"):
+    if device and stage in ("asr", "check", "recheck", "tts", "retry"):
         speech.set_env(env, device)
-    if stage in ("tts", "retry"):
-        speech.set_env(env, "cuda")
     if stage == "translate" and device == "cuda":
         env["LECTUREDUB_ZH_MT_DEVICE"] = "cuda"
         if os.name != "nt":
@@ -315,7 +318,7 @@ def child(stage, job, gpu, device=None):
 
 
 def orchestrate(job, t0):
-    gpu = Gpu()
+    gpu = Gpu(job.cfg.get("engine_device", "cuda"))
     wall0 = time.time() - (time.monotonic() - t0)
     info = {
         "run": job.run.name,

@@ -30,6 +30,7 @@ from lecturedub_zh.common import (
     samples,
     write,
 )
+from lecturedub_zh.gpu import engine_device
 from lecturedub_zh.offline import local_environment, deny_ip, exclusive
 from lecturedub_zh.review import checked_report
 from lecturedub_zh.project import latest, locked
@@ -463,10 +464,12 @@ def check_frames(movie, pages, layout, times=None):
             )
             (directory / lang).mkdir()
             prepare_files(directory / lang, layout, alone)
-        try:
-            return check(directory, True)
-        except CommandError:
-            return check(directory, False)
+        if engine_device() == "cuda":
+            try:
+                return check(directory, True)
+            except CommandError:
+                pass
+        return check(directory, False)
 
 
 def check_captions(job, zh, times, video_sha256):
@@ -508,11 +511,15 @@ def verify(job, example=None):
     if captions:
         result["decoder"] = captions["pixels"].pop("decoder")
     else:
-        try:
-            ff("-hwaccel", "cuda", "-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
-            result["decoder"] = "NVDEC"
-        except DubError:
-            ff("-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
+        decode = ("-i", job.mp4, "-map", "0:v:0", "-map", "0:a", "-f", "null", "-")
+        if engine_device() == "cuda":
+            try:
+                ff("-hwaccel", "cuda", *decode)
+                result["decoder"] = "NVDEC"
+            except CommandError:
+                pass
+        if "decoder" not in result:
+            ff(*decode)
             result["decoder"] = "software"
     if job.cfg["keep_original"] and job.info["copy_audio"]:
 

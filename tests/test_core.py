@@ -209,6 +209,11 @@ class Reuse(unittest.TestCase):
 
     def test_edit_and_retime(self):
         original = make_plan(self.job)
+        self.job.cfg["engine_device"] = "cpu"
+        cpu = make_plan(self.job)
+        self.assertTrue(all(a["key"] != b["key"] for a, b in zip(cpu, original, strict=True)))
+        self.job.cfg["engine_device"] = "cuda"
+        self.assertEqual(make_plan(self.job), original)
         self.rows[1] = Cue(3200, 5900, "我们一起走吧。")
         self.job.zh.write_text(srt(self.rows))
         retimed = make_plan(self.job)

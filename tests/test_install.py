@@ -12,6 +12,22 @@ from lecturedub_zh.common import DubError
 
 
 class Installer(unittest.TestCase):
+    def test_linux_profiles_pin_exactly_one_runtime(self):
+        for backend in ("cpu", "cuda"):
+            selected = assets.selected_assets({"tools", backend, "models"})
+            self.assertEqual(len(selected), len({item["path"] for item in selected}))
+            archives = [item for item in selected if item["path"].startswith("vendor/audio-v")]
+            self.assertEqual(len(archives), 1)
+            self.assertIn("-" + backend, archives[0]["path"])
+            wheels = [Path(e["path"]).name for e in selected if e["path"].endswith(".whl")]
+            for package in ("torch-", "torchaudio-"):
+                names = [n for n in wheels if n.startswith(package)]
+                self.assertEqual(len(names), 1)
+                self.assertEqual("+cpu" in names[0], backend == "cpu")
+            if backend == "cpu":
+                self.assertFalse(any("nvidia" in n for n in wheels))
+                self.assertTrue(all(e["group"] != "cuda" for e in selected))
+
     def test_distribution_excludes_debug_symbols_and_build_paths(self):
         from desktop.build import check_distribution
 

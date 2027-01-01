@@ -129,25 +129,47 @@ def unpack_ffmpeg():
     )
 
 
-def unpack_audio():
-    archive = next(item for item in ASSETS if item["path"].startswith("vendor/audio-v"))
-    dest = ROOT / ".tools/audio"
-    _unpack(
-        ROOT / archive["path"],
-        {
-            "libaudiocpp.so.0.1.0": (dest / "libaudiocpp.so", 0o755),
-            "LICENSE": (dest / "LICENSE", 0o644),
-            "GCC-RUNTIME-LICENSE": (dest / "GCC-RUNTIME-LICENSE", 0o644),
-        },
-    )
+def unpack_audio(archive):
+    cpu = archive["group"] == "cpu"
+    dest = ROOT / ".tools" / ("audio-cpu" if cpu else "audio")
+    files = {
+        "libaudiocpp.so.0.1.0": (dest / "libaudiocpp.so", 0o755),
+        "LICENSE": (dest / "LICENSE", 0o644),
+    }
+    if cpu:
+        # The portable build selects a compatible CPU kernel from its own directory.
+        # Install real files at their SONAMEs, never follow archive symlinks.
+        for stem in ("libggml", "libggml-base"):
+            files[stem + ".so.0.12.0"] = (dest / (stem + ".so.0"), 0o755)
+        for arch in (
+            "x64",
+            "sse42",
+            "sandybridge",
+            "ivybridge",
+            "piledriver",
+            "haswell",
+            "skylakex",
+            "cannonlake",
+            "icelake",
+            "cascadelake",
+            "cooperlake",
+            "alderlake",
+            "zen4",
+            "sapphirerapids",
+        ):
+            lib = f"libggml-cpu-{arch}.so"
+            files[lib] = (dest / lib, 0o755)
+    else:
+        files["GCC-RUNTIME-LICENSE"] = (dest / "GCC-RUNTIME-LICENSE", 0o644)
+    _unpack(ROOT / archive["path"], files)
 
 
-def install(cn, use_gpu_mt):
+def install(cn, entries):
     uv = ROOT / ".venv" / "bin" / "uv"
     wheels = [
         str(ROOT / e["path"])
-        for e in ASSETS
-        if e["group"] in ("tools", "cuda") and e["path"].endswith(".whl")
+        for e in entries
+        if e["group"] != "mt-gpu" and e["path"].endswith(".whl")
     ]
     cmd = [
         str(uv),
@@ -170,11 +192,11 @@ def install(cn, use_gpu_mt):
         check=True,
     )
     subprocess.run([str(uv), "pip", "check", "--python", sys.executable], check=True)
-    if use_gpu_mt:
+    if any(e["group"] == "mt-gpu" for e in entries):
         for group, prefix in [("llama-gpu", "llama_cpp"), ("mt-libs", "nvidia_")]:
-            entries = [
+            packages = [
                 str(ROOT / e["path"])
-                for e in ASSETS
+                for e in entries
                 if e["group"] == "mt-gpu" and Path(e["path"]).name.startswith(prefix)
             ]
             subprocess.run(
@@ -186,10 +208,19 @@ def install(cn, use_gpu_mt):
                     "--no-deps",
                     "--target",
                     str(ROOT / ".tools" / group),
-                    *entries,
+                    *packages,
                 ],
                 check=True,
             )
+
+
+def selected_assets(groups):
+    entries = [e for e in ASSETS if e["group"] in groups]
+    if "cpu" in groups:
+        # Keep Linux-only additions out of the Windows installation receipt.
+        entries = [e for e in entries if not e["path"].startswith("vendor/audio-v")]
+        entries.extend(json.loads((ROOT / "scripts/linux-cpu.lock.json").read_text()))
+    return entries
 
 
 def main():
@@ -201,18 +232,21 @@ def main():
         "--groups",
         nargs="+",
         default=["tools", "cuda", "models", "mt-gpu"],
-        choices=["tools", "cuda", "models", "evaluation", "mt-gpu", "fonts"],
+        choices=["tools", "cpu", "cuda", "models", "evaluation", "mt-gpu", "fonts"],
     )
     args = parser.parse_args()
-    if args.install and (args.verify or not {"tools", "cuda"}.issubset(args.groups)):
-        parser.error("安装需要 tools 和 cuda，不能与 --verify 同时使用")
-    entries = [e for e in ASSETS if e["group"] in args.groups]
+    groups = set(args.groups)
+    if "cpu" in groups and groups & {"cuda", "mt-gpu"}:
+        parser.error("CPU 安装不需要 CUDA 资源")
+    if args.install and (args.verify or "tools" not in groups or not groups & {"cpu", "cuda"}):
+        parser.error("安装需要 tools 和 cpu 或 cuda，不能与 --verify 同时使用")
+    entries = selected_assets(groups)
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(lambda e: fetch(e, args.cn, args.verify), entries))
     if args.install:
         unpack_ffmpeg()
-        unpack_audio()
-        install(args.cn, "mt-gpu" in args.groups)
+        unpack_audio(next(e for e in entries if e["path"].startswith("vendor/audio-v")))
+        install(args.cn, entries)
 
 
 if __name__ == "__main__":

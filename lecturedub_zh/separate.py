@@ -73,7 +73,7 @@ def extract(job: Job):
     return dict(summary="44.1 kHz 双声道", cached=False)
 
 
-def _split(model, clip):
+def _split(model, clip, device):
     import torch
     from demucs.apply import apply_model
 
@@ -84,10 +84,10 @@ def _split(model, clip):
         return clip.mean(axis=1), clip
     x = (x - avg) / std
     with torch.inference_mode():
-        # Only a single trained-length window goes to the GPU at once.
+        # Keep only a single trained-length window on the inference device.
         stems = (
             apply_model(
-                model, x[None], shifts=0, overlap=0.25, device="cuda", num_workers=0, split=True
+                model, x[None], shifts=0, overlap=0.25, device=device, num_workers=0, split=True
             )[0]
             * std
         )
@@ -100,6 +100,7 @@ def _split(model, clip):
 def _blocks(job, source, key):
     import soundfile as sf
 
+    device = job.cfg.get("engine_device", "cuda")
     path = job.cache_dir("stems")
     chunks, new = {}, 0
     model = None
@@ -117,17 +118,20 @@ def _blocks(job, source, key):
                     import torch
                     from demucs.hf import load_safetensors_model
 
-                    if not torch.cuda.is_available():
+                    if device == "cuda" and not torch.cuda.is_available():
                         raise DubError(
                             "当前环境未检测到 CUDA，请检查驱动和 nvidia-smi。", kind="device"
                         )
                     weights = checked_model(MODELS / "sep" / "955717e8.safetensors")
                     model = load_safetensors_model(weights).eval()
-                    torch.backends.cuda.matmul.allow_tf32 = True
+                    if device == "cuda":
+                        torch.backends.cuda.matmul.allow_tf32 = True
                 import numpy as np
 
                 src.seek(a)
-                voice, music = _split(model, src.read(b - a, dtype="float32", always_2d=True))
+                voice, music = _split(
+                    model, src.read(b - a, dtype="float32", always_2d=True), device
+                )
                 data = np.column_stack([voice[start - a : end - a], music[start - a : end - a]])
                 if not np.isfinite(data).all():
                     raise DubError(f"分离块 {n + 1} 出现无效值。")
@@ -139,7 +143,7 @@ def _blocks(job, source, key):
                 new += 1
             chunks[stem] = old["data"]
             progress("分离块", n + 1, total)
-    return chunks, new, cuda_stats() if model is not None else {}
+    return chunks, new, cuda_stats() if model is not None and device == "cuda" else {}
 
 
 def _join(job, chunks):
@@ -162,6 +166,8 @@ def separate(job: Job):
     tag = job.cache / "separate.json"
     extraction = read(job.cache / "extract.json", {})
     key = digest("htdemucs-955717e8-v2", extraction, job.cfg["no_separate"], BLOCK, PAD)
+    if not job.cfg["no_separate"] and job.cfg.get("engine_device") == "cpu":
+        key = digest(key, "cpu")
     files = {"voice": job.voice, "speech16": job.asr_wav}
     if not job.cfg["no_separate"]:
         files["background"] = job.music

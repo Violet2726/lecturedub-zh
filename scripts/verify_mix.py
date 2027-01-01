@@ -16,6 +16,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh import speech_backend
+from lecturedub_zh.gpu import engine_device
 from lecturedub_zh.common import CODE, ROOT, DubError, failure_kind, write
 from lecturedub_zh.review import checked_report
 from lecturedub_zh.project import latest, locked
@@ -104,7 +105,7 @@ def main():
             )
 
         auto = args.device == "auto"
-        rc = speech_backend.run_device("cuda" if auto else args.device, auto, execute)
+        rc = speech_backend.run_device(engine_device() if auto else args.device, auto, execute)
         return rc if rc >= 0 else 1
 
 

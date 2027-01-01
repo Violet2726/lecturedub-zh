@@ -42,7 +42,7 @@ class Media(unittest.TestCase):
             patch.dict("sys.modules", {"torch": MagicMock(), "demucs.hf": MagicMock()}),
             patch.object(separation, "checked_model"),
             patch.object(separation, "cuda_stats", return_value={}),
-            patch.object(separation, "_split", side_effect=lambda _, x: (x[:, 0], x)),
+            patch.object(separation, "_split", side_effect=lambda _, x, device: (x[:, 0], x)),
         ):
             job = Job(dict(input="video", output=tmp, run=tmp, media=dict(duration=50)))
             audio = job.cache / "source.flac"

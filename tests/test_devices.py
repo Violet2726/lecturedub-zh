@@ -1,5 +1,6 @@
 """The controller must never load a model or create a CUDA context."""
 
+import os
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
@@ -25,16 +26,93 @@ class ResourcePolicy(unittest.TestCase):
         self.assertEqual(choose_device("translate", self.job), ("cpu", False))
         self.assertEqual(choose_device("asr", self.job), ("cuda", True))
 
-    def test_cuda_only_workers_never_retry_on_cpu(self):
+    def test_cuda_install_preserves_native_workers(self):
         for stage in ("tts", "retry", "separate"):
             self.assertEqual(choose_device(stage, self.job), ("cuda", False))
         self.job.cfg["no_separate"] = True
         self.assertEqual(choose_device("separate", self.job), (None, False))
 
+    @patch("lecturedub_zh.cli.present", return_value=True)
+    def test_cpu_install_does_not_probe_or_retry_cuda(self, present):
+        from lecturedub_zh.common import DubError
+
+        self.job.cfg["engine_device"] = "cpu"
+        for stage in ("separate", "asr", "translate", "tts", "check", "retry", "recheck"):
+            self.assertEqual(choose_device(stage, self.job), ("cpu", False))
+        present.assert_not_called()
+        self.job.cfg["speech_device"] = "cuda"
+        with self.assertRaises(DubError) as error:
+            choose_device("check", self.job)
+        self.assertEqual(error.exception.kind, "device")
+        self.job.cfg.update(no_separate=True, english=[{}], chinese=[{}])
+        for stage in ("separate", "asr", "translate"):
+            self.assertEqual(choose_device(stage, self.job), (None, False))
+
     def test_imported_tracks_do_not_report_gpu_inference(self):
         self.job.cfg.update(english=[{}], chinese=[{}])
         for stage in ("asr", "translate"):
             self.assertEqual(choose_device(stage, self.job), (None, False))
+
+    def test_cpu_runtime_never_initializes_nvml(self):
+        from lecturedub_zh.gpu import Gpu
+
+        with patch("ctypes.CDLL") as load:
+            gpu = Gpu("cpu")
+            self.assertEqual(gpu.name, "CPU")
+            self.assertIsNone(gpu.free())
+            self.assertIsNone(gpu.used())
+            gpu.close()
+            load.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "Linux 安装版本")
+    def test_linux_backend_follows_the_installed_torch_build(self):
+        from lecturedub_zh.gpu import engine_device
+
+        for version, expected in (("2.8.0+cpu", "cpu"), ("2.8.0+cu128", "cuda")):
+            with patch("importlib.metadata.version", return_value=version):
+                self.assertEqual(engine_device(), expected)
+
+    def test_cpu_runtime_verifies_plugins_before_loading(self):
+        from lecturedub_zh.common import DubError
+        from lecturedub_zh import voxcpm
+
+        with (
+            patch.object(voxcpm, "library_path"),
+            patch("lecturedub_zh.offline.tree_hash", return_value="invalid"),
+            patch("ctypes.CDLL") as load,
+        ):
+            with self.assertRaises(DubError) as caught:
+                voxcpm.load_runtime("cpu")
+            self.assertEqual(caught.exception.kind, "dependency")
+            load.assert_not_called()
+
+    def test_voxcpm_cpu_requires_actual_cpu_and_releases_mismatched_session(self):
+        import numpy as np
+        from lecturedub_zh.common import DubError
+        from lecturedub_zh.voxcpm import VoxCPM
+
+        lib = Mock()
+
+        def check(model, task, mode, backend, opts, session):
+            self.assertEqual(backend._obj.backend, b"cpu")
+            self.assertGreater(backend._obj.threads, 0)
+
+        def wrong_backend(session, backend, device, name, description):
+            backend._obj.value = b"cuda"
+
+        lib.audiocpp_session_create.side_effect = check
+        lib.audiocpp_session_backend.side_effect = wrong_backend
+        with (
+            patch("soundfile.read", return_value=(np.ones(16000, dtype=np.float32), 16000)),
+            patch("lecturedub_zh.voxcpm._library", return_value=lib),
+            self.assertRaises(DubError) as error,
+            VoxCPM("reference.wav", "cpu"),
+        ):
+            self.fail("a different backend must not be used")
+        self.assertEqual(error.exception.kind, "device")
+        lib.audiocpp_session_free.assert_called_once()
+        lib.audiocpp_model_free.assert_called_once()
+        lib.audiocpp_registry_free.assert_called_once()
 
     def test_transient_abort_retries_gpu_before_cpu(self):
         for codes, auto, devices, status in [

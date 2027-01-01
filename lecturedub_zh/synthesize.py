@@ -1,4 +1,4 @@
-"""Persistent CUDA session within one process. Each completed line is atomic."""
+"""Persistent synthesis session within one process. Each completed line is atomic."""
 
 from __future__ import annotations
 
@@ -60,6 +60,8 @@ def make_plan(job):
         if not units(line):
             raise DubError(f"字幕第 {idx + 1} 条没有可朗读的中英文或数字。")
         key = digest(VERSION, identity, line)
+        if job.cfg.get("engine_device") == "cpu":
+            key = digest(key, "cpu")
         rows.append(dict(index=idx + 1, **cue.json(), spoken=line, key=key, take=0))
     return rows
 
@@ -202,7 +204,7 @@ def _run(job: Job, rows):
     if queue:
         checked_audio(job.reference, read(job.cache / "reference.json", {}).get("file"))
         started = time.monotonic()
-        with VoxCPM(job.reference) as model:
+        with VoxCPM(job.reference, job.cfg.get("engine_device", "cuda")) as model:
             load_s = time.monotonic() - started
             started = time.monotonic()
             for pos, item in enumerate(queue.values(), 1):
@@ -219,7 +221,7 @@ def _run(job: Job, rows):
         generated=len(queue),
         generated_lines=sorted(generated),
         cached=not queue,
-        device="cuda" if queue else None,
+        device=job.cfg.get("engine_device", "cuda") if queue else None,
         load_seconds=round(load_s, 3),
         generate_seconds=round(generate_s, 3),
     )

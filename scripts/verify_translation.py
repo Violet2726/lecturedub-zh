@@ -9,7 +9,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lecturedub_zh.common import ROOT, DubError
-from lecturedub_zh.mt_backend import CUDA_LIBS, Translator
+from lecturedub_zh.gpu import engine_device
+from lecturedub_zh.mt_backend import CUDA_LIBS, Translator, present
 from lecturedub_zh.offline import deny_ip, exclusive, local_environment
 from lecturedub_zh.semantics import audit, role_check
 from lecturedub_zh.translate import _source_text, warnings
@@ -508,7 +509,9 @@ def measure(engine, rows):
 
 def main():
     parser = argparse.ArgumentParser(description="用同一离线模型对照忠实译文和有意改错的译文。")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument(
+        "--device", choices=("cpu", "cuda"), default=engine_device() if present() else "cpu"
+    )
     args = parser.parse_args()
     local_environment()
     # The dynamic loader reads LD_LIBRARY_PATH at process startup.

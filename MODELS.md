@@ -27,6 +27,7 @@
 ## 运行时与分发
 
 - [Apache-2.0](LICENSE) 适用于 LectureDub-ZH 自有源码。Windows 应用私有界面字体 [Inter](desktop/LectureDub/Fonts/Inter-OFL.txt) 按 SIL OFL 1.1 分发。源码发布包不打包第三方运行库、模型、成片字幕字体、输入素材、声纹或成片。模型卡、社区导出和加速库可能采用不同条款，请使用各自的来源链接核对。
+- Linux 纯 CPU 安装改用 [PyTorch CPU wheel](https://download.pytorch.org/whl/cpu/) 和同版本 audio.cpp 的 `ubuntu-x64-cpu-portable` 包。动态库与 ggml 的指令集插件一同校验，运行时按本机指令集选择内核。权重、采样率、扩散步数与 GPU 安装相同。
 - PyTorch、torchaudio、[CUDA](https://docs.nvidia.com/cuda/eula/index.html) 和 cuDNN 由项目单独安装。NVIDIA 组件受其许可约束。请勿直接分发本机虚拟环境、下载缓存或权重目录。
 - 使用 `scripts/sample.py --download` 时才获取 [Harvard CS50P](https://cs50.harvard.edu/python/weeks/0/) 课程片段，讲者 David J. Malan。课程[许可页](https://cs50.harvard.edu/python/license/)指定 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。测试使用裁切、分离、翻译、AI 中文配音和中英字幕改编。不得据此主张讲者本人录制、授权代言或同意其他用途。
 - 软件许可与素材、声音和肖像的使用权限相互独立。公开成片前请确认相应授权并标明 AI 配音。

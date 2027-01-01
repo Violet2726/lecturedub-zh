@@ -434,7 +434,7 @@ def _screen_text(job):
         return cached
     if job.duration < 1000:
         return []
-    for hardware in (True, False):
+    for hardware in (False,) if job.cfg.get("engine_device") == "cpu" else (True, False):
         frames = _scan(job, hardware)
         if frames:
             write(

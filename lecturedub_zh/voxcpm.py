@@ -1,4 +1,4 @@
-"""Small Python binding to audio.cpp 0.9.9. Only the CUDA, offline TTS path is used."""
+"""Offline VoxCPM2 synthesis through the pinned audio.cpp 0.9.9 C ABI."""
 
 from __future__ import annotations
 
@@ -11,7 +11,14 @@ from pathlib import Path
 
 from .common import AUDIO_THREADS, ROOT, MODELS, SR, DubError
 
-LIBRARY = ROOT / ".tools/audio" / ("audiocpp.dll" if os.name == "nt" else "libaudiocpp.so")
+CPU_TREE = "82ff63fa22b0640d838e9eb66e574efc1be6f160ff5ae45ad16c9246fc2252b5"
+
+
+def library_path(device):
+    folder = ROOT / ".tools" / ("audio-cpu" if device == "cpu" else "audio")
+    return folder / ("audiocpp.dll" if os.name == "nt" else "libaudiocpp.so")
+
+
 MODEL = MODELS / "voxcpm2/voxcpm2-q8_0.gguf"
 ABI = 0x0700
 _P = ct.c_void_p
@@ -37,14 +44,39 @@ class _Backend(ct.Structure):
     _fields_ = [("backend", _S), ("device", _I), ("threads", _I)]
 
 
-def _library():
-    """Bind only symbols present in the headers of the pinned build."""
+def load_runtime(device):
+    """Check the installed C ABI without loading a model or creating a session."""
     from .gpu import load_cuda
+    from .offline import tree_hash
+
+    path = library_path(device)
+    if device == "cpu":
+        # Portable ggml discovers plugins beside the library. Pin the whole directory.
+        if not path.is_file() or tree_hash(path.parent) != CPU_TREE:
+            raise DubError(
+                "audio.cpp CPU 运行库校验失败，请运行 ./install.sh --cpu。", kind="dependency"
+            )
+    else:
+        load_cuda()
+    try:
+        lib = ct.CDLL(str(path))
+        lib.audiocpp_abi_version.argtypes = []
+        lib.audiocpp_abi_version.restype = ct.c_uint32
+        if lib.audiocpp_abi_version() != ABI:
+            raise DubError("audio.cpp 接口版本不符，请重新运行安装器。", kind="dependency")
+    except (AttributeError, OSError) as exc:
+        raise DubError(
+            f"无法加载 audio.cpp {device.upper()} 运行库。{exc}", kind="dependency"
+        ) from exc
+    return lib
+
+
+def _library(device):
+    """Bind only symbols present in the headers of the pinned build."""
     from .offline import checked_model
 
     checked_model(MODEL)
-    load_cuda()
-    lib = ct.CDLL(str(LIBRARY))
+    lib = load_runtime(device)
 
     def bind(name, restype, *types):
         fn = getattr(lib, "audiocpp_" + name)
@@ -52,8 +84,6 @@ def _library():
         fn.restype = restype
         return fn
 
-    if bind("abi_version", ct.c_uint32)() != ABI:
-        raise DubError("audio.cpp 接口版本不符，请重新运行安装器。")
     bind("log_set", None, _P, _P)
     error = bind("last_error", _S)
 
@@ -93,7 +123,7 @@ def _library():
 class VoxCPM:
     """Keep the English reference and decoder fixed for the whole batch."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, device="cuda"):
         import numpy as np
         import soundfile as sf
 
@@ -106,7 +136,8 @@ class VoxCPM:
         ):
             raise DubError("参考录音必须为 0.6–10 秒的 16 kHz 单声道人声。")
         self.voice = np.ascontiguousarray(audio)
-        self.lib = _library()
+        self.device = device
+        self.lib = _library(device)
         self.session = _P()
         self.stack = ExitStack()
         self.cancelled = False
@@ -129,7 +160,7 @@ class VoxCPM:
             cfg = _ModelConfig(b"voxcpm2", None, None, None)
             lib.audiocpp_model_load(registry, bytes(MODEL), _REF(cfg), None, _REF(model))
             self.stack.callback(lib.audiocpp_model_free, model)
-            backend = _Backend(b"cuda", 0, AUDIO_THREADS)
+            backend = _Backend(self.device.encode(), 0, AUDIO_THREADS)
             opts = lib.audiocpp_options_create()
             if not opts:
                 raise DubError("无法分配 audio.cpp 会话参数。")
@@ -153,8 +184,8 @@ class VoxCPM:
             lib.audiocpp_session_backend(
                 self.session, _REF(actual), _REF(device), _REF(name), _REF(description)
             )
-            if actual.value != b"cuda" or device.value != 0:
-                raise DubError("配音未获得预期的 CUDA 设备。", kind="device")
+            if actual.value != self.device.encode() or device.value != 0:
+                raise DubError(f"配音未获得预期的 {self.device.upper()} 设备。", kind="device")
             return self
         except BaseException:
             self.stack.close()

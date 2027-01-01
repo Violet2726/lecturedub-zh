@@ -406,11 +406,12 @@ def run(request):
 
 
 def health(verify):
-    from .gpu import Gpu
+    from .gpu import Gpu, engine_device
     from .offline import OFFLINE, native_files, native_issues, installed_trees, tree_hash
-    from .voxcpm import LIBRARY
+    from .voxcpm import library_path
 
-    gpu = Gpu()
+    backend = engine_device()
+    gpu = Gpu(backend)
     try:
         device, free = gpu.name, gpu.free()
     finally:
@@ -437,7 +438,7 @@ def health(verify):
     from .common import TOOLS
 
     for path in [
-        LIBRARY,
+        library_path(backend),
         *(TOOLS / (name + (".exe" if os.name == "nt" else "")) for name in ("ffmpeg", "ffprobe")),
     ]:
         if not path.is_file():

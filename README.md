@@ -20,13 +20,13 @@
 
 [工程审计与恢复边界](AUDIT.md) · [安装与使用说明](desktop/README.md) · [Windows 复现构建](desktop/build.py) · [已测环境和局限](BENCHMARKS.md)
 
-## WSL 命令行
+## Linux 和 WSL 命令行
 
-已在 WSL2 和 4 GB 显存的 NVIDIA 显卡上验证。模型和依赖准备完成后可断网使用，无需在线推理、API 密钥或订阅。请只处理有权使用的视频和音色，并向听众说明中文声音由 AI 合成。
+命令行支持 Linux x86-64 上的 CUDA 和纯 CPU 安装。已有的 WSL2、4 GB 显存实测见[基准记录](BENCHMARKS.md)。模型和依赖准备完成后可断网使用，无需在线推理、API 密钥或订阅。请只处理有权使用的视频和音色，并向听众说明中文声音由 AI 合成。
 
 ## 已安装时
 
-在 WSL 里进入项目目录，传入一个本地文件。
+进入项目目录，传入一个本地文件。
 
 ```bash
 cd ~/projects/lecturedub-zh
@@ -67,7 +67,9 @@ cd ~/projects/lecturedub-zh
 
 ## 命令行首次安装
 
-在现有 CUDA 环境的 Ubuntu 24.04 x86-64 上测试，要求 Python 3.12、venv、curl、util-linux（flock 与支持 --pdeathsig 的 setpriv）、libseccomp2 和支持 `pidfd_open` 的 Linux 内核（5.3 起）。WSL 内应能执行 `nvidia-smi`。建议为程序与安装缓存留出 30 GB，另为片源、逐句音频和输出留空间。将源码解压到 WSL 的 Linux 文件系统，在项目内执行以下命令。
+准备 Python 3.12、venv、curl、util-linux（flock 与支持 --pdeathsig 的 setpriv）、libseccomp2 和支持 `pidfd_open` 的 Linux 内核（5.3 起）。将源码解压到 Linux 文件系统。建议为程序与安装缓存留出 30 GB，另为片源、逐句音频和输出留空间。
+
+有可用 NVIDIA 显卡时在项目内运行以下命令。CUDA 版在 Ubuntu 24.04 上测试过，WSL 内应能执行 `nvidia-smi`。
 
 ```bash
 ./install.sh
@@ -75,10 +77,12 @@ cd ~/projects/lecturedub-zh
 ./dub --help
 ```
 
+无显卡时将第一条换为 `./install.sh --cpu`。此版本使用 PyTorch 和 torchaudio 2.8.0+cpu、audio.cpp 0.9.9 便携库和软件编解码，要求 glibc 2.38 或更新版本。HTDemucs 分离、Whisper 识别及回听、Hy-MT3 翻译、VoxCPM2 音色克隆均使用同一套模型。CPU 配音可能远慢于实时，建议先用短片验证。安装后运行 `./dub` 无需额外设备参数。
+
 - 首次安装联网。`./install.sh --cn` 优先使用国内镜像。大文件中断后可重跑，安装器按长度和 SHA-256 核对下载。版本、哈希与来源见 [依赖锁](requirements.lock) 和 [资源清单](assets.lock.json)。
 - 默认资源清单约 12.11 GB（十进制），其中模型与配套文件约 6.53 GB，其余包含 PyTorch、CUDA 和媒体工具，另计 `requirements.lock` 的组件及可选字体。安装器只在项目目录中创建 `.venv`、`.tools`、`models`、`vendor` 和 `work`。不安装驱动，不要求 sudo。
 - 默认使用本机已有的中文和英文字体。缺少 Windows 字体时安装器会获取约 17 MB 的 Noto Sans CJK SC。可用 `LECTUREDUB_ZH_ZH_FONT` 和 `LECTUREDUB_ZH_EN_FONT` 指向自己有权使用的字体文件。
-- 默认安装翻译用的 CUDA 后端。若要节省下载量，首次安装可设置 `LECTUREDUB_ZH_CPU_MT=1`，让翻译用 CPU。分离和配音需要 CUDA。
+- 纯 CPU 版下载约 6.86 GB（含开源字体，通用 Python 依赖另计），替换的三个包见 [CPU 资源清单](scripts/linux-cpu.lock.json)。`--cpu` 可与 `--cn` 合用。CUDA 版首次安装时可设置 `LECTUREDUB_ZH_CPU_MT=1` 省去翻译用的 CUDA 库，此时分离和配音仍用 CUDA。
 - 离线校验用 `./install.sh --verify`。生成时，控制器通过 libseccomp 限制本进程及其子进程新建 IPv4/IPv6 套接字。每个模型在独立进程中加载，退出后再运行下一阶段。整个项目同时只处理一个任务。
 
 ## 使用已有字幕
@@ -183,8 +187,8 @@ Windows 工作站可以向本机磁盘交付。强制退出可能在目标盘留
 | `--bg-db -8` | 降低背景音，默认值为 -4 dB。 |
 | `--reference ref.wav` | 指定已获授权的单人干声。建议 4 到 8 秒，最多读取前 9 秒。全片、重读和续跑都用相同参考。 |
 | `--glossary terms.json` | 频道术语和读音表，同名条目覆盖内置提示。 |
-| `--speech-device auto` | 英文识别和中文回听优先用 GPU。可指定 `cuda` 或 `cpu`。 |
-| `--mt-device auto` | 翻译优先用 GPU。自动模式下，加载 GPU 后端失败会另起进程尝试 CPU。 |
+| `--speech-device auto` | 英文识别和中文回听跟随安装版本。CUDA 版可指定 `cuda` 或 `cpu`。 |
+| `--mt-device auto` | 翻译跟随安装版本。有 CUDA 翻译库时优先使用，设备故障时另起进程尝试 CPU。 |
 | `--stop-after translate` | 暂停点还可选 `asr`、`tts`、`align`，继续时去掉该选项。 |
 | `--no-retry`、`--no-check` | 分别跳过自动重读，或连同回听一并跳过。默认建议保留。 |
 
@@ -205,7 +209,7 @@ Windows 工作站可以向本机磁盘交付。强制退出可能在目标盘留
 ```bash
 .venv/bin/python scripts/verify.py jobs/lesson
 .venv/bin/python scripts/verify_mix.py jobs/lesson
-.venv/bin/python scripts/verify_translation.py --device cuda
+.venv/bin/python scripts/verify_translation.py
 .venv/bin/python -m unittest discover -s tests -v
 node tests/test_export.cjs
 ```
