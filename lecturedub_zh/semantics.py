@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from functools import lru_cache
+from itertools import pairwise
 import math
 import re
 
@@ -277,14 +278,20 @@ _CALCULATIONS = (
     (
         r"\+|\b(?:plus|add(?:s|ed|ing|ition)?|sums?|total|combin(?:e[ds]?|ing)|put together)\b",
         r"相加|(?<!增)加(?:到|在|上)|求和|之和",
+        "加",
     ),
     (
         r"(?:\d|\)|\b[a-z])\s*[-−]\s*(?:\d|\(|[a-z]\b)|"
         r"\b(?:minus|subtract\w*|less|differences?|remove\w*)\b",
         r"相减|减去|之差",
+        "减",
     ),
-    (r"[×*]|\b(?:times|multipl\w*|products?|scaled?|dot|cross)\b", r"相乘|乘以|之积|[点叉]乘"),
-    (r"[/÷]|\b(?:over|divid\w*|division|quotients?|ratios?|per)\b", r"相除|除以|之商"),
+    (
+        r"[×*]|\b(?:times|multipl\w*|products?|scaled?|dot|cross|twice|doubled?|tripled?|factor of)\b",
+        r"相乘|乘以|之积|[点叉]乘",
+        "乘",
+    ),
+    (r"[/÷]|\b(?:over|divid\w*|division|quotients?|ratios?|per)\b", r"相除|除以|之商", "除以"),
 )
 
 
@@ -507,6 +514,30 @@ def math_key(text):
     return re.sub("的(?=平方|立方)", "", text)
 
 
+def _new_calculation(spans, en, target):
+    """Look for an operator joining two independently stated operands."""
+    if not target:
+        return
+    target = target.replace("乘以", "乘")
+    anchors = [
+        (s.kind, math_key(s.reading).replace("乘以", "乘"))
+        for s in spans
+        if s.kind in {"formula", "scientific", "number"}
+    ]
+    for explicit, _, op in _CALCULATIONS:
+        # An implicit product such as 2x already has an operator in its reading.
+        if op not in target or re.search(explicit, en, re.I) or any(op in v for _, v in anchors):
+            continue
+        for (a, x), (b, y) in pairwise(anchors):
+            if "formula" not in (a, b):
+                continue
+            for expr in (x + op + y, y + op + x):
+                if expr in target and re.search(
+                    rf"(?<![{_CN}点A-Za-z\d]){re.escape(expr)}(?![{_CN}点A-Za-z\d])", target
+                ):
+                    return expr
+
+
 def _without_literals(text, spans, *, quantities=False):
     pieces = []
     start = 0
@@ -707,6 +738,8 @@ def audit(source, target):
         add("fraction", "分子分母需核对", "、".join(shares), zh[:80])
     target_readings = {math_key(span.reading) for span in dst}
     target_math = math_key(formulas(zh)) if any(s.kind == "formula" for s in src) else ""
+    if joined := _new_calculation(src, en, target_math):
+        add("operation", "可能增加了运算", en[:100], joined)
     for var in dict.fromkeys(_variables(source, src)):
         if not re.search(r"(?<![a-zA-Z_])" + var + r"(?![a-zA-Z0-9_])", target, re.I):
             add("variable", "变量需核对", var, zh[:80])
@@ -784,7 +817,7 @@ def audit(source, target):
                             zh[:80],
                         )
                         break
-            for source_op, target_op in _CALCULATIONS:
+            for source_op, target_op, _ in _CALCULATIONS:
                 if (op := re.search(target_op, zh)) and not re.search(source_op, en, re.I):
                     add("operation", "列举分量时可能增加了运算", en[:100], op[0])
                     break

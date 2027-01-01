@@ -13,6 +13,36 @@ from scripts.verify_translation import PAIRS
 
 
 class SemanticChecks(unittest.TestCase):
+    def test_check_operations_between_intact_operands(self):
+        for en, zh in (
+            ("Apply f of x with 3.", "这里算 f(x) 乘 3。"),
+            ("Compare a_1 with a_2.", "求 a_1 减 a_2。"),
+            ("We have x1 and x2.", "我们有 x1 + x2。"),
+            ("I got 8 possible choices for r1.", "结果是 r1 除以八。"),
+        ):
+            self.assertIn("可能增加了运算", warnings(en, zh), en)
+        for en, zh in (
+            ("Apply f of x with 3.", "这里调用 f(x)，参数是 3。"),
+            ("Consider x1 and x2.", "考虑 x1 和 x2。"),
+            ("Use twice f(x), with a factor of 2.", "这里用 f(x) 乘以 2。"),
+            ("Consider 3 and f(x), then 3f(x).", "考虑 3 和 f(x)，再看 3f(x)。"),
+            ("Add 3 to f(x).", "求 f(x) 加三。"),
+            ("Compute x1 minus x2.", "求 x1 减去 x2。"),
+            ("Consider f(x) and 6.", "考虑 f(x) 和 6，另算 3 乘 6。"),
+            ("Consider f(x) and 6.", "考虑 f(x) 乘六十。"),
+        ):
+            self.assertNotIn("可能增加了运算", warnings(en, zh), en)
+
+    def test_shorter_translation_cannot_turn_an_argument_into_a_multiplier(self):
+        model = Mock()
+        model.generate.return_value = "这里 x，我算 f(x)乘3。"
+        source = "So x here, I'm calling f of x with 3."
+        original = "所以这里的 x，我将其映射为 f(x)，参数为 3。"
+        chosen = _infer(model, source, {"f(x)": "f(x)"}, original, 2.8, pace=5.64)
+        model.generate.assert_called_once()
+        model.source_loss.assert_not_called()
+        self.assertEqual(chosen.text, original)
+
     def test_possibility_prohibition_and_negated_modal_scope(self):
         for en, zh, changed, label in [
             ("The cache might be stale.", "缓存可能已经过期。", "缓存肯定过期了。", "modality"),

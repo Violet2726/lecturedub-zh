@@ -34,7 +34,7 @@ from .notation import (
 from .semantics import HALF, _CN, audit, half_count, comparison_only, role_check, variable_deficit
 from .subtitles import Cue, compact, has_text, overlaps, read_srt, srt
 
-VERSION = "hy-mt3-03e24699-q8-utterance-v26"
+VERSION = "hy-mt3-03e24699-q8-utterance-v27"
 # Keep the delimiters from the pinned Chinese model card in the request identity.
 CONTEXT_PROMPT = "请结合背景信息{task}\n\n【待翻译文本】\n{source}"
 HAN = re.compile(r"[\u3400-\u9fff]")
